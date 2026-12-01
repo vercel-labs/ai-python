@@ -303,6 +303,26 @@ async def test_openai_custom_auth_without_key(
 _ANTHROPIC_BODY = {"type": "error", "error": {"type": "api_error", "message": "failed"}}
 _ANTHROPIC = [Case("anthropic", *row) for row in _HTTP] + [
     Case("anthropic", 404, E.ProviderNotFoundError, False, model_id=None, body={"type": "error", "error": {"type": "not_found_error", "message": "failed"}}),
+    Case("anthropic", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","error":{"type":"authentication_error","message":"failed"}}\n\n'), E.ProviderAuthenticationError, False, retry_after=None, last_event="StreamStart"),
+    Case("anthropic", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","error":{"type":"permission_error","message":"failed"}}\n\n'), E.ProviderPermissionDeniedError, False, retry_after=None, last_event="StreamStart"),
+    Case("anthropic", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","error":{"type":"rate_limit_error","message":"failed"}}\n\n'), E.ProviderRateLimitError, True, retry_after=None, last_event="StreamStart"),
+    Case("anthropic", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","error":{"type":"timeout_error","message":"failed"}}\n\n'), E.ProviderDeadlineExceededError, True, retry_after=None, last_event="StreamStart"),
+    Case("anthropic", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"failed"}}\n\n'), E.ProviderOverloadedError, True, retry_after=None, last_event="StreamStart"),
+    Case("anthropic", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","error":{"type":"unknown_error","message":"failed"}}\n\n'), E.ProviderInternalServerError, True, retry_after=None, last_event="StreamStart"),
+    Case("anthropic", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","error":{"type":"invalid_request_error","message":"failed"}}\n\n'), E.ProviderBadRequestError, False, retry_after=None, last_event="StreamStart"),
+    Case("anthropic", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","error":{"type":"not_found_error","message":"failed"}}\n\n'), E.ProviderNotFoundError, False, retry_after=None, last_event="StreamStart"),
+    Case("anthropic", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","error":{"type":"api_error","message":"failed"}}\n\n'), E.ProviderInternalServerError, True, retry_after=None, last_event="StreamStart"),
+    Case("anthropic", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","error":{"type":"billing_error","message":"failed"}}\n\n'), E.ProviderStatusError, False, retry_after=None, last_event="StreamStart"),
+    Case("anthropic", 422, E.ProviderUnprocessableEntityError, False, body={"type": "error", "error": {"type": "invalid_request_error", "message": "failed"}}),
+    Case("anthropic", 422, E.ProviderUnprocessableEntityError, False, body={"type": "error", "error": {"type": "not_found_error", "message": "failed"}}),
+    Case("anthropic", 422, E.ProviderUnprocessableEntityError, False, body={"type": "error", "error": {"type": "billing_error", "message": "failed"}}),
+    Case("anthropic", 422, E.ProviderUnprocessableEntityError, False, body={"type": "error", "error": {"type": "api_error", "message": "failed"}}),
+    Case("anthropic", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: message_start\ndata: {broken\n\n'), E.ProviderResponseError, False, retry_after=None, last_event="StreamStart"),
+    Case("anthropic", 500, E.ProviderAuthenticationError, False, body={"type": "error", "error": {"type": "authentication_error", "message": "failed"}}),
+    Case("anthropic", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, stream=Body(b'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"test-model","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":0}}}\n\nevent: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\nevent: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}\n\n', httpx.ReadError)), E.ProviderConnectionError, True, retry_after=None, last_event="TextDelta"),
+    Case("anthropic", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, stream=Body(b'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"test-model","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":0}}}\n\nevent: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\nevent: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}\n\n', httpx.ReadTimeout)), E.ProviderTimeoutError, True, retry_after=None, last_event="TextDelta"),
+    Case("anthropic", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"test-model","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":0}}}\n\nevent: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\nevent: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}\n\n'), E.ProviderIncompleteResponseError, True, retry_after=None, last_event="TextDelta"),
+    Case("anthropic", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b''), E.ProviderIncompleteResponseError, True, retry_after=None, last_event="StreamStart"),
 ]
 
 # Gateway
@@ -402,3 +422,183 @@ async def test_error_contract(case: Case, body: object) -> None:
     )
     assert (exc.http_context and exc.http_context.status_code) == status
     assert last_event == case.last_event
+
+
+async def test_anthropic_local_json_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    from ai.types import messages
+
+    async def no_request(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("request must not be sent")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", no_request)
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(500))
+    ) as client:
+        provider = ai.get_provider("anthropic", api_key="k", client=client)
+        model = ai.Model(id="test-model", provider=provider)
+        history = [
+            messages.Message(
+                role="assistant",
+                parts=[
+                    messages.BuiltinToolCallPart(
+                        tool_call_id="t",
+                        tool_name="web_search",
+                        tool_args="{broken",
+                    ),
+                    messages.BuiltinToolReturnPart(
+                        tool_call_id="t", tool_name="web_search", result="x"
+                    ),
+                ],
+            )
+        ]
+        with pytest.raises(json.JSONDecodeError) as caught:
+            async with ai.stream(model, history) as stream:
+                async for _ in stream:
+                    pass
+        assert type(caught.value) is json.JSONDecodeError
+
+
+@pytest.mark.parametrize("operation", ["stream", "generate"])
+async def test_anthropic_missing_key(
+    operation: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_CUSTOM_HEADERS", raising=False)
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+
+    async def no_request(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("request must not be sent")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", no_request)
+    provider = ai.get_provider("anthropic")
+    model = ai.Model(id="test-model", provider=provider)
+    try:
+        with pytest.raises(E.ProviderNotConfiguredError) as caught:
+            if operation == "generate":
+                await ai.generate(model, [ai.user_message("Hi")])
+            else:
+                async with ai.stream(model, [ai.user_message("Hi")]) as stream:
+                    async for _ in stream:
+                        pass
+        assert type(caught.value) is E.ProviderNotConfiguredError
+        assert caught.value.provider == "anthropic"
+    finally:
+        await provider.aclose()
+
+
+@pytest.mark.parametrize(
+    "custom",
+    [
+        "sdk",
+        "http",
+        "base_url",
+        "env_base_url",
+        "headers",
+        "extra_headers",
+        "extra_other",
+    ],
+)
+async def test_anthropic_custom_auth(
+    custom: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import anthropic
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_CUSTOM_HEADERS", raising=False)
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            400,
+            json={
+                "type": "error",
+                "error": {"type": "invalid_request_error", "message": "failed"},
+            },
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler)
+    ) as client:
+        sdk_client = anthropic.AsyncAnthropic(api_key="key", http_client=client)
+        kwargs: dict[str, Any] = {}
+        if custom == "sdk":
+            kwargs["client"] = sdk_client
+        else:
+            # Route SDK-owned clients through the mock, too.
+            send = client.send
+
+            async def mock_send(
+                self: Any, request: httpx.Request, **options: Any
+            ) -> httpx.Response:
+                return await send(request, **options)
+
+            monkeypatch.setattr(httpx.AsyncClient, "send", mock_send)
+            if custom == "http":
+                kwargs["client"] = client
+            if custom == "base_url":
+                kwargs["base_url"] = "https://provider.test"
+            if custom == "env_base_url":
+                monkeypatch.setenv(
+                    "ANTHROPIC_BASE_URL", "https://provider.test"
+                )
+            if custom == "headers":
+                kwargs["headers"] = {"Authorization": "Bearer token"}
+        provider = ai.get_provider("anthropic", **kwargs)
+        model = ai.Model(id="test-model", provider=provider)
+        params = (
+            ai.InferenceRequestParams(
+                extra_headers={"X-Api-Key": "key"}
+                if custom == "extra_headers"
+                else {"X-Foo": "value"}
+            )
+            if custom in {"extra_headers", "extra_other"}
+            else None
+        )
+        expected = (
+            E.ProviderBadRequestError
+            if custom in {"sdk", "headers", "extra_headers"}
+            else E.ProviderNotConfiguredError
+        )
+        with pytest.raises(expected) as caught:
+            async with ai.stream(
+                model, [ai.user_message("Hi")], params=params
+            ) as stream:
+                async for _ in stream:
+                    pass
+        assert type(caught.value) is expected
+        if expected is E.ProviderNotConfiguredError:
+            assert requests == []
+        else:
+            assert len(requests) == 1
+
+
+async def test_anthropic_wrong_params_type(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def no_request(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("request must not be sent")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", no_request)
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(500))
+    ) as client:
+        provider = ai.get_provider("anthropic", api_key="key", client=client)
+        model = ai.Model(id="test-model", provider=provider)
+        wrong_params: Any = {"temperature": 0}
+        with pytest.raises(
+            TypeError,
+            match=r"^anthropic stream params must be InferenceRequestParams$",
+        ) as caught:
+            async with ai.stream(
+                model, [ai.user_message("Hi")], params=wrong_params
+            ) as stream:
+                async for _ in stream:
+                    pass
+        assert type(caught.value) is TypeError

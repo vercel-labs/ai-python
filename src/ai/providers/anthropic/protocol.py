@@ -10,8 +10,10 @@ import base64
 import json
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+import httpx2 as httpx
 import pydantic
 
+from ... import errors as ai_errors
 from ... import types
 from ...models.core import params as params_
 from ...types import events
@@ -740,8 +742,12 @@ async def stream(
         async with sdk_client.messages.stream(**api_kwargs) as sdk_stream:
             yield events.StreamStart()
 
+            ended = False
             async for event in sdk_stream:
                 match event.type:
+                    case "message_delta":
+                        event = cast("Any", event)
+                        ended = ended or event.delta.stop_reason is not None
                     case "content_block_start":
                         event = cast("Any", event)
                         block = event.content_block
@@ -882,6 +888,8 @@ async def stream(
                                 ),
                             )
 
+            if not ended:
+                return
             snapshot = sdk_stream.current_message_snapshot
             stop_reason = snapshot.stop_reason
             sdk_usage = snapshot.usage
@@ -915,7 +923,11 @@ async def stream(
                 response_id=snapshot.id,
                 response_model=snapshot.model,
             )
-    except anthropic_sdk.AnthropicError as exc:
+    except json.JSONDecodeError as exc:
+        raise ai_errors.ProviderResponseError(
+            str(exc), provider=provider
+        ) from exc
+    except (anthropic_sdk.AnthropicError, httpx.TransportError) as exc:
         raise errors.map_error(
             exc,
             provider=provider,
