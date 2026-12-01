@@ -12,6 +12,7 @@ Run it from this directory:
 """
 
 import asyncio
+import contextlib
 import json
 import os
 import signal
@@ -87,10 +88,8 @@ async def bash(command: str, timeout: float = 120) -> ai.StreamingTextTool:
             break
         yield chunk.decode(errors="replace")
     if note:
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
     await proc.wait()
     if not note and proc.returncode:
         note = f"[Exit code: {proc.returncode}]"
