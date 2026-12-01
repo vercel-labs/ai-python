@@ -2,55 +2,61 @@
 
 from __future__ import annotations
 
+import httpx2 as httpx
+
 from ... import errors as ai_errors
 from .client import errors as client_errors
 
 
 def map_error(exc: client_errors.GatewayError) -> ai_errors.ProviderAPIError:
     """Map a Gateway client error to the public provider hierarchy."""
-    if isinstance(exc, client_errors.GatewayAuthenticationError):
-        return _mapped(ai_errors.ProviderAuthenticationError, exc)
-    if isinstance(exc, client_errors.GatewayInvalidRequestError):
-        return _mapped(ai_errors.ProviderBadRequestError, exc)
-    if isinstance(exc, client_errors.GatewayRateLimitError):
-        return _mapped(ai_errors.ProviderRateLimitError, exc)
-    if isinstance(exc, client_errors.GatewayModelNotFoundError):
+    response = exc.response
+    context = (
+        ai_errors.HTTPErrorContext(
+            status_code=response.status_code,
+            request=response.request,
+            response=response,
+        )
+        if response is not None
+        else None
+    )
+    cls: type[ai_errors.ProviderAPIError]
+    if isinstance(exc, client_errors.GatewayTimeoutError) or isinstance(
+        exc.__cause__, httpx.TimeoutException
+    ):
+        cls = ai_errors.ProviderTimeoutError
+    elif isinstance(exc.__cause__, httpx.TransportError):
+        cls = ai_errors.ProviderConnectionError
+    elif isinstance(exc, client_errors.GatewayAuthenticationError):
+        cls = ai_errors.ProviderAuthenticationError
+    elif isinstance(exc, client_errors.GatewayInvalidRequestError):
+        cls = ai_errors.ProviderBadRequestError
+    elif isinstance(exc, client_errors.GatewayRateLimitError):
+        cls = ai_errors.ProviderRateLimitError
+    elif isinstance(exc, client_errors.GatewayModelNotFoundError):
         return ai_errors.ProviderModelNotFoundError(
             str(exc),
             model_id=exc.model_id,
             provider="ai-gateway",
-            http_context=_http_context(exc),
+            http_context=context,
             body=exc.response_body,
             error_type=exc.type,
-            is_retryable=exc.is_retryable,
         )
-    if isinstance(exc, client_errors.GatewayInternalServerError):
-        return _mapped(ai_errors.ProviderInternalServerError, exc)
-    if isinstance(exc, client_errors.GatewayResponseError):
-        return _mapped(ai_errors.ProviderResponseError, exc)
-    if isinstance(exc, client_errors.GatewayTimeoutError):
-        return _mapped(ai_errors.ProviderTimeoutError, exc)
-    return _mapped(ai_errors.ProviderAPIError, exc)
-
-
-def _mapped(
-    cls: type[ai_errors.ProviderAPIError],
-    exc: client_errors.GatewayError,
-) -> ai_errors.ProviderAPIError:
+    elif response is not None:
+        cls = ai_errors.http_status_to_provider_status_error_class(
+            response.status_code
+        )
+    elif isinstance(exc, client_errors.GatewayResponseError):
+        cls = ai_errors.ProviderResponseError
+    else:
+        cls = ai_errors.ProviderInternalServerError
     return cls(
         str(exc),
         provider="ai-gateway",
-        http_context=_http_context(exc),
+        http_context=context,
         body=exc.response_body,
         error_type=exc.type,
-        is_retryable=exc.is_retryable,
     )
-
-
-def _http_context(
-    exc: client_errors.GatewayError,
-) -> ai_errors.HTTPErrorContext:
-    return ai_errors.HTTPErrorContext(status_code=exc.status_code)
 
 
 __all__ = ["map_error"]

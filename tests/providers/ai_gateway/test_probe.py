@@ -63,6 +63,9 @@ async def test_credits_auth_error_raises(status: int) -> None:
     assert isinstance(
         exc_info.value.__cause__, errors.GatewayAuthenticationError
     )
+    assert exc_info.value.http_context is not None
+    assert exc_info.value.http_context.status_code == status
+    assert exc_info.value.http_context.response is not None
 
 
 async def test_missing_configuration_raises_not_configured(
@@ -77,7 +80,7 @@ async def test_missing_configuration_raises_not_configured(
 
 async def test_credits_500_raises() -> None:
     model = _gateway_client(credits_status=500)
-    with pytest.raises(ai.ProviderResponseError) as exc_info:
+    with pytest.raises(ai.ProviderInternalServerError) as exc_info:
         await model.provider.probe(model)
 
     assert isinstance(exc_info.value.__cause__, errors.GatewayResponseError)

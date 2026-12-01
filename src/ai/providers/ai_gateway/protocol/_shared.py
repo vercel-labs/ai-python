@@ -10,6 +10,7 @@ import httpx2 as httpx
 import pydantic
 import pydantic.alias_generators
 
+from .... import errors as ai_errors
 from .... import models, ops, types
 from .. import client as gateway_client
 from .. import errors
@@ -800,9 +801,12 @@ async def generate_video(
             )
 
         if event_data.get("type") == "error":
-            raise gateway_client.errors.GatewayInvalidRequestError(
-                message=event_data.get("message", "unknown error"),
-                status_code=event_data.get("statusCode", 400),
+            status = event_data.get("statusCode", 400)
+            if type(status) is not int or not 400 <= status <= 599:
+                status = 400
+            raise ai_errors.http_status_to_provider_status_error_class(status)(
+                event_data.get("message", "unknown error"),
+                provider="ai-gateway",
             )
     except gateway_client.errors.GatewayError as exc:
         raise errors.map_error(exc) from exc

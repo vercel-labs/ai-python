@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import httpx2 as httpx
 
+from .... import errors as ai_errors
 from .... import models, ops, types
 from ... import base, history_utils
 from .. import client as gateway_client
@@ -435,7 +436,29 @@ def _parse_stream_part(
             return []
 
         case "error":
-            raise gateway_client.errors.GatewayResponseError(
+            error = data.get("error")
+            if isinstance(error, dict):
+                match error.get("type"):
+                    case (
+                        "authentication_error"
+                        | "invalid_request_error"
+                        | "rate_limit_exceeded"
+                        | "model_not_found"
+                    ) if "message" in error:
+                        raise gateway_client.errors.create_gateway_error(
+                            response_body={"error": error}, status_code=500
+                        )
+                status = error.get("statusCode")
+                if type(status) is int and 400 <= status <= 599:
+                    raise ai_errors.http_status_to_provider_status_error_class(
+                        status
+                    )(
+                        error.get("message", "Gateway stream error"),
+                        provider="ai-gateway",
+                        body=error,
+                        error_type=error.get("type"),
+                    )
+            raise gateway_client.errors.GatewayInternalServerError(
                 message=f"Gateway stream error: {data.get('error')}",
             )
 
@@ -445,6 +468,10 @@ def _parse_stream_part(
             finish_reason, finish_metadata = _shared.parse_finish_reason(
                 data.get("finishReason")
             )
+            if finish_reason == "error":
+                raise gateway_client.errors.GatewayInternalServerError(
+                    message="Gateway stream finished with an error"
+                )
             return [
                 types.events.StreamEnd(
                     usage=usage,
@@ -520,6 +547,8 @@ async def stream(
     except httpx.TimeoutException as exc:
         timeout_error = gateway_client.errors.GatewayTimeoutError()
         raise errors.map_error(timeout_error) from exc
+    except ai_errors.ProviderAPIError:
+        raise
     except Exception as exc:
         response_error = gateway_client.errors.GatewayResponseError(
             message=f"Unexpected error during streaming: {exc}",
