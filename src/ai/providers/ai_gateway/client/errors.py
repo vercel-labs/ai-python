@@ -20,6 +20,8 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any, Self
 
+from .... import errors as ai_errors
+
 if TYPE_CHECKING:
     import httpx2 as httpx
 
@@ -33,7 +35,7 @@ _KEY_URL = "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai%2Fapi-keys"
 # ---------------------------------------------------------------------------
 
 
-class GatewayError(Exception):
+class GatewayError(ai_errors.AIError):
     """Base class for all Vercel AI Gateway client errors."""
 
     type: str | None = "gateway_error"

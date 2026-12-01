@@ -64,7 +64,7 @@ AUTH_HINT = (
 AUTH_MARKERS = ("please run /login",)
 
 
-class _CommandError(Exception):
+class _CommandError(errors.ExternalHarnessError):
     """pi answered a command with `success: false`."""
 
 
