@@ -288,7 +288,20 @@ class GatewayClient:
         self,
         response: httpx.Response,
     ) -> AsyncGenerator[dict[str, Any]]:
-        async for line in response.aiter_lines():
+        async def lines() -> AsyncGenerator[str]:
+            buffer = ""
+            async for chunk in response.aiter_text():
+                buffer += chunk
+                while True:
+                    match = re.search(r"\r\n|\r|\n", buffer)
+                    if match is None:
+                        break
+                    yield buffer[: match.start()]
+                    buffer = buffer[match.end() :]
+            if buffer:
+                yield buffer
+
+        async for line in lines():
             line = line.strip()
             if not line.startswith("data: "):
                 continue

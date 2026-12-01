@@ -95,6 +95,25 @@ class TestStreaming:
         assert final.usage.input_tokens == 5
         assert final.usage.output_tokens == 2
 
+    async def test_text_stream_with_unicode_line_separators(self) -> None:
+        delta = "A\u0085B\u2028C\u2029D"
+        body = "".join(
+            "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+            for event in [
+                {"type": "text-start", "id": "t1"},
+                {"type": "text-delta", "id": "t1", "delta": delta},
+                {"type": "text-end", "id": "t1"},
+                {"type": "finish", "finishReason": "stop"},
+            ]
+        )
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, text=body)
+
+        client = mock_client(httpx.MockTransport(handler))
+        final = await _final(client, [user_msg("Hi")])
+        assert final.text == delta
+
     async def test_finish_reason_normalized_on_stream_end(self) -> None:
         body = sse(
             {"type": "text-start", "id": "t1"},
