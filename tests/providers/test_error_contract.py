@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, cast
 
 import httpx2 as httpx
 import pytest
@@ -526,7 +526,10 @@ async def test_anthropic_custom_auth(
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(handler)
     ) as client:
-        sdk_client = anthropic.AsyncAnthropic(api_key="key", http_client=client)
+        sdk_client = anthropic.AsyncAnthropic(
+            api_key="key",
+            http_client=cast(Any, client),
+        )
         kwargs: dict[str, Any] = {}
         if custom == "sdk":
             kwargs["client"] = sdk_client
