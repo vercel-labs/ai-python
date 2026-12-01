@@ -203,10 +203,12 @@ class GatewayClient:
         """Raise unless auth succeeds and ``model_id`` is available."""
         auth_resp = await self.get("v1/credits", origin=True)
         if auth_resp.status_code in {401, 403}:
-            raise errors.GatewayAuthenticationError.create_contextual(
+            err = errors.GatewayAuthenticationError.create_contextual(
                 auth_method=self.auth_method if self.auth_token else None,
                 status_code=auth_resp.status_code,
             )
+            err.response = auth_resp
+            raise err
         if auth_resp.status_code != 200:
             await self.raise_for_error(auth_resp)
 
@@ -278,11 +280,13 @@ class GatewayClient:
             return
 
         await response.aread()
-        raise errors.create_gateway_error(
+        err = errors.create_gateway_error(
             response_body=response.text,
             status_code=response.status_code,
             auth_method=self.auth_method if self.auth_token else None,
         )
+        err.response = response
+        raise err
 
     async def iter_sse(
         self,
@@ -297,7 +301,9 @@ class GatewayClient:
                 break
             try:
                 value = json.loads(payload)
-            except json.JSONDecodeError:
-                continue
+            except json.JSONDecodeError as exc:
+                raise errors.GatewayResponseError(
+                    "Invalid JSON in Gateway stream", response_body=payload
+                ) from exc
             if isinstance(value, dict):
                 yield value

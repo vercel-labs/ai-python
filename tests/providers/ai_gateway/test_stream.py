@@ -1028,7 +1028,7 @@ class TestErrors:
         def handler(req: httpx.Request) -> httpx.Response:
             return httpx.Response(500, text="Not JSON")
 
-        with pytest.raises(ai.ProviderResponseError):
+        with pytest.raises(ai.ProviderInternalServerError):
             await _collect(
                 mock_client(httpx.MockTransport(handler)), [user_msg("Hi")]
             )

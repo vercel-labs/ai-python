@@ -656,11 +656,46 @@ async def test_video_sse_error_event() -> None:
     def handler(req: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text=body)
 
-    with pytest.raises(ai.ProviderBadRequestError, match="Content policy"):
+    with pytest.raises(
+        ai.ProviderBadRequestError, match="Content policy"
+    ) as caught:
         await ops.generate_video(
             mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
             "test",
         )
+
+    assert caught.value.http_context is None
+
+
+@pytest.mark.parametrize(
+    ("status", "error_class", "retryable"),
+    [
+        (429, ai.ProviderRateLimitError, True),
+        (500, ai.ProviderInternalServerError, True),
+        (None, ai.ProviderBadRequestError, False),
+        ("429", ai.ProviderBadRequestError, False),
+        (True, ai.ProviderBadRequestError, False),
+        (200, ai.ProviderBadRequestError, False),
+    ],
+)
+async def test_video_sse_error_status(
+    status: object,
+    error_class: type[ai.ProviderAPIError],
+    retryable: bool,
+) -> None:
+    body = sse({"type": "error", "message": "failed", "statusCode": status})
+    with pytest.raises(error_class, match="failed") as caught:
+        await ops.generate_video(
+            mock_model(
+                httpx.MockTransport(lambda req: httpx.Response(200, text=body)),
+                model_id=_VIDEO_MODEL_ID,
+            ),
+            "test",
+        )
+    assert type(caught.value) is error_class
+    assert caught.value.provider == "ai-gateway"
+    assert caught.value.is_retryable is retryable
+    assert caught.value.http_context is None
 
 
 async def test_video_401_authentication_error() -> None:
@@ -688,11 +723,15 @@ async def test_video_empty_sse_stream() -> None:
     def handler(req: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text="")
 
-    with pytest.raises(ai.ProviderResponseError, match="SSE stream ended"):
+    with pytest.raises(
+        ai.ProviderResponseError, match="SSE stream ended"
+    ) as caught:
         await ops.generate_video(
             mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
             "test",
         )
+
+    assert caught.value.is_retryable is False
 
 
 async def test_video_frame_images_wire_format() -> None:
