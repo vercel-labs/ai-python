@@ -15,6 +15,7 @@ from typing import Literal
 
 import pydantic
 
+from .. import errors
 from ..types import builders
 from ..types import messages as messages_
 
@@ -39,7 +40,7 @@ class Issue(pydantic.BaseModel):
         return f"{self.kind} ({self.message_id})"
 
 
-class IntegrityError(ValueError):
+class IntegrityError(errors.AIError, ValueError):
     def __init__(self, issues: list[Issue]) -> None:
         self.issues = issues
         super().__init__(
