@@ -288,8 +288,9 @@ class GatewayClient:
         self,
         response: httpx.Response,
     ) -> AsyncGenerator[dict[str, Any]]:
-        # Workaround for an httpx `aiter_lines()` bug: it also splits on Unicode
-        # separators (U+0085, U+2028, U+2029), dropping SSE chunks. Split on \r\n, \r, \n only.
+        # Workaround for an httpx `aiter_lines()` bug: it also splits on
+        # Unicode separators (U+0085, U+2028, U+2029), dropping SSE chunks.
+        # Split on \r\n, \r, \n only.
         async def lines() -> AsyncGenerator[str]:
             pending: list[str] = []
             async for chunk in response.aiter_text():
