@@ -129,6 +129,20 @@ class AnthropicCompatibleProvider(base.Provider[AnthropicSDKClient]):
         params: params_.InferenceRequestParams | None = None,
     ) -> AsyncGenerator[events.Event]:
         """Stream via the Anthropic messages protocol."""
+        extra = getattr(params, "extra_headers", None)
+        if not self.is_configured() and not any(
+            isinstance(value, str)
+            and value
+            and name.lower() in {"authorization", "x-api-key"}
+            for name, value in {
+                **self.client.default_headers,
+                **(extra or {}),
+            }.items()
+        ):
+            raise ai_errors.ProviderNotConfiguredError(
+                f"provider {self.name!r} is not configured",
+                provider=self.name,
+            )
         return super().stream(
             model,
             messages,

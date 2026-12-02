@@ -66,9 +66,15 @@ class FakeStream:
         events: Iterable[Any] = (),
         snapshot_content: list[Any] | None = None,
         *,
-        stop_reason: str | None = None,
+        stop_reason: str = "end_turn",
     ) -> None:
-        self._events = list(events)
+        self._events = [
+            *events,
+            SimpleNamespace(
+                type="message_delta",
+                delta=SimpleNamespace(stop_reason=stop_reason),
+            ),
+        ]
         self.current_message_snapshot = FakeSnapshot(
             snapshot_content, stop_reason=stop_reason
         )

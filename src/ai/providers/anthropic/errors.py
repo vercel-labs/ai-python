@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, cast
 
+import httpx2 as httpx
+
 from ... import errors as ai_errors
 from . import _sdk
 
@@ -12,14 +14,16 @@ if TYPE_CHECKING:
 
 
 def map_error(
-    exc: anthropic.AnthropicError,
+    exc: anthropic.AnthropicError | httpx.TransportError,
     *,
     provider: str | None = None,
     model_id: str | None = None,
 ) -> ai_errors.ProviderAPIError:
     """Map an Anthropic SDK exception to the public provider hierarchy."""
     anthropic_sdk = _sdk.import_sdk(provider=provider or "anthropic")
-    if isinstance(exc, anthropic_sdk.APITimeoutError):
+    if isinstance(exc, anthropic_sdk.APITimeoutError) or isinstance(
+        exc, httpx.TimeoutException
+    ):
         return _provider_error(
             ai_errors.ProviderTimeoutError,
             exc,
@@ -27,7 +31,9 @@ def map_error(
             model_id=model_id,
             is_retryable=True,
         )
-    if isinstance(exc, anthropic_sdk.APIConnectionError):
+    if isinstance(exc, anthropic_sdk.APIConnectionError) or isinstance(
+        exc, httpx.TransportError
+    ):
         return _provider_error(
             ai_errors.ProviderConnectionError,
             exc,
@@ -69,20 +75,43 @@ def _map_status_error(
     provider: str | None,
     model_id: str | None,
 ) -> ai_errors.ProviderAPIError:
-    if exc.status_code == 404 and model_id is not None:
-        cls: type[ai_errors.ProviderAPIError] = (
-            ai_errors.ProviderModelNotFoundError
-        )
-    else:
-        cls = ai_errors.http_status_to_provider_status_error_class(
-            exc.status_code
-        )
+    error = (
+        cast("dict[str, Any]", exc.body).get("error")
+        if isinstance(exc.body, dict)
+        else None
+    )
+    cls: type[ai_errors.ProviderAPIError]
+    match _body_value(error, "type"):
+        case "authentication_error":
+            cls = ai_errors.ProviderAuthenticationError
+        case "permission_error":
+            cls = ai_errors.ProviderPermissionDeniedError
+        case "rate_limit_error":
+            cls = ai_errors.ProviderRateLimitError
+        case "timeout_error":
+            cls = ai_errors.ProviderDeadlineExceededError
+        case "overloaded_error":
+            cls = ai_errors.ProviderOverloadedError
+        case _ if exc.status_code == 404 and model_id is not None:
+            cls = ai_errors.ProviderModelNotFoundError
+        case _ if exc.status_code >= 400:
+            cls = ai_errors.http_status_to_provider_status_error_class(
+                exc.status_code
+            )
+        case "invalid_request_error":
+            cls = ai_errors.ProviderBadRequestError
+        case "not_found_error":
+            cls = ai_errors.ProviderNotFoundError
+        case "billing_error":
+            cls = ai_errors.ProviderStatusError
+        case _:
+            cls = ai_errors.ProviderInternalServerError
     return _provider_error(cls, exc, provider=provider, model_id=model_id)
 
 
 def _provider_error(
     cls: type[ai_errors.ProviderAPIError],
-    exc: anthropic.AnthropicError,
+    exc: anthropic.AnthropicError | httpx.TransportError,
     *,
     provider: str | None,
     model_id: str | None,
@@ -120,10 +149,10 @@ def _provider_error(
 
 
 def _http_context(
-    exc: anthropic.AnthropicError,
+    exc: anthropic.AnthropicError | httpx.TransportError,
 ) -> ai_errors.HTTPErrorContext | None:
     status_code = getattr(exc, "status_code", None)
-    if not isinstance(status_code, int):
+    if not isinstance(status_code, int) or status_code < 400:
         return None
     request = getattr(exc, "request", None)
     response = getattr(exc, "response", None)
@@ -138,11 +167,10 @@ def _body_value(body: object | None, key: str) -> str | None:
     if not isinstance(body, dict):
         return None
     body_map = cast("dict[str, Any]", body)
-    value = body_map.get(key)
+    error = body_map.get("error")
+    value = error.get(key) if isinstance(error, dict) else None
     if value is None:
-        error = body_map.get("error")
-        if isinstance(error, dict):
-            value = error.get(key)
+        value = body_map.get(key)
     if isinstance(value, str):
         return value
     if value is not None:
@@ -150,7 +178,7 @@ def _body_value(body: object | None, key: str) -> str | None:
     return None
 
 
-def _message(exc: anthropic.AnthropicError) -> str:
+def _message(exc: anthropic.AnthropicError | httpx.TransportError) -> str:
     message: Any = getattr(exc, "message", None)
     if isinstance(message, str) and message:
         return message
