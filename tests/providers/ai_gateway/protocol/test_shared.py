@@ -24,7 +24,7 @@ from ai import ops
 from ai.providers.ai_gateway.protocol import _shared
 from ai.types import messages
 
-from ..conftest import mock_model, sse
+from ..conftest import SSE_HEADERS, mock_model, sse
 
 # ---------------------------------------------------------------------------
 # response_format
@@ -438,7 +438,7 @@ async def test_basic_video_generation_base64() -> None:
     """Simple prompt -> one MP4 video back via base64."""
 
     def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text=_MP4_RESULT_SSE)
+        return httpx.Response(200, headers=SSE_HEADERS, text=_MP4_RESULT_SSE)
 
     result = await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
@@ -465,7 +465,7 @@ async def test_video_generation_url() -> None:
     )
 
     def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text=body)
+        return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
     model = mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID)
 
@@ -505,7 +505,7 @@ async def test_multiple_videos() -> None:
     )
 
     def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text=body)
+        return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
     result = await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
@@ -538,7 +538,7 @@ async def test_video_provider_metadata_passthrough() -> None:
     )
 
     def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text=body)
+        return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
     result = await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
@@ -554,7 +554,7 @@ async def test_video_protocol_headers() -> None:
 
     def handler(req: httpx.Request) -> httpx.Response:
         captured.update(dict(req.headers))
-        return httpx.Response(200, text=_MP4_RESULT_SSE)
+        return httpx.Response(200, headers=SSE_HEADERS, text=_MP4_RESULT_SSE)
 
     model = mock_model(
         httpx.MockTransport(handler),
@@ -575,7 +575,7 @@ async def test_video_request_body_forwards_parameters_and_input_image() -> None:
 
     def handler(req: httpx.Request) -> httpx.Response:
         captured_body.update(json.loads(req.content))
-        return httpx.Response(200, text=_MP4_RESULT_SSE)
+        return httpx.Response(200, headers=SSE_HEADERS, text=_MP4_RESULT_SSE)
 
     png_b64 = base64.b64encode(b"\x89PNG").decode()
     await ops.generate_video(
@@ -617,7 +617,7 @@ async def test_video_defaults_omit_unset_parameters() -> None:
 
     def handler(req: httpx.Request) -> httpx.Response:
         captured_body.update(json.loads(req.content))
-        return httpx.Response(200, text=_MP4_RESULT_SSE)
+        return httpx.Response(200, headers=SSE_HEADERS, text=_MP4_RESULT_SSE)
 
     await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
@@ -632,7 +632,7 @@ async def test_url_posts_to_video_model_endpoint() -> None:
 
     def handler(req: httpx.Request) -> httpx.Response:
         captured_url.append(str(req.url))
-        return httpx.Response(200, text=_MP4_RESULT_SSE)
+        return httpx.Response(200, headers=SSE_HEADERS, text=_MP4_RESULT_SSE)
 
     await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
@@ -654,7 +654,7 @@ async def test_video_sse_error_event() -> None:
     )
 
     def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text=body)
+        return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
     with pytest.raises(ai.ProviderBadRequestError, match="Content policy"):
         await ops.generate_video(
@@ -686,7 +686,7 @@ async def test_video_empty_sse_stream() -> None:
     """SSE stream with no data events -> raises."""
 
     def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text="")
+        return httpx.Response(200, headers=SSE_HEADERS, text="")
 
     with pytest.raises(ai.ProviderResponseError, match="SSE stream ended"):
         await ops.generate_video(
@@ -702,7 +702,7 @@ async def test_video_frame_images_wire_format() -> None:
 
     def handler(req: httpx.Request) -> httpx.Response:
         captured_body.update(json.loads(req.content))
-        return httpx.Response(200, text=_MP4_RESULT_SSE)
+        return httpx.Response(200, headers=SSE_HEADERS, text=_MP4_RESULT_SSE)
 
     await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
@@ -745,7 +745,7 @@ async def test_video_references_wire_format() -> None:
 
     def handler(req: httpx.Request) -> httpx.Response:
         captured_body.update(json.loads(req.content))
-        return httpx.Response(200, text=_MP4_RESULT_SSE)
+        return httpx.Response(200, headers=SSE_HEADERS, text=_MP4_RESULT_SSE)
 
     await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
@@ -782,7 +782,7 @@ async def test_video_frame_images_suppress_references_and_image() -> None:
 
     def handler(req: httpx.Request) -> httpx.Response:
         captured_body.update(json.loads(req.content))
-        return httpx.Response(200, text=_MP4_RESULT_SSE)
+        return httpx.Response(200, headers=SSE_HEADERS, text=_MP4_RESULT_SSE)
 
     result = await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
@@ -824,7 +824,7 @@ async def test_video_warnings_surface_on_item() -> None:
     )
 
     def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text=body)
+        return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
     result = await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),

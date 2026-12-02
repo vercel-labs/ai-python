@@ -288,33 +288,11 @@ class GatewayClient:
         self,
         response: httpx.Response,
     ) -> AsyncGenerator[dict[str, Any]]:
-        # Workaround for an httpx `aiter_lines()` bug: it also splits on
-        # Unicode separators (U+0085, U+2028, U+2029), dropping SSE chunks.
-        # Split on \r\n, \r, \n only.
-        async def lines() -> AsyncGenerator[str]:
-            pending: list[str] = []
-            async for chunk in response.aiter_text():
-                # Scan each chunk once; join fragments only at a line ending.
-                start = 0
-                for match in re.finditer(r"\r\n|\r|\n", chunk):
-                    pending.append(chunk[start : match.start()])
-                    yield "".join(pending)
-                    pending.clear()
-                    start = match.end()
-                if start < len(chunk):
-                    pending.append(chunk[start:])
-            if pending:
-                yield "".join(pending)
-
-        async for line in lines():
-            line = line.strip()
-            if not line.startswith("data: "):
-                continue
-            payload = line[len("data: ") :]
-            if payload == "[DONE]":
+        async for event in httpx.EventSource(response, max_event_size=None):
+            if event.data == "[DONE]":
                 break
             try:
-                value = json.loads(payload)
+                value = json.loads(event.data)
             except json.JSONDecodeError:
                 continue
             if isinstance(value, dict):

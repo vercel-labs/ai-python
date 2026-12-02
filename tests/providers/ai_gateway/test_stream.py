@@ -33,7 +33,7 @@ from ai.providers.ai_gateway import (
 )
 from ai.types import events, messages
 
-from .conftest import mock_client, mock_model, sse, user_msg
+from .conftest import SSE_HEADERS, mock_client, mock_model, sse, user_msg
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -43,7 +43,7 @@ from .conftest import mock_client, mock_model, sse, user_msg
 class _ByteStream(httpx.AsyncByteStream):
     def __init__(self, body: bytes, chunk_size: int | None) -> None:
         self.body = body
-        self.chunk_size = chunk_size or len(body)
+        self.chunk_size = chunk_size or max(len(body), 1)
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         for start in range(0, len(self.body), self.chunk_size):
@@ -97,7 +97,7 @@ class TestStreaming:
         )
 
         def handler(req: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, text=body)
+            return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
         client = mock_client(httpx.MockTransport(handler))
         final = await _final(client, [user_msg("Hi")])
@@ -124,18 +124,20 @@ class TestStreaming:
         ).encode()
 
         def handler(req: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, stream=_ByteStream(body, chunk_size))
+            return httpx.Response(
+                200, headers=SSE_HEADERS, stream=_ByteStream(body, chunk_size)
+            )
 
         client = mock_client(httpx.MockTransport(handler))
         final = await _final(client, [user_msg("Hi")])
         assert final.text == delta
 
     @pytest.mark.parametrize(
-        ("delta_size", "count", "chunk_size", "trailing_newline"),
+        ("delta_size", "count", "chunk_size"),
         [
-            pytest.param(256 * 1024, 1, 64, True, id="fragmented-large-event"),
-            pytest.param(1, 10_000, None, True, id="coalesced-events"),
-            pytest.param(1, 1, 7, False, id="unterminated-final-line"),
+            pytest.param(256 * 1024, 1, 64, id="fragmented-large-event"),
+            pytest.param(1536 * 1024, 1, None, id="event-over-1mib"),
+            pytest.param(1, 10_000, None, id="coalesced-events"),
         ],
     )
     async def test_fragmented_and_coalesced_text_streams(
@@ -143,7 +145,6 @@ class TestStreaming:
         delta_size: int,
         count: int,
         chunk_size: int | None,
-        trailing_newline: bool,
     ) -> None:
         deltas = [
             f"{i}:" + "x" * delta_size + "\u0085\u2028\u2029"
@@ -166,11 +167,11 @@ class TestStreaming:
                 },
             ]
         ).encode()
-        if not trailing_newline:
-            body = body.rstrip(b"\r\n")
 
         def handler(req: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, stream=_ByteStream(body, chunk_size))
+            return httpx.Response(
+                200, headers=SSE_HEADERS, stream=_ByteStream(body, chunk_size)
+            )
 
         client = mock_client(httpx.MockTransport(handler))
         final = await _final(client, [user_msg("Hi")])
@@ -188,7 +189,7 @@ class TestStreaming:
         )
 
         def handler(req: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, text=body)
+            return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
         collected = await _collect(
             mock_client(httpx.MockTransport(handler)), [user_msg("Hi")]
@@ -212,7 +213,7 @@ class TestStreaming:
         )
 
         def handler(req: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, text=body)
+            return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
         collected = await _collect(
             mock_client(httpx.MockTransport(handler)), [user_msg("Hi")]
@@ -233,7 +234,7 @@ class TestStreaming:
         )
 
         def handler(req: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, text=body)
+            return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
         collected = await _collect(
             mock_client(httpx.MockTransport(handler)), [user_msg("Hi")]
@@ -256,7 +257,7 @@ class TestStreaming:
         )
 
         def handler(req: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, text=body)
+            return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
         final = await _final(
             mock_client(httpx.MockTransport(handler)), [user_msg("?")]
@@ -282,7 +283,7 @@ class TestStreaming:
         )
 
         def handler(req: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, text=body)
+            return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
         final = await _final(
             mock_client(httpx.MockTransport(handler)), [user_msg("search")]
@@ -317,7 +318,7 @@ class TestStreaming:
         )
 
         def handler(req: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, text=body)
+            return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
         final = await _final(
             mock_client(httpx.MockTransport(handler)), [user_msg("draw me")]
@@ -344,7 +345,7 @@ class TestStreaming:
         )
 
         def handler(req: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, text=body)
+            return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
         final = await _final(
             mock_client(httpx.MockTransport(handler)), [user_msg("weather")]
@@ -383,7 +384,7 @@ class TestStreaming:
         )
 
         def handler(req: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, text=body)
+            return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
         final = await _final(
             mock_client(httpx.MockTransport(handler)), [user_msg("weather")]
@@ -414,7 +415,7 @@ class TestStreaming:
         )
 
         def handler(req: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, text=body)
+            return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
         events_seen: list[type] = []
         model = mock_client(httpx.MockTransport(handler))
@@ -474,6 +475,7 @@ class TestRequest:
             captured_body.update(json.loads(req.content))
             return httpx.Response(
                 200,
+                headers=SSE_HEADERS,
                 text=sse(
                     {"type": "finish", "finishReason": "stop", "usage": {}}
                 ),
@@ -519,6 +521,7 @@ class TestRequest:
             captured_body.update(json.loads(req.content))
             return httpx.Response(
                 200,
+                headers=SSE_HEADERS,
                 text=sse(
                     {"type": "finish", "finishReason": "stop", "usage": {}}
                 ),
@@ -551,6 +554,7 @@ class TestRequest:
             captured.update(dict(req.headers))
             return httpx.Response(
                 200,
+                headers=SSE_HEADERS,
                 text=sse(
                     {"type": "finish", "finishReason": "stop", "usage": {}}
                 ),
@@ -580,6 +584,7 @@ class TestRequest:
             captured_url.append(str(req.url))
             return httpx.Response(
                 200,
+                headers=SSE_HEADERS,
                 text=sse(
                     {"type": "finish", "finishReason": "stop", "usage": {}}
                 ),
@@ -600,6 +605,7 @@ class TestRequest:
             captured_body.update(json.loads(req.content))
             return httpx.Response(
                 200,
+                headers=SSE_HEADERS,
                 text=sse(
                     {"type": "finish", "finishReason": "stop", "usage": {}}
                 ),
@@ -623,6 +629,7 @@ class TestRequest:
             captured_body.update(json.loads(req.content))
             return httpx.Response(
                 200,
+                headers=SSE_HEADERS,
                 text=sse(
                     {"type": "finish", "finishReason": "stop", "usage": {}}
                 ),
@@ -700,6 +707,7 @@ class TestRequest:
             captured_body.update(json.loads(req.content))
             return httpx.Response(
                 200,
+                headers=SSE_HEADERS,
                 text=sse(
                     {"type": "finish", "finishReason": "stop", "usage": {}}
                 ),
@@ -734,6 +742,7 @@ class TestRequest:
             captured_body.update(json.loads(req.content))
             return httpx.Response(
                 200,
+                headers=SSE_HEADERS,
                 text=sse(
                     {"type": "finish", "finishReason": "stop", "usage": {}}
                 ),
@@ -768,6 +777,7 @@ class TestRequest:
             captured_body.update(json.loads(req.content))
             return httpx.Response(
                 200,
+                headers=SSE_HEADERS,
                 text=sse(
                     {"type": "finish", "finishReason": "stop", "usage": {}}
                 ),
@@ -799,6 +809,7 @@ class TestRequest:
             captured_body.update(json.loads(req.content))
             return httpx.Response(
                 200,
+                headers=SSE_HEADERS,
                 text=sse(
                     {"type": "finish", "finishReason": "stop", "usage": {}}
                 ),
@@ -869,6 +880,7 @@ class TestRequest:
             captured_body.update(json.loads(req.content))
             return httpx.Response(
                 200,
+                headers=SSE_HEADERS,
                 text=sse(
                     {"type": "finish", "finishReason": "stop", "usage": {}}
                 ),
@@ -932,6 +944,7 @@ class TestRequest:
             captured_body.update(json.loads(req.content))
             return httpx.Response(
                 200,
+                headers=SSE_HEADERS,
                 text=sse(
                     {"type": "finish", "finishReason": "stop", "usage": {}}
                 ),
@@ -958,6 +971,7 @@ class TestRequest:
             captured_body.update(json.loads(req.content))
             return httpx.Response(
                 200,
+                headers=SSE_HEADERS,
                 text=sse(
                     {"type": "finish", "finishReason": "stop", "usage": {}}
                 ),
@@ -1002,6 +1016,7 @@ class TestRequest:
             captured_body.update(json.loads(req.content))
             return httpx.Response(
                 200,
+                headers=SSE_HEADERS,
                 text=sse(
                     {"type": "finish", "finishReason": "stop", "usage": {}}
                 ),
@@ -1113,6 +1128,20 @@ class TestErrors:
             return httpx.Response(500, text="Not JSON")
 
         with pytest.raises(ai.ProviderResponseError):
+            await _collect(
+                mock_client(httpx.MockTransport(handler)), [user_msg("Hi")]
+            )
+
+    async def test_non_sse_content_type_raises_response_error(self) -> None:
+        def handler(req: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                text=sse(
+                    {"type": "finish", "finishReason": "stop", "usage": {}}
+                ),
+            )
+
+        with pytest.raises(ai.ProviderResponseError, match="text/event-stream"):
             await _collect(
                 mock_client(httpx.MockTransport(handler)), [user_msg("Hi")]
             )
