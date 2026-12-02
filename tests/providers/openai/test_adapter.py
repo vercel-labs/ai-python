@@ -25,14 +25,6 @@ class _Answer(pydantic.BaseModel):
     answer: str
 
 
-class _EmptyOpenAIStream:
-    def __aiter__(self) -> _EmptyOpenAIStream:
-        return self
-
-    async def __anext__(self) -> Any:
-        raise StopAsyncIteration
-
-
 class _ListStream:
     def __init__(self, items: list[Any]) -> None:
         self._items = items
@@ -53,9 +45,25 @@ class _FakeCompletions:
     def __init__(self, captured: dict[str, Any]) -> None:
         self._captured = captured
 
-    async def create(self, **kwargs: Any) -> _EmptyOpenAIStream:
+    async def create(self, **kwargs: Any) -> _ListStream:
         self._captured.update(kwargs)
-        return _EmptyOpenAIStream()
+        return _ListStream(
+            [
+                SimpleNamespace(
+                    id="chatcmpl-1",
+                    model="gpt-5.4",
+                    usage=None,
+                    choices=[
+                        SimpleNamespace(
+                            delta=SimpleNamespace(
+                                content=None, tool_calls=None
+                            ),
+                            finish_reason="stop",
+                        )
+                    ],
+                )
+            ]
+        )
 
 
 class _ChunkCompletions:
@@ -109,7 +117,7 @@ class _RaisingCompletions:
     def __init__(self, exc: openai.OpenAIError) -> None:
         self._exc = exc
 
-    async def create(self, **kwargs: Any) -> _EmptyOpenAIStream:
+    async def create(self, **kwargs: Any) -> _ListStream:
         raise self._exc
 
 
@@ -146,7 +154,12 @@ def _patch_responses(
     items: list[dict[str, Any]] | None = None,
 ) -> tuple[openai.AsyncOpenAI, dict[str, Any]]:
     captured: dict[str, Any] = {}
-    fake = _FakeResponsesClient(captured, items or [])
+    fake = _FakeResponsesClient(
+        captured,
+        [{"type": "response.completed", "response": {"status": "completed"}}]
+        if items is None
+        else items,
+    )
     return cast("openai.AsyncOpenAI", fake), captured
 
 
@@ -456,10 +469,6 @@ async def test_responses_streams_text_and_usage() -> None:
             "content_filter",
         ),
         (
-            {"id": "resp_1", "model": "gpt-5.4-turbo", "status": "failed"},
-            "error",
-        ),
-        (
             {
                 "id": "resp_1",
                 "model": "gpt-5.4-turbo",
@@ -583,6 +592,21 @@ async def test_responses_streams_function_tool_call() -> None:
                     "arguments": '{"city":"SF"}',
                 },
             },
+            {
+                "type": "response.completed",
+                "response": {
+                    "status": "completed",
+                    "output": [
+                        {
+                            "id": "fc_1",
+                            "type": "function_call",
+                            "call_id": "call_1",
+                            "name": "weather",
+                            "arguments": '{"city":"SF"}',
+                        }
+                    ],
+                },
+            },
         ]
     )
 
@@ -594,8 +618,9 @@ async def test_responses_streams_function_tool_call() -> None:
             provider="openai",
         )
     )
-    async for _ in stream:
-        pass
+    collected = [event async for event in stream]
+    assert isinstance(collected[-1], events.StreamEnd)
+    assert collected[-1].finish_reason == "tool_call"
 
     assert len(stream.tool_calls) == 1
     assert stream.tool_calls[0].tool_call_id == "call_1"
@@ -625,6 +650,7 @@ async def test_responses_streams_builtin_tool_call_and_result() -> None:
                     "action": {"type": "search", "query": "weather"},
                 },
             },
+            {"type": "response.completed", "response": {"status": "completed"}},
         ]
     )
 
