@@ -289,17 +289,19 @@ class GatewayClient:
         response: httpx.Response,
     ) -> AsyncGenerator[dict[str, Any]]:
         async def lines() -> AsyncGenerator[str]:
-            buffer = ""
+            pending: list[str] = []
             async for chunk in response.aiter_text():
-                buffer += chunk
-                while True:
-                    match = re.search(r"\r\n|\r|\n", buffer)
-                    if match is None:
-                        break
-                    yield buffer[: match.start()]
-                    buffer = buffer[match.end() :]
-            if buffer:
-                yield buffer
+                # Scan each chunk once; join fragments only at a line ending.
+                start = 0
+                for match in re.finditer(r"\r\n|\r|\n", chunk):
+                    pending.append(chunk[start : match.start()])
+                    yield "".join(pending)
+                    pending.clear()
+                    start = match.end()
+                if start < len(chunk):
+                    pending.append(chunk[start:])
+            if pending:
+                yield "".join(pending)
 
         async for line in lines():
             line = line.strip()

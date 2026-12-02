@@ -16,6 +16,7 @@ is covered:
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from typing import Any, cast
 
 import httpx2 as httpx
@@ -37,6 +38,16 @@ from .conftest import mock_client, mock_model, sse, user_msg
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+class _ByteStream(httpx.AsyncByteStream):
+    def __init__(self, body: bytes, chunk_size: int | None) -> None:
+        self.body = body
+        self.chunk_size = chunk_size or len(body)
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for start in range(0, len(self.body), self.chunk_size):
+            yield self.body[start : start + self.chunk_size]
 
 
 async def _collect(
@@ -95,24 +106,78 @@ class TestStreaming:
         assert final.usage.input_tokens == 5
         assert final.usage.output_tokens == 2
 
-    async def test_text_stream_with_unicode_line_separators(self) -> None:
-        delta = "A\u0085B\u2028C\u2029D"
+    @pytest.mark.parametrize("line_ending", ["\n", "\r", "\r\n"])
+    @pytest.mark.parametrize("escaped", [False, True])
+    @pytest.mark.parametrize("chunk_size", [None, 1, 7])
+    async def test_text_stream_with_unicode_line_separators(
+        self, line_ending: str, escaped: bool, chunk_size: int | None
+    ) -> None:
+        delta = "A\u0085B\u2028C\u2029D 数据 😀"
         body = "".join(
-            "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+            "data: " + json.dumps(event, ensure_ascii=escaped) + line_ending * 2
             for event in [
                 {"type": "text-start", "id": "t1"},
                 {"type": "text-delta", "id": "t1", "delta": delta},
                 {"type": "text-end", "id": "t1"},
                 {"type": "finish", "finishReason": "stop"},
             ]
-        )
+        ).encode()
 
         def handler(req: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, text=body)
+            return httpx.Response(200, stream=_ByteStream(body, chunk_size))
 
         client = mock_client(httpx.MockTransport(handler))
         final = await _final(client, [user_msg("Hi")])
         assert final.text == delta
+
+    @pytest.mark.parametrize(
+        ("delta_size", "count", "chunk_size", "trailing_newline"),
+        [
+            pytest.param(256 * 1024, 1, 64, True, id="fragmented-large-event"),
+            pytest.param(1, 10_000, None, True, id="coalesced-events"),
+            pytest.param(1, 1, 7, False, id="unterminated-final-line"),
+        ],
+    )
+    async def test_fragmented_and_coalesced_text_streams(
+        self,
+        delta_size: int,
+        count: int,
+        chunk_size: int | None,
+        trailing_newline: bool,
+    ) -> None:
+        deltas = [
+            f"{i}:" + "x" * delta_size + "\u0085\u2028\u2029"
+            for i in range(count)
+        ]
+        deltas.append("tail")
+        body = "".join(
+            "data: " + json.dumps(event, ensure_ascii=False) + "\r\n\r\n"
+            for event in [
+                {"type": "text-start", "id": "t1"},
+                *(
+                    {"type": "text-delta", "id": "t1", "delta": delta}
+                    for delta in deltas
+                ),
+                {"type": "text-end", "id": "t1"},
+                {
+                    "type": "finish",
+                    "finishReason": "stop",
+                    "usage": {"prompt_tokens": 7, "completion_tokens": 11},
+                },
+            ]
+        ).encode()
+        if not trailing_newline:
+            body = body.rstrip(b"\r\n")
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, stream=_ByteStream(body, chunk_size))
+
+        client = mock_client(httpx.MockTransport(handler))
+        final = await _final(client, [user_msg("Hi")])
+        assert final.text == "".join(deltas)
+        assert final.usage is not None
+        assert final.usage.input_tokens == 7
+        assert final.usage.output_tokens == 11
 
     async def test_finish_reason_normalized_on_stream_end(self) -> None:
         body = sse(
