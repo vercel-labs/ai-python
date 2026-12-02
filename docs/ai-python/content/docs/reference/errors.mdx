@@ -29,7 +29,17 @@ Provider errors represent failures raised by model providers.
 - `ProviderIncompleteResponseError`
 
 `ProviderAPIError` includes `request_id`, `http_context`, `body`, `code`,
-`param`, `type`, and `is_retryable`.
+`param`, `type`, `is_retryable`, and `retry_after`.
+
+`is_retryable` defaults to the error class value: connection, timeout, incomplete
+response, conflict, rate limit, and server errors are retryable. Request and
+credential errors are not. Generic API and status errors use the HTTP status
+(408, 409, 429, or 5xx). An explicit `is_retryable` argument takes priority.
+
+`retry_after` is a delay in seconds, or `None` when unavailable. It reads
+`retry-after-ms` first, then `Retry-After` (seconds or an HTTP date) from the real
+response. A past date gives zero; invalid or non-finite values give `None`.
+`ProviderError` also exposes both fields (False and None by default).
 
 ## Provider Status Errors
 
@@ -46,8 +56,8 @@ Status errors represent provider responses with non-success HTTP status codes.
 - `ProviderUnprocessableEntityError`
 - `ProviderRateLimitError`
 - `ProviderInternalServerError`
-- `ProviderServiceUnavailableError`
-- `ProviderDeadlineExceededError`
+- `ProviderServiceUnavailableError` (subclass of `ProviderInternalServerError`)
+- `ProviderDeadlineExceededError` (subclass of `ProviderInternalServerError`)
 - `ProviderOverloadedError`
 
 ## HTTPErrorContext
