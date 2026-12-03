@@ -17,6 +17,24 @@ async for part in ai.ui.ai_sdk.to_stream(agent_stream):
     yield part
 ```
 
+## Errors
+
+If the agent stream raises, `to_sse` sends an `error` event with the text
+`An error occurred.` and the `[DONE]` marker, then raises the same exception.
+The client can show the failure, and no server detail reaches it.
+
+Catch the exception around the loop to log it and end the response normally:
+
+```python
+try:
+    async for chunk in ai.ui.ai_sdk.to_sse(agent_stream):
+        yield chunk
+except Exception:
+    logger.exception("Agent stream failed")
+```
+
+`to_stream` adds no event. It raises the exception as it is.
+
 Set `UI_MESSAGE_STREAM_HEADERS` as the HTTP response headers when serving the
 stream. It is a plain `dict` with the headers the AI SDK UI client expects:
 
