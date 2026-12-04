@@ -154,8 +154,7 @@ On v4 other prefixes, `effort=None` sends `"none"`; any explicit summary, includ
 ```python test
 import asyncio
 import ai
-from ai.providers.ai_gateway import GatewayProvider
-from ai.providers.ai_gateway.protocol import v4
+from ai.providers.ai_gateway import GatewayProvider, GatewayV4Protocol
 
 async def main():
     model = ai.Model(
@@ -163,10 +162,11 @@ async def main():
         provider=GatewayProvider(api_key_value="test"),
     )
     try:
-        await anext(v4.stream(
+        await anext(GatewayV4Protocol().stream(
             None,
             model,
             [],
+            provider=model.provider.name,
             params=ai.InferenceRequestParams(
                 output=ai.OutputParams(reasoning_summary=None),
             ),

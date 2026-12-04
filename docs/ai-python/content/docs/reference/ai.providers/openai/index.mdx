@@ -1,6 +1,8 @@
 ---
 title: "ai.providers.openai"
 description: Reference for OpenAI-compatible providers and protocols.
+type: reference
+summary: OpenAI-compatible configuration, protocols, parameters, files, and failures.
 ---
 
 Import path: `ai.providers.openai`. Stability: stable. Install `ai[openai]`; the upstream SDK loads lazily.
@@ -26,7 +28,7 @@ class OpenAICompatibleProvider:
 - A supplied SDK client counts as configured. Otherwise `is_configured()` requires an API key and the configured environment values, even for a local server.
 - `list_models()` returns sorted IDs. `probe(model)` checks configuration, then retrieves the model.
 
-`api_key_value` takes precedence over the key in `env`, then the process environment. `base_url_env` resolves from `env`, then the process environment, then `default_base_url`. Configuration environment values also replace matching URL placeholders. See [`get_provider`](/docs/reference/ai/get-provider).
+See [base configuration rules](/docs/reference/ai.providers#configuration-schemas) for credential, environment, and URL resolution.
 
 `aclose()` closes a provider-created client only when the provider also owns the HTTP client. A supplied SDK client or HTTP client remains caller-owned. Close caller-owned clients yourself.
 
@@ -66,7 +68,7 @@ Unsupported protocol methods raise `NotImplementedError`. `ai.generate` can fall
 ### Files and history
 
 - Chat Completions supports image, audio, PDF, and `text/*` `FilePart` values. Audio and PDF URLs are downloaded.
-- Responses supports image, PDF, and `text/*`, but not audio. OpenAI text URLs are sent as text, not downloaded. Unsupported media raise `ValueError`.
+- Responses supports image, PDF, and `text/*`, but not audio. PDF HTTP(S) URLs are sent as `file_url` without downloading. OpenAI text URLs are sent as text, not downloaded. Unsupported media raise `ValueError`.
 - Responses uses item references when `store` is not explicitly false. With `store=False`, available raw items are inlined.
 - Without an item reference or raw item, built-in tool call and return parts are omitted. Replay is not guaranteed to preserve built-in history.
 - Reasoning without a raw item needs encrypted content for replay. See [history repair](/docs/reference/ai.providers).
@@ -102,12 +104,3 @@ See [errors](/docs/reference/errors) for the error hierarchy. HTTP 404 maps to m
 - API compatibility, model features, and remote tool execution depend on the upstream service.
 - Provider-owned client closure does not close supplied clients.
 - Responses emits file events for generated images. A `response.failed` event produces an error finish reason; an `error` event raises `ProviderResponseError`.
-
-## Example
-
-```python test
-from ai.providers.openai import OpenAIChatCompletionsProtocol
-
-protocol = OpenAIChatCompletionsProtocol()
-assert protocol.protocol_class_id == "openai_chat_completions"
-```

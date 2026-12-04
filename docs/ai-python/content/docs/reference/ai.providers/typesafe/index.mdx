@@ -1,6 +1,8 @@
 ---
 title: "ai.providers.typesafe"
 description: Reference for the TypeSafe provider and System One protocol.
+type: reference
+summary: TypeSafe configuration, System One decisions, image conversion, and failures.
 ---
 
 Import path: `ai.providers.typesafe`. Stability: stable. Install `ai[typesafe]`; the upstream SDK loads lazily.
@@ -35,7 +37,7 @@ The constructor accepts keyword-only `client`: a `typesafe_sdk.AsyncTypeSafeClie
 
 A supplied SDK client counts as configured. Without a supplied SDK client, creating the lazy client requires an API key.
 
-`api_key_value` takes precedence over the key in `env`, then the process environment. `base_url_env` resolves from `env`, then the process environment, then `default_base_url`. Configuration environment values also replace matching URL placeholders. See [`get_provider`](/docs/reference/ai/get-provider).
+See [base configuration rules](/docs/reference/ai.providers#configuration-schemas) for credential, environment, and URL resolution.
 
 `aclose()` closes a provider-created client only when the provider also owns the HTTP client. A supplied SDK client or HTTP client remains caller-owned. Close caller-owned clients yourself.
 

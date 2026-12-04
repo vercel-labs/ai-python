@@ -1,6 +1,8 @@
 ---
 title: "ai.providers.anthropic"
 description: Reference for Anthropic-compatible providers and protocols.
+type: reference
+summary: Anthropic-compatible configuration, parameters, files, beta headers, and failures.
 ---
 
 Import path: `ai.providers.anthropic`. Stability: stable. Install `ai[anthropic]`; the upstream SDK loads lazily.
@@ -27,7 +29,7 @@ class AnthropicCompatibleProvider:
 - A supplied SDK client counts as configured. Otherwise `is_configured()` requires an API key and the configured environment values.
 - `list_models()` returns sorted IDs. `probe(model)` checks configuration, then retrieves the model.
 
-`api_key_value` takes precedence over the key in `env`, then the process environment. `base_url_env` resolves from `env`, then the process environment, then `default_base_url`. Configuration environment values also replace matching URL placeholders. See [`get_provider`](/docs/reference/ai/get-provider).
+See [base configuration rules](/docs/reference/ai.providers#configuration-schemas) for credential, environment, and URL resolution.
 
 `aclose()` closes a provider-created client only when the provider also owns the HTTP client. A supplied SDK client or HTTP client remains caller-owned. Close caller-owned clients yourself.
 
@@ -87,12 +89,3 @@ See [errors](/docs/reference/errors) for the error hierarchy. HTTP 404 maps to m
 - API compatibility, model features, and remote tool execution depend on the upstream service.
 - Usage input tokens include cache-read tokens; cache-write tokens are reported separately.
 - Unmapped stop reasons become finish reason `other` and are retained in `provider_metadata["anthropic"]["stop_reason"]`.
-
-## Example
-
-```python test
-from ai.providers.anthropic import AnthropicMessagesProtocol
-
-protocol = AnthropicMessagesProtocol()
-assert protocol.protocol_class_id == "anthropic_messages"
-```
