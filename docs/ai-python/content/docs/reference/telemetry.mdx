@@ -15,7 +15,6 @@ See the [telemetry guide](/docs/basics/telemetry) for setup and durable executio
 ## Span records
 
 `Span` is a mutable Pydantic model, generic in its data type.
-The schemas below use `pydantic`, `Any`, `ClassVar`, and `Literal` from their standard import paths.
 `messages_` means `ai.messages`. `usage_` means `ai.types.usage`.
 `_InferenceParams` means `ai.InferenceRequestParams` for static typing, but is `Any` at runtime.
 `DataT_co` is the covariant span-data type parameter. `DataT` is bounded by `SpanData`.
@@ -34,7 +33,6 @@ class Span(pydantic.BaseModel, Generic[DataT_co]):
     set_as_current: bool = True
     events: list[SpanEvent] = pydantic.Field(default_factory=list)
     trace_attrs: dict[str, Any] = pydantic.Field(default_factory=dict)
-    schema_version: ClassVar[int] = 5
 ```
 
 `name`, `data`, `id`, and `trace_id` are required constructor fields.
@@ -324,7 +322,6 @@ Events on one span use list order. There is no total ordering across spans.
 ## Opening and selecting spans
 
 Import `span`, `create_span`, `current_span`, and `use_span` from `ai.telemetry`. Stability: `stable`.
-`contextlib` is the standard module. `AsyncIterator` comes from `collections.abc`.
 
 ```python signature=ai.telemetry.span
 @overload
@@ -352,12 +349,12 @@ def current_span() -> Span | None:
 ```
 
 ```python signature=ai.telemetry.use_span
+@contextlib.asynccontextmanager
 async def use_span(span_: Span | None) -> AsyncIterator[None]:
     ...
 ```
 
 `span(...)` returns an async context manager. `use_span(...)` is also an async context manager.
-The `AsyncIterator` annotation on context helpers describes the decorated generator function.
 
 | Input | Behavior |
 | --- | --- |
@@ -447,7 +444,6 @@ def is_enabled() -> bool:
 ## Mutating and pushing spans
 
 Import `Span` from `ai.telemetry`. Stability: `stable`.
-`Mapping` comes from `collections.abc`. `Self` comes from `typing`.
 
 ```python signature=ai.telemetry.Span.set_attrs
 def set_attrs(self, attrs: Mapping[str, Any] | None=None, /, **kwargs: Any) -> None:
@@ -495,7 +491,6 @@ async def push(self) -> None:
 ## Sinks and batch delivery
 
 Import `Sink`, `DictSink`, `use_sink`, and `push_all` from `ai.telemetry`. Stability: `stable`.
-`Iterable` comes from `collections.abc`.
 
 ```python
 # Fragment (not standalone)
@@ -514,6 +509,7 @@ async def on_push(self, span: Span, /) -> None:
 ```
 
 ```python signature=ai.telemetry.use_sink
+@contextlib.asynccontextmanager
 async def use_sink(sink: Sink | None) -> AsyncIterator[None]:
     ...
 ```
@@ -577,7 +573,6 @@ asyncio.run(main())
 ## Adapters and registry ordering
 
 Import the following symbols from `ai.telemetry`. Stability: `stable`.
-`AsyncGenerator`, `Callable`, and `Awaitable` come from `collections.abc`.
 `_AdapterCallableT` is a type parameter bounded by `AdapterCallable`.
 
 ```python
@@ -746,14 +741,14 @@ The adapter obtains the tracer named `"ai"`.
 
 ### Attribute mapping
 
-In the table, “model operations” means language-model, decision, embedding, generation, rerank, and transcription spans.
-“Request parameters” apply only to run and language-model spans.
+In the table, "model operations" means language-model, decision, embedding, generation, rerank, and transcription spans.
+"Request parameters" apply only to run and language-model spans.
 Generated attributes are set at span end, not at start.
 
 | Attribute | Applicable data and condition | Value and type |
 | --- | --- | --- |
 | Each key in `trace_attrs` | All spans | Scalars unchanged; other values use `repr` |
-| `ai.replay` | `span.replay=True` | `True`, bool |
+| `"ai.replay"` | `span.replay=True` | `True`, bool |
 | `gen_ai.operation.name` | Types listed above | Operation string from name table |
 | `gen_ai.provider.name` | Run or model operation with non-`None` `provider` | Provider string |
 | `gen_ai.request.model` | Run or model operation | `model`, string |
@@ -783,9 +778,9 @@ Generated attributes are set at span end, not at start.
 | `gen_ai.tool.call.id` | Tool execution | `tool_call_id`, string |
 | `gen_ai.tool.description` | Tool execution with non-`None` description | String |
 | `error.type` | Tool execution with `is_error=True` | `"_OTHER"`; alone does not set OTel error status |
-| `ai.hook.label` | Hook | `label`, string |
-| `ai.hook.type` | Hook | `hook_type`, string |
-| `ai.hook.status` | Hook | `status`, string |
+| `"ai.hook.label"` | Hook | `label`, string |
+| `"ai.hook.type"` | Hook | `hook_type`, string |
+| `"ai.hook.status"` | Hook | `status`, string |
 | Each key in `CustomSpanData.attrs` | Custom span | Scalars unchanged; other values use `repr` |
 | `error.type` | Any span with non-`None` `span.error`, after attributes | `span.error.type`; also sets status `ERROR` with `"{type}: {message}"` |
 
@@ -797,7 +792,7 @@ No other request parameter, usage field, warning, count, duration, hook metadata
 Collision order, from lowest to highest precedence:
 
 1. Converted `trace_attrs`.
-2. Generated `ai.replay` and type-specific attributes, or custom-span attributes.
+2. Generated `"ai.replay"` and type-specific attributes, or custom-span attributes.
 3. Attributes returned by an overridden `span_attrs`, according to that override's merge order.
 4. `span.error.type` overwrites `error.type` and sets OTel error status.
 
@@ -890,7 +885,6 @@ Do not expect delivery after provider shutdown.
 ## Clock helpers
 
 Import `now_ns` and `use_time` from `ai.telemetry`. Stability: `stable`.
-`Callable` comes from `collections.abc`.
 
 ```python signature=ai.telemetry.now_ns
 def now_ns() -> int:
@@ -898,6 +892,7 @@ def now_ns() -> int:
 ```
 
 ```python signature=ai.telemetry.use_time
+@contextlib.asynccontextmanager
 async def use_time(now_ns: Callable[[], int]) -> AsyncIterator[None]:
     ...
 ```
@@ -918,7 +913,6 @@ Use [durable execution setup](/docs/basics/telemetry#durable-execution) for dete
 ## Console and viewer helpers
 
 Import `ConsoleAdapter` from `ai.telemetry.utils.console`. Stability: `stable`.
-`TextIO` comes from `typing`.
 
 ```python signature=ai.telemetry.utils.console.ConsoleAdapter.__init__
 def __init__(self, *, out: TextIO | None=None) -> None:
@@ -978,7 +972,6 @@ Stability: `deprecated`. Use the replacements below.
 
 The legacy `utils` package is separate from the replacement `utils` package.
 The compatibility paths do not create separate registries, clocks, or current-span contexts.
-Their callable signatures and schemas match the corresponding replacement entries above.
 
 | Exception | Trigger condition | SDK handling | State after failure |
 | --- | --- | --- | --- |

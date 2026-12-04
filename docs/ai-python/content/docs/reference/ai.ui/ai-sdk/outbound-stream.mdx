@@ -41,7 +41,7 @@ The table lists fields set by this adapter. Every event also has `type`. Field n
 | `ToolCallResult` result parts | `tool-output-available` or `tool-output-error` | `tool_call_id`, part `provider_metadata`, and either `output` or `error_text`. Skip deferred hook placeholders and repeated IDs. Skip a successful output whose converted value is `None`. |
 | Eligible `PartialToolCallResult` | `tool-output-available` | `tool_call_id`, `output` from the per-call aggregator snapshot, `preliminary=True`. Skip a snapshot whose converted value is `None`. |
 | Approval `HookEvent` with `pending` status | `tool-approval-request` | `approval_id=hook_id`, `tool_call_id`, and `is_automatic` only when metadata `isAutomatic` is a bool. Emit once per tool call ID. |
-| Approval `HookEvent` with `resolved` status | `tool-approval-response`, optionally `tool-output-denied` | Response has `approval_id`, `approved=bool(resolution.granted)`, `reason`, bool metadata `providerExecuted`, and dict metadata `callProviderMetadata`. If `granted` is falsy, also emit denied with `tool_call_id`. |
+| Approval `HookEvent` with `resolved` status | `tool-approval-response`, optionally `tool-output-denied` | Response has `approval_id`, `approved=bool(resolution.granted)`, `reason`, `provider_executed` from bool hook metadata `providerExecuted`, and `provider_metadata` from dict hook metadata `callProviderMetadata`. If `granted` is falsy, also emit denied with `tool_call_id`. |
 | Approval `HookEvent` with `cancelled` status | `tool-output-error` | `tool_call_id`, `error_text="Hook cancelled"`. |
 | `Retry` in a started step | `reset-step` | No other fields. |
 | `StreamStart` after `StreamEnd` | `finish-step`, `start-step` | No other fields. |

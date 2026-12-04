@@ -114,5 +114,3 @@ async with chat_agent.run(model, messages) as stream:
 ```
 
 Follow the canonical [approval-order rule](/docs/reference/ai.ui/ai-sdk/approvals#approval-order-rule).
-Call `apply_approvals` inside the `agent.run` context, before iteration. The
-hook registry stores each approval until the matching tool-approval hook runs.
