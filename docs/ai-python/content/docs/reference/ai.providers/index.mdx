@@ -12,10 +12,10 @@ Import `history_utils` from `ai.providers`. Stability: `stable`.
 
 Provider implementations:
 
-- [AI Gateway](/docs/reference/ai.providers/ai-gateway)
-- [OpenAI-compatible](/docs/reference/ai.providers/openai)
-- [Anthropic-compatible](/docs/reference/ai.providers/anthropic)
-- [TypeSafe](/docs/reference/ai.providers/typesafe)
+- `GatewayProvider`: [AI Gateway](/docs/reference/ai.providers/ai-gateway)
+- `OpenAICompatibleProvider`: [OpenAI-compatible](/docs/reference/ai.providers/openai)
+- `AnthropicCompatibleProvider`: [Anthropic-compatible](/docs/reference/ai.providers/anthropic)
+- `TypeSafeProvider`: [TypeSafe](/docs/reference/ai.providers/typesafe)
 
 Use [get_provider](/docs/reference/ai/get-provider) for application configuration.
 Use [model operations](/docs/reference/ops) instead of direct adapter calls unless implementing an adapter.
@@ -204,6 +204,7 @@ async def probe(self, model: model_.Model) -> None: ...
 ```
 
 ```python signature=ai.providers.Provider.from_id
+@classmethod
 def from_id(
     cls,
     known_id: str,
@@ -219,6 +220,7 @@ def from_id(
 ```
 
 ```python signature=ai.providers.Provider.from_modelsdev_provider
+@classmethod
 def from_modelsdev_provider(
     cls,
     provider: modelsdotdev.Provider,
