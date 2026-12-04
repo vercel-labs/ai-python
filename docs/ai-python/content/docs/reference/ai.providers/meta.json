@@ -5,6 +5,7 @@
     "ai-gateway",
     "openai",
     "anthropic",
-    "xai"
+    "xai",
+    "typesafe"
   ]
 }

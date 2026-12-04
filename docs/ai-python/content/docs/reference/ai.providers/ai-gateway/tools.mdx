@@ -1,19 +1,110 @@
 ---
-title: "tools"
+title: "AI Gateway tools"
 description: Reference for AI Gateway provider-executed tools.
 type: reference
-summary: Reference for AI Gateway provider tool helpers.
+summary: Configure Gateway search tool declarations.
 ---
 
-AI Gateway tool helpers create provider-executed `ai.Tool` declarations.
+Import from `ai.providers.ai_gateway.tools`. These stable helpers return `ai.Tool` declarations with `kind="provider"`. Gateway executes the tools, not the Python process. Model and account support remain Gateway decisions.
 
-## Tools
+## Perplexity search
 
-- `perplexity_search`
-- `parallel_search`
+```python signature=ai.providers.ai_gateway.tools.perplexity_search
+def perplexity_search(
+    *,
+    max_results: int | None = None,
+    max_tokens_per_page: int | None = None,
+    max_tokens: int | None = None,
+    country: str | None = None,
+    search_domain_filter: list[str] | None = None,
+    search_language_filter: list[str] | None = None,
+    search_recency_filter: Literal["day", "week", "month", "year"] | None = None,
+) -> types.tools.Tool: ...
+```
+
+The declaration has name `perplexity_search` and tool ID `gateway.perplexity_search`. Each non-`None` argument is included in `tool_config.args`; `None` omits the argument. The arguments limit result count, token counts, country, domains, languages, and recency respectively. The helper does not validate those values at runtime.
+
+```python test
+from ai.providers.ai_gateway import tools
+
+search = tools.perplexity_search(
+    max_results=5,
+    country="US",
+    search_domain_filter=["example.com"],
+    search_recency_filter="week",
+)
+assert search.tool_config.id == "gateway.perplexity_search"
+assert search.tool_config.args["max_results"] == 5
+```
+
+## Parallel search
+
+```python signature=ai.providers.ai_gateway.tools.parallel_search
+def parallel_search(
+    *,
+    mode: Literal["one-shot", "agentic"] | None = None,
+    max_results: int | None = None,
+    source_policy: SourcePolicy | dict[str, object] | None = None,
+    excerpts: Excerpts | dict[str, object] | None = None,
+    fetch_policy: FetchPolicy | dict[str, object] | None = None,
+) -> types.tools.Tool: ...
+```
+
+The declaration has name `parallel_search` and tool ID `gateway.parallel_search`. `mode` selects the search mode and `max_results` limits results. Each non-`None` argument is included. The helper validates nested dictionaries as the models below and omits their `None` fields. The helper does not runtime-validate `mode` or `max_results`.
+
+```python test
+from ai.providers.ai_gateway import tools
+
+search = tools.parallel_search(
+    mode="agentic",
+    max_results=3,
+    source_policy=tools.SourcePolicy(include_domains=["example.com"]),
+    excerpts={"maxCharsPerResult": 500},
+    fetch_policy=tools.FetchPolicy(max_age_seconds=3600),
+)
+assert search.tool_config.id == "gateway.parallel_search"
+assert search.tool_config.args["excerpts"] == {"max_chars_per_result": 500}
+```
 
 ## Option models
 
-- `SourcePolicy`
-- `Excerpts`
-- `FetchPolicy`
+The stable models are frozen Pydantic models. They accept Python field names and camel-case aliases, such as `include_domains` and `includeDomains`. The nested tool arguments are stored with Python field names; the Gateway protocol converts tool argument keys to camel case on the wire.
+
+```python schema=ai.providers.ai_gateway.tools.SourcePolicy
+class SourcePolicy:
+    include_domains: list[str] | None = None
+    exclude_domains: list[str] | None = None
+    after_date: str | None = None
+```
+
+`SourcePolicy` selects included and excluded domains and an after-date string.
+
+```python schema=ai.providers.ai_gateway.tools.Excerpts
+class Excerpts:
+    max_chars_per_result: int | None = None
+    max_chars_total: int | None = None
+```
+
+`Excerpts` controls the per-result and total excerpt character limits.
+
+```python schema=ai.providers.ai_gateway.tools.FetchPolicy
+class FetchPolicy:
+    max_age_seconds: int | None = None
+```
+
+`FetchPolicy` sets the maximum content age in seconds.
+
+## Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | A nested dictionary does not validate against its option model. | Propagates from `parallel_search`. | No tool is returned; no request is sent. |
+| `TypeError` or `AttributeError` | An invalid non-dict nested value cannot be dumped. | Propagates from `parallel_search`. | No tool is returned; no request is sent. |
+| Provider errors | Gateway rejects a declaration or request. | See [Gateway failures](/docs/reference/ai.providers/ai-gateway#failures-and-exceptions). | The remote request may have started. |
+
+## Limits and non-guarantees
+
+- Construction makes no network call and does not check model, account, domain, date, or option support.
+- Literal annotations on helper arguments do not enforce values at runtime. Gateway can reject them.
+- Pydantic model defaults omit unspecified options. Unknown model fields follow Pydantic's default extra-field handling and are ignored.
+- See [tools](/docs/reference/tools) for generic tool execution and [Gateway](/docs/reference/ai.providers/ai-gateway) for transport rules.
