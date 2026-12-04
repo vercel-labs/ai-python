@@ -1,0 +1,92 @@
+name: Docs truth checks
+
+on:
+  pull_request:
+    paths:
+      - 'docs/ai-python/**'
+      - 'src/ai/**'
+      - 'scripts/check_docs_*.py'
+      - 'docs_exclusions.toml'
+      - 'tests/test_docs_checks.py'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/workflows/docs-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docs/ai-python/**'
+      - 'src/ai/**'
+      - 'scripts/check_docs_*.py'
+      - 'docs_exclusions.toml'
+      - 'tests/test_docs_checks.py'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/workflows/docs-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v5
+      - run: uv run --frozen pytest tests/test_docs_checks.py
+      - run: uv run --frozen ruff check scripts/ tests/test_docs_checks.py
+      - run: uv run --frozen python scripts/check_docs_api.py
+      - run: uv run --frozen python scripts/check_docs_snippets.py
+      - run: uv run --frozen python scripts/check_docs_links.py
+
+  build-and-markdown:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: docs/ai-python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: docs/ai-python/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile && pnpm build
+      - name: Check agent-readable routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm start > docs-server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; cat docs-server.log' EXIT
+          ready=0
+          for attempt in {1..60}; do
+            status=$(curl --silent --location --output llms.txt \
+              --write-out '%{http_code}' http://localhost:3000/llms.txt) || status=000
+            if test "$status" = 200; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = 1
+          grep -q '/docs/reference/' llms.txt
+          status=$(curl --silent --show-error --location --output reference.md \
+            --write-out '%{http_code}' -H 'Accept: text/markdown' \
+            http://localhost:3000/docs/reference/ai.md)
+          test "$status" = 200
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs';
+          const text = readFileSync('reference.md', 'utf8');
+          if (!text.trim() || !/^#/m.test(text) || !/^```/m.test(text)
+              || !/^\|.+\|/m.test(text) || /<\/?[A-Z][\w.]*(?:\s|\/?>)/.test(text)
+              || /<!doctype html|<html/i.test(text)) {
+            throw new Error('Reference response must contain intact Markdown headings, tables, and code fences without JSX or HTML');
+          }
+          JS

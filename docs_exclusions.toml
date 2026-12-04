@@ -1,0 +1,34 @@
+# Source-defined public names for namespaces without __all__.
+# The checker rejects added or removed definitions, including type aliases.
+[exports]
+"ai.messages" = [
+    "RandomSource", "generate_id", "use_random", "TextPart", "FilePart",
+    "ContentPart", "ContentOutput", "MessageBundle", "SpecialToolResult",
+    "MODEL_INPUT_UNSET", "ResultKind", "ModelInputKind", "ToolResultValidatorTool",
+    "tool_context", "ToolResultPart", "ToolCallPart", "DUMMY_TOOL_CALL",
+    "BuiltinToolCallPart", "BuiltinToolReturnPart", "ReasoningPart", "HookPart",
+    "Part", "MessageRole", "Message",
+]
+"ai.events" = [
+    "BaseEvent", "OmitEventMessages", "ModelEvent", "StreamStart", "StreamEnd",
+    "TextStart", "TextDelta", "TextEnd", "ReasoningStart", "ReasoningDelta",
+    "ReasoningEnd", "ToolStart", "ToolDelta", "ToolEnd", "BuiltinToolStart",
+    "BuiltinToolDelta", "BuiltinToolEnd", "BuiltinToolResult", "FileEvent", "Event",
+    "MessageHydrator", "Aggregator", "PartialToolCallResult", "ToolCallResult",
+    "HookEvent", "PendingHookEvent", "ResolvedHookEvent", "CancelledHookEvent",
+    "RunBlocked", "Retry", "AgentEvent", "drop_discarded", "RunStateTracker",
+]
+"ai.tools" = ["ToolApproval", "ToolSpec", "ToolConfig", "Tool"]
+"ai.util" = [
+    "AsyncIterableQueue", "MultiWaiter", "OrderedSet", "FrozenMapping", "TaskGroup",
+    "get_loop_closing_checker", "maybe_aclosing", "run_right_now", "decouple",
+    "AsyncContextManagerGenerator", "merge",
+]
+
+# Do not add omissions here to make the baseline pass. Each exception needs a
+# specific compatibility or internal-only reason. New public APIs need docs.
+[exclusions]
+"ai.experimental_telemetry" = "Compatibility alias for ai.telemetry; new code must use ai.telemetry."
+"ai.util.get_loop_closing_checker" = "Internal loop-shutdown helper used by TaskGroup; not an application API."
+"ai.util.run_right_now" = "Internal asyncio scheduling helper used by decouple; not an application API."
+"ai.util.AsyncContextManagerGenerator" = "Internal adapter returned by merge; applications use the async context manager protocol."
