@@ -1,12 +1,42 @@
 ---
 title: "ai.agents"
 description: Advanced agent namespace APIs.
+type: reference
+summary: "Find advanced agent primitives for execution, tool calls, aggregation, and hooks."
 ---
 
 These APIs are stable. Import them from `ai.agents`; the agent and hook APIs
 also have [agent](/docs/reference/ai/agent) and [hook](/docs/reference/ai/hooks)
 references. The [tool decorator](/docs/reference/ai/tool-decorator) describes
 tool construction.
+
+## Namespace exports
+
+All 34 names below are exported by `ai.agents`:
+
+- Agent execution: [`Agent`](/docs/reference/ai/agent),
+  [`Context`](/docs/reference/ai/agent#context),
+  [`current_agent`](/docs/reference/ai/agent#current-execution-context),
+  [`current_tool_call`](/docs/reference/ai/agent#current-execution-context).
+- Tools: [`AgentTool`](/docs/reference/ai/tool-decorator),
+  [`Tool`](/docs/reference/tools), [`tool`](/docs/reference/ai/tool-decorator),
+  [`ToolResolver`](#tool-calls-and-runner), [`ToolCall`](#tool-calls-and-runner),
+  [`ToolCallCallable`](#tool-calls-and-runner), [`BoundToolCall`](#tool-calls-and-runner),
+  [`GatedToolCall`](#tool-calls-and-runner), [`ToolRunner`](#tool-calls-and-runner),
+  [`tool_result`](#construct-tool-results), [`deferred_tool_result`](#construct-tool-results).
+- Aggregation: [`Aggregate`](#aggregators), [`SimpleAggregator`](#aggregators),
+  [`ConcatAggregator`](#aggregators), [`LastAggregator`](#aggregators),
+  [`MessageAggregator`](#aggregators), [`StreamingStatusTool`](#aggregators),
+  [`StreamingTextTool`](#aggregators), [`SubAgentTool`](#aggregators),
+  [`MessageBundle`](/docs/reference/messages), [`yield_from`](#forward-a-stream).
+- Hooks: [`HookRegistry`](/docs/reference/ai/hooks),
+  [`HookDeferredException`](/docs/reference/ai/hooks),
+  [`hook`](/docs/reference/ai/hooks), [`resolve_hook`](/docs/reference/ai/hooks),
+  [`defer_hook`](/docs/reference/ai/hooks), [`cancel_hook`](/docs/reference/ai/hooks),
+  [`get_hook_registry`](/docs/reference/ai/hooks),
+  [`TOOL_APPROVAL_HOOK_TYPE`](#approval-hook-type).
+- MCP: [`mcp`](/docs/reference/mcp). Import the module as `ai.agents.mcp`,
+  not `ai.mcp`.
 
 ## Aggregators
 
@@ -16,7 +46,12 @@ An `ai.events.Aggregator[Item, Result, ModelInput]` implements `feed(item)`,
 as the rich result and sends the converted value to the model.
 
 ```python signature=ai.agents.Aggregate.__init__
-def __init__(self, factory: Callable[..., events_.Aggregator[Any, Any, Any]], /, **kwargs: Any) -> None: ...
+def __init__(
+    self,
+    factory: Callable[..., ai.events.Aggregator[Any, Any, Any]],
+    /,
+    **kwargs: Any,
+) -> None: ...
 ```
 
 `Aggregate` is an `Annotated` return-type marker and callable factory. Each
@@ -66,7 +101,14 @@ assert messages.get_model_input() == ""
 ### Forward a stream
 
 ```python signature=ai.agents.yield_from
-async def yield_from(source: AsyncIterable[T], *, aggregator: Callable[[], events_.Aggregator[T, S, R]], tool_name: str | None = None, tool_call_id: str | None = None, label: object = None) -> R: ...
+async def yield_from(
+    source: AsyncIterable[T],
+    *,
+    aggregator: Callable[[], ai.events.Aggregator[T, S, R]],
+    tool_name: str | None = None,
+    tool_call_id: str | None = None,
+    label: object = None,
+) -> R: ...
 ```
 
 `yield_from` requires an active agent runtime, even for an empty source. It
@@ -82,15 +124,28 @@ executor and optional validation and conversion configuration. See its
 [field contract](/docs/reference/ai/tool-decorator).
 
 ```python signature=ai.agents.ToolResolver.__init__
-def __init__(self, tools: Sequence[AgentTool]) -> None: ...
+def __init__(self, tools: Sequence[ai.AgentTool]) -> None: ...
 ```
 
 ```python signature=ai.agents.ToolResolver.get
-def get(self, name: str) -> AgentTool | None: ...
+def get(self, name: str) -> ai.AgentTool | None: ...
 ```
 
 ```python signature=ai.agents.ToolResolver.resolve
-def resolve(self, tool_part: types.messages.ToolCallPart | Sequence[types.messages.ToolCallPart]) -> ToolCall | list[ToolCall]: ...
+@overload
+def resolve(self, tool_part: ai.messages.ToolCallPart) -> ai.ToolCall: ...
+
+
+@overload
+def resolve(
+    self, tool_part: Sequence[ai.messages.ToolCallPart]
+) -> list[ai.ToolCall]: ...
+
+
+def resolve(
+    self,
+    tool_part: ai.messages.ToolCallPart | Sequence[ai.messages.ToolCallPart],
+) -> ai.ToolCall | list[ai.ToolCall]: ...
 ```
 
 `ToolResolver` maps executable tool names to tools; later duplicate names win.
@@ -99,19 +154,21 @@ missing name and wraps approval-required calls in `GatedToolCall`. See the
 [resolution and execution stages](/docs/reference/ai/agent#resolve-and-execute-tools).
 
 ```python signature=ai.agents.BoundToolCall.__init__
-def __init__(self, part: types.messages.ToolCallPart, tool: AgentTool) -> None: ...
+def __init__(
+    self, part: ai.messages.ToolCallPart, tool: ai.AgentTool
+) -> None: ...
 ```
 
 ```python signature=ai.agents.GatedToolCall.__init__
-def __init__(self, tc: ToolCall) -> None: ...
+def __init__(self, tc: ai.ToolCall) -> None: ...
 ```
 
 ```python signature=ai.agents.BoundToolCall.__call__
-async def __call__(self, **overrides: Any) -> events_.ToolCallResult: ...
+async def __call__(self, **overrides: Any) -> ai.events.ToolCallResult: ...
 ```
 
 ```python signature=ai.agents.GatedToolCall.__call__
-async def __call__(self) -> events_.ToolCallResult: ...
+async def __call__(self) -> ai.events.ToolCallResult: ...
 ```
 
 `ToolCall` exposes `id`, `name`, `fn`, `kwargs`, and an async call returning
@@ -124,27 +181,29 @@ def __init__(self) -> None: ...
 ```
 
 ```python signature=ai.agents.ToolRunner.schedule
-def schedule(self, tc: ToolCallCallable) -> asyncio.Task[events_.ToolCallResult]: ...
+def schedule(
+    self, tc: ai.agents.ToolCallCallable
+) -> asyncio.Task[ai.events.ToolCallResult]: ...
 ```
 
 ```python signature=ai.agents.ToolRunner.discard_all
-def discard_all(self, *, except_: Collection[ToolCall] = ()) -> None: ...
+def discard_all(self, *, except_: Collection[ai.ToolCall] = ()) -> None: ...
 ```
 
 ```python signature=ai.agents.ToolRunner.events
-def events(self) -> _RestartableToolStream: ...
+def events(self) -> ai.agents.agent._RestartableToolStream: ...
 ```
 
 ```python signature=ai.agents.ToolRunner.discard
-def discard(self, task: asyncio.Task[events_.ToolCallResult]) -> None: ...
+def discard(self, task: asyncio.Task[ai.events.ToolCallResult]) -> None: ...
 ```
 
 ```python signature=ai.agents.ToolRunner.add_result
-def add_result(self, res: events_.ToolCallResult) -> None: ...
+def add_result(self, res: ai.events.ToolCallResult) -> None: ...
 ```
 
 ```python signature=ai.agents.ToolRunner.get_tool_message
-def get_tool_message(self) -> types.messages.Message | None: ...
+def get_tool_message(self) -> ai.messages.Message | None: ...
 ```
 
 Use `ToolRunner` as an async context manager. `schedule` starts a task and
@@ -158,11 +217,23 @@ cannot undo side effects already performed.
 ### Construct tool results
 
 ```python signature=ai.tool_result
-def tool_result(*items: types.messages.Message | types.messages.ToolResultPart | events_.ToolCallResult | list[types.messages.Message], tool_call_id: str | None = None, result: Any = None, tool_name: str = "", is_error: bool = False, exception: BaseException | None = None) -> events_.ToolCallResult: ...
+def tool_result(
+    *items: ai.messages.Message
+    | ai.messages.ToolResultPart
+    | ai.events.ToolCallResult
+    | list[ai.messages.Message],
+    tool_call_id: str | None = None,
+    result: Any = None,
+    tool_name: str = "",
+    is_error: bool = False,
+    exception: BaseException | None = None,
+) -> ai.events.ToolCallResult: ...
 ```
 
 ```python signature=ai.deferred_tool_result
-def deferred_tool_result(hook: types.messages.HookPart[Any], *, tool_call_id: str, tool_name: str = "") -> events_.ToolCallResult: ...
+def deferred_tool_result(
+    hook: ai.messages.HookPart[Any], *, tool_call_id: str, tool_name: str = ""
+) -> ai.events.ToolCallResult: ...
 ```
 
 `tool_result` combines supplied messages, parts, or results. When

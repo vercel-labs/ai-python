@@ -1,6 +1,8 @@
 ---
 title: "Request parameters"
 description: Inference request parameter types and sentinels.
+type: reference
+summary: "Look up inference request parameters, defaults, and sentinel values."
 ---
 
 The types and values on this page are stable and exported from `ai` and `ai.models`. Import with `from ai import InferenceRequestParams`. All listed parameter dataclasses are frozen. All constructors are keyword-only except `TokenThreshold` and the custom `ToolSelection` constructor. Frozen dataclasses do not make nested mappings immutable. An annotation is not runtime validation.
@@ -19,19 +21,21 @@ The types and values on this page are stable and exported from `ai` and `ai.mode
 
 ```python schema=ai.InferenceRequestParams
 class InferenceRequestParams:
-    sampling: SamplerParamsMap | ModelProviderDefault = DEFAULT
-    reasoning: ReasoningParams | ModelProviderDefault = DEFAULT
-    tool_calling: ToolCallingParams | None = None
-    provider_service: ProviderServiceParams | None = None
+    sampling: (
+        ai.models.core.params.SamplerParamsMap | ai.ModelProviderDefault
+    ) = ai.DEFAULT
+    reasoning: ai.ReasoningParams | ai.ModelProviderDefault = ai.DEFAULT
+    tool_calling: ai.ToolCallingParams | None = None
+    provider_service: ai.ProviderServiceParams | None = None
     safety_identifier: str | None = None
     metadata: Mapping[str, str] | None = None
     tags: frozenset[str] | None = None
-    output: OutputParams | None = None
-    cache: CacheParams | None = None
-    routing: RoutingParams | None = None
-    context_management: ContextManagementParams | None = None
-    provider_params: ProviderParamsMap | None = None
-    extra_headers: Mapping[str, str | Unset] | None = None
+    output: ai.OutputParams | None = None
+    cache: ai.CacheParams | None = None
+    routing: ai.RoutingParams | None = None
+    context_management: ai.ContextManagementParams | None = None
+    provider_params: ai.models.core.params.ProviderParamsMap | None = None
+    extra_headers: Mapping[str, str | ai.Unset] | None = None
     extra_query: Mapping[str, Any] | None = None
     extra_body: Mapping[str, Any] | None = None
 ```
@@ -43,11 +47,15 @@ class InferenceRequestParams:
 All helpers return a new dataclass instance. `with_temperature` preserves the other sampler entries and replaces the temperature entry. `with_reasoning_effort` replaces `reasoning`. `with_provider_params` merges values by exact `type(value)` and replaces entries with the same type.
 
 ```python signature=ai.InferenceRequestParams.with_temperature
-def with_temperature(self, temperature: float | ModelProviderDefault) -> Self: ...
+def with_temperature(
+    self, temperature: float | ai.ModelProviderDefault
+) -> Self: ...
 ```
 
 ```python signature=ai.InferenceRequestParams.with_reasoning_effort
-def with_reasoning_effort(self, effort: str | ModelProviderDefault | None) -> Self: ...
+def with_reasoning_effort(
+    self, effort: str | ai.ModelProviderDefault | None
+) -> Self: ...
 ```
 
 ```python signature=ai.InferenceRequestParams.with_provider_params
@@ -58,53 +66,53 @@ def with_provider_params(self, *provider_params: object) -> Self: ...
 
 ```python schema=ai.TemperatureSamplerParams
 class TemperatureSamplerParams:
-    temperature: float | ModelProviderDefault = DEFAULT
+    temperature: float | ai.ModelProviderDefault = ai.DEFAULT
 ```
 
 ## TopKSamplerParams
 
 ```python schema=ai.TopKSamplerParams
 class TopKSamplerParams:
-    top_k: int | ModelProviderDefault | None = DEFAULT
+    top_k: int | ai.ModelProviderDefault | None = ai.DEFAULT
 ```
 
 ## TopPSamplerParams
 
 ```python schema=ai.TopPSamplerParams
 class TopPSamplerParams:
-    top_p: float | ModelProviderDefault | None = DEFAULT
+    top_p: float | ai.ModelProviderDefault | None = ai.DEFAULT
 ```
 
 ## MinPSamplerParams
 
 ```python schema=ai.MinPSamplerParams
 class MinPSamplerParams:
-    min_p: float | ModelProviderDefault | None = DEFAULT
+    min_p: float | ai.ModelProviderDefault | None = ai.DEFAULT
 ```
 
 ## RepetitionPenaltyParams
 
 ```python schema=ai.RepetitionPenaltyParams
 class RepetitionPenaltyParams:
-    repetition_penalty: float | ModelProviderDefault | None = DEFAULT
-    frequency_penalty: float | ModelProviderDefault | None = DEFAULT
-    presence_penalty: float | ModelProviderDefault | None = DEFAULT
-    consideration_window: int | ModelProviderDefault | None = DEFAULT
+    repetition_penalty: float | ai.ModelProviderDefault | None = ai.DEFAULT
+    frequency_penalty: float | ai.ModelProviderDefault | None = ai.DEFAULT
+    presence_penalty: float | ai.ModelProviderDefault | None = ai.DEFAULT
+    consideration_window: int | ai.ModelProviderDefault | None = ai.DEFAULT
 ```
 
 ## SeedSamplerParams
 
 ```python schema=ai.SeedSamplerParams
 class SeedSamplerParams:
-    seed: int | RandomSeed | ModelProviderDefault | None = DEFAULT
+    seed: int | ai.RandomSeed | ai.ModelProviderDefault | None = ai.DEFAULT
 ```
 
 ## ToolSelection
 
 ```python schema=ai.ToolSelection
 class ToolSelection:
-    tools: frozenset[ToolRef]
-    mode: ToolChoiceMode
+    tools: frozenset[ai.ToolRef]
+    mode: ai.ToolChoiceMode
 ```
 
 The constructor is `ToolSelection(tools: Iterable[ToolRef] | Iterable[str], *, mode: ToolChoiceMode)`. It converts tool names to `ToolRef` and stores a `frozenset`. `mode` is required.
@@ -113,9 +121,9 @@ The constructor is `ToolSelection(tools: Iterable[ToolRef] | Iterable[str], *, m
 
 ```python schema=ai.ToolCallingParams
 class ToolCallingParams:
-    max_tool_calls: int | ModelProviderDefault | None = DEFAULT
-    parallel_tool_calls: bool | ModelProviderDefault = DEFAULT
-    tool_choice: ToolChoiceMode | ToolRef | ToolSelection
+    max_tool_calls: int | ai.ModelProviderDefault | None = ai.DEFAULT
+    parallel_tool_calls: bool | ai.ModelProviderDefault = ai.DEFAULT
+    tool_choice: ai.ToolChoiceMode | ai.ToolRef | ai.ToolSelection
 ```
 
 `tool_choice` is required. `AUTO` lets the model choose, `REQUIRED` requires some tool, and `NONE` prohibits tool calls. `ToolRef(name)` selects a named tool; `ToolSelection` applies its mode to a subset. `max_tool_calls` limits calls and `parallel_tool_calls` controls parallel calls where the provider supports those options.
@@ -124,7 +132,7 @@ class ToolCallingParams:
 
 ```python schema=ai.ReasoningParams
 class ReasoningParams:
-    effort: str | ModelProviderDefault | None = DEFAULT
+    effort: str | ai.ModelProviderDefault | None = ai.DEFAULT
 ```
 
 `effort` is provider-specific; `None` requests disabled reasoning.
@@ -133,7 +141,7 @@ class ReasoningParams:
 
 ```python schema=ai.ProviderServiceParams
 class ProviderServiceParams:
-    service_tier: str | ModelProviderDefault = DEFAULT
+    service_tier: str | ai.ModelProviderDefault = ai.DEFAULT
 ```
 
 `service_tier` is provider-specific.
@@ -151,7 +159,7 @@ class TokenThreshold:
 
 ```python schema=ai.ContextManagementParams
 class ContextManagementParams:
-    compaction: TokenThreshold | None = None
+    compaction: ai.TokenThreshold | None = None
 ```
 
 `compaction` sets a server-side compaction threshold.
@@ -162,8 +170,8 @@ class ContextManagementParams:
 class OutputParams:
     max_tokens: int | None = None
     include: frozenset[str] | None = None
-    text_verbosity: str | ModelProviderDefault | None = DEFAULT
-    reasoning_summary: str | ModelProviderDefault | None = DEFAULT
+    text_verbosity: str | ai.ModelProviderDefault | None = ai.DEFAULT
+    reasoning_summary: str | ai.ModelProviderDefault | None = ai.DEFAULT
 ```
 
 `max_tokens` limits generated tokens. `include`, `text_verbosity`, and `reasoning_summary` select provider-specific output. A `None` reasoning summary omits the summary, not reasoning.
@@ -172,8 +180,8 @@ class OutputParams:
 
 ```python schema=ai.CacheParams
 class CacheParams:
-    mode: str | ModelProviderDefault = DEFAULT
-    retention: str | ModelProviderDefault = DEFAULT
+    mode: str | ai.ModelProviderDefault = ai.DEFAULT
+    retention: str | ai.ModelProviderDefault = ai.DEFAULT
     key: str | None = None
 ```
 
@@ -183,8 +191,8 @@ class CacheParams:
 
 ```python schema=ai.RoutingTargetChain
 class RoutingTargetChain:
-    gateway: RoutingTarget
-    provider: RoutingTarget
+    gateway: ai.RoutingTarget
+    provider: ai.RoutingTarget
 ```
 
 `gateway` and `provider` are required separate routing targets.
@@ -193,10 +201,10 @@ class RoutingTargetChain:
 
 ```python schema=ai.RoutingParams
 class RoutingParams:
-    routing_target: RoutingTargetParam | None = None
+    routing_target: ai.models.core.params.RoutingTargetParam | None = None
     provider_allowlist: frozenset[str] | None = None
     provider_order: tuple[str, ...] | None = None
-    provider_ranking: ProviderRankingStrategy | None = None
+    provider_ranking: ai.ProviderRankingStrategy | None = None
     fallback_models: tuple[str, ...] | None = None
 ```
 

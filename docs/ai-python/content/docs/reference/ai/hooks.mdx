@@ -1,6 +1,8 @@
 ---
 title: "Hooks"
 description: Suspend and resume agent work for external input.
+type: reference
+summary: "Suspend, resolve, defer, and cancel agent hooks with a hook registry."
 ---
 
 The hook APIs are stable. Import `hook`, `resolve_hook`, `defer_hook`,
@@ -12,19 +14,41 @@ pre-registered. A registry alone does not create a runtime.
 ## API
 
 ```python signature=ai.hook
-async def hook(hook: str | messages_.HookPart[Any], *, payload: type[T], metadata: dict[str, Any] | None = None, tool_call_id: str | None = None, registry: HookRegistry | None = None) -> T: ...
+async def hook(
+    hook: str | ai.messages.HookPart[Any],
+    *,
+    payload: type[T],
+    metadata: dict[str, Any] | None = None,
+    tool_call_id: str | None = None,
+    registry: ai.HookRegistry | None = None,
+) -> T: ...
 ```
 
 ```python signature=ai.resolve_hook
-def resolve_hook(hook: str | messages_.HookPart[Any], data: pydantic.BaseModel | dict[str, Any] | BaseException, *, payload: type[pydantic.BaseModel] | None = None, registry: HookRegistry | None = None) -> None: ...
+def resolve_hook(
+    hook: str | ai.messages.HookPart[Any],
+    data: pydantic.BaseModel | dict[str, Any] | BaseException,
+    *,
+    payload: type[pydantic.BaseModel] | None = None,
+    registry: ai.HookRegistry | None = None,
+) -> None: ...
 ```
 
 ```python signature=ai.defer_hook
-def defer_hook(hook_part: messages_.HookPart[Any], *, registry: HookRegistry | None = None) -> None: ...
+def defer_hook(
+    hook_part: ai.messages.HookPart[Any],
+    *,
+    registry: ai.HookRegistry | None = None,
+) -> None: ...
 ```
 
 ```python signature=ai.cancel_hook
-async def cancel_hook(hook: str | messages_.HookPart[Any], *, reason: str | None = None, registry: HookRegistry | None = None) -> None: ...
+async def cancel_hook(
+    hook: str | ai.messages.HookPart[Any],
+    *,
+    reason: str | None = None,
+    registry: ai.HookRegistry | None = None,
+) -> None: ...
 ```
 
 ```python signature=ai.agents.hooks.HookRegistry.__init__
@@ -32,15 +56,15 @@ def __init__(self) -> None: ...
 ```
 
 ```python signature=ai.get_hook_registry
-def get_hook_registry() -> HookRegistry: ...
+def get_hook_registry() -> ai.HookRegistry: ...
 ```
 
 ```python signature=ai.agents.hooks.use_hook_registry
-def use_hook_registry(registry: HookRegistry) -> AsyncIterator[None]: ...
+def use_hook_registry(registry: ai.HookRegistry) -> AsyncIterator[None]: ...
 ```
 
 ```python signature=ai.HookDeferredException.__init__
-def __init__(self, hook: messages_.HookPart[Any]) -> None: ...
+def __init__(self, hook: ai.messages.HookPart[Any]) -> None: ...
 ```
 
 The hook target is a label string or a `HookPart` whose `hook_id` supplies the
@@ -83,8 +107,9 @@ stateDiagram-v2
   a later registration for the same label replaces it. The next `hook` consumes
   it before suspension, validates it, and emits no pending or resolved hook event.
 - `cancel_hook` requires a live hook. It removes and cancels the future, then
-  emits a cancelled event. The awaiter receives `CancelledError`. Cancellation
-  cannot pre-register a future cancellation.
+  emits a cancelled event whose `hook_type` is `""` and `tool_call_id` is `None`.
+  The awaiter receives `CancelledError`. Cancellation cannot pre-register a
+  future cancellation.
 - For request/response deferral, call `defer_hook` on a pending hook, drain the
   stream, and persist `stream.messages` plus the hook information. A gated
   tool converts deferral to a placeholder. On the next run, register the
@@ -140,8 +165,9 @@ asyncio.run(main())
 
 A run installs its registry in its consumer context and loop. Nested runs reuse
 that registry unless another is supplied. `get_hook_registry` returns the
-current registry. `use_hook_registry` installs one in the current task and
-inherited task contexts, then restores the prior value on exit. Pass an explicit
+current registry. Use `async with use_hook_registry(registry):` to install a
+registry in the current task and inherited task contexts; the context manager
+restores the prior value on exit. Pass an explicit
 registry to independent tasks. Pending registrations remain in a retained
 registry until consumed or the registry is discarded. Labels must be unique
 among concurrently live hooks in a registry: a duplicate overwrites the live

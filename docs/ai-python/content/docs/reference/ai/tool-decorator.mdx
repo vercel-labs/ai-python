@@ -10,18 +10,68 @@ Import `tool` and `AgentTool` from `ai`. Stability: `stable`.
 ## Decorator
 
 ```python signature=ai.tool
+@overload
+def tool[**P, R](fn: Callable[P, Awaitable[R]], /) -> ai.AgentTool: ...
+
+
+@overload
+def tool[**P, T](fn: Callable[P, AsyncIterable[T]], /) -> ai.AgentTool: ...
+
+
+@overload
+def tool[**P](
+    *,
+    require_approval: bool,
+    to_model_input: Callable[[Any], Any] | None = None,
+    return_type: Any = None,
+) -> Callable[
+    [Callable[P, Awaitable[Any] | AsyncIterable[Any]]], ai.AgentTool
+]: ...
+
+
+@overload
+def tool[**P](
+    *,
+    return_type: Any,
+    require_approval: bool = False,
+    to_model_input: Callable[[Any], Any] | None = None,
+) -> Callable[
+    [Callable[P, Awaitable[Any] | AsyncIterable[Any]]], ai.AgentTool
+]: ...
+
+
+@overload
+def tool[**P](
+    *,
+    aggregator: Callable[[], ai.events.Aggregator[Any, Any, Any]],
+    require_approval: bool = False,
+    return_type: Any = None,
+) -> Callable[[Callable[P, AsyncIterable[Any]]], ai.AgentTool]: ...
+
+
+@overload
+def tool[**P](
+    *,
+    to_model_input: Callable[[Any], Any],
+    require_approval: bool = False,
+    return_type: Any = None,
+) -> Callable[
+    [Callable[P, Awaitable[Any] | AsyncIterable[Any]]], ai.AgentTool
+]: ...
+
+
 def tool[**P, T, R](
     fn: Callable[P, Awaitable[R]] | Callable[P, AsyncIterable[T]] | None = None,
     /,
     *,
-    aggregator: Callable[[], events_.Aggregator[Any, Any, Any]] | None = None,
+    aggregator: Callable[[], ai.events.Aggregator[Any, Any, Any]] | None = None,
     require_approval: bool = False,
     to_model_input: Callable[[Any], Any] | None = None,
     return_type: Any = None,
 ) -> (
-    Callable[[Callable[P, AsyncIterable[Any]]], AgentTool]
-    | Callable[[Callable[P, Awaitable[R]]], AgentTool]
-    | AgentTool
+    Callable[[Callable[P, AsyncIterable[Any]]], ai.AgentTool]
+    | Callable[[Callable[P, Awaitable[R]]], ai.AgentTool]
+    | ai.AgentTool
 ): ...
 ```
 
@@ -114,10 +164,10 @@ asyncio.run(main())
 
 ```python schema=ai.AgentTool
 class AgentTool:
-    tool: Tool
+    tool: ai.Tool
     fn: Callable[..., Any]
     validator: type[pydantic.BaseModel] | None = None
-    aggregator: Callable[[], events_.Aggregator[Any, Any, Any]] | None = None
+    aggregator: Callable[[], ai.events.Aggregator[Any, Any, Any]] | None = None
     to_model_input: Callable[[Any], Any] | None = None
     return_type: Any = None
 ```

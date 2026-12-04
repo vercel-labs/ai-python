@@ -1,23 +1,36 @@
 ---
 title: "Models"
 description: Model and provider contracts for inference.
+type: reference
+summary: "Use model and provider contracts, structural protocols, and probing."
 ---
 
 `ai.Model`, `ai.models.ModelLike`, and `ai.models.ProviderLike` are stable. Import the concrete model with `from ai import Model`. Import the protocols with `from ai.models import ModelLike, ProviderLike`.
+
+## `ai.models` exports
+
+Import these names from `ai.models`. The links identify their contracts.
+
+- Model contracts on this page: `Model`, `ModelLike`, `ProviderLike`, `probe`.
+- [Provider contracts](/docs/reference/ai.providers): `Provider`, `ProviderProtocol`.
+- [Streaming](/docs/reference/ai/stream): `Stream`, `stream`.
+- [Generation](/docs/reference/ai/experimental-generate): `generate`, `experimental_generate` (deprecated; use `generate`).
+- [Model lookup](/docs/reference/ai/get-model): `get_model`.
+- [Request parameters](/docs/reference/ai/params): `DEFAULT`, `GLOBAL`, `RANDOM`, `UNSET`, `CacheParams`, `CloudRegion`, `ContextManagementParams`, `GeoRegion`, `InferenceRequestParams`, `MinPSamplerParams`, `ModelProviderDefault`, `OutputParams`, `ProviderRankingStrategy`, `ProviderServiceParams`, `RandomSeed`, `ReasoningParams`, `RepetitionPenaltyParams`, `RoutingParams`, `RoutingTarget`, `RoutingTargetChain`, `SeedSamplerParams`, `TemperatureSamplerParams`, `TokenThreshold`, `ToolCallingParams`, `ToolChoiceMode`, `ToolRef`, `ToolSelection`, `TopKSamplerParams`, `TopPSamplerParams`, `Unset`.
 
 ## Model
 
 ```python schema=ai.Model
 class Model:
     id: str
-    provider: base.Provider[Any]
-    protocol: base.ProviderProtocol[Any] | None = None
+    provider: ai.Provider[Any]
+    protocol: ai.ProviderProtocol[Any] | None = None
 ```
 
 `Model` is a Pydantic model. `id` is the identifier sent to the provider. `provider` is a concrete `ai.Provider`; `protocol` is an optional model-level wire-protocol override. `protocol=None` is excluded from serialization. `model.with_protocol(protocol)` returns a model copy with that override, without changing the original. `repr` shows the ID and provider; the hash includes ID, provider, and protocol.
 
 ```python signature=ai.Model.with_protocol
-def with_protocol(self, protocol: base.ProviderProtocol[Any]) -> Self: ...
+def with_protocol(self, protocol: ai.ProviderProtocol[Any]) -> Self: ...
 ```
 
 ## `ModelLike` and `ProviderLike`
@@ -28,26 +41,26 @@ def with_protocol(self, protocol: base.ProviderProtocol[Any]) -> Self: ...
 def stream(
     self,
     model: M,
-    messages: list[types.messages.Message],
+    messages: list[ai.messages.Message],
     /,
     *,
-    tools: Sequence[types.tools.Tool] | None = None,
+    tools: Sequence[ai.Tool] | None = None,
     output_type: type[pydantic.BaseModel] | None = None,
-    params: params_.InferenceRequestParams | None = None,
-) -> AsyncGenerator[types.events.Event]: ...
+    params: ai.InferenceRequestParams | None = None,
+) -> AsyncGenerator[ai.events.Event]: ...
 ```
 
 ```python signature=ai.models.ProviderLike.generate
 async def generate(
     self,
     model: M,
-    messages: list[types.messages.Message],
+    messages: list[ai.messages.Message],
     /,
     *,
-    tools: Sequence[types.tools.Tool] | None = None,
+    tools: Sequence[ai.Tool] | None = None,
     output_type: type[pydantic.BaseModel] | None = None,
-    params: params_.InferenceRequestParams | None = None,
-) -> types.messages.Message: ...
+    params: ai.InferenceRequestParams | None = None,
+) -> ai.messages.Message: ...
 ```
 
 `stream` yields events for one assistant message and must end with `StreamEnd`. `generate` returns one complete message. A provider without native generation can raise `NotImplementedError`; `ai.generate` then drains `stream`. The concrete `ai.Provider` delegates to the model's `protocol` when set, otherwise to its own protocol override or default. See [generate](/docs/reference/ai/experimental-generate).
@@ -57,7 +70,7 @@ async def generate(
 `ai.probe` is stable. Import with `from ai import probe`.
 
 ```python signature=ai.probe
-async def probe(model: model_.Model) -> None: ...
+async def probe(model: ai.Model) -> None: ...
 ```
 
 `probe` awaits `model.provider.probe(model)` and returns `None` on success. The provider decides how to check the model. OpenAI-compatible and Anthropic-compatible providers retrieve model metadata. AI Gateway checks credentials through the credits endpoint and checks the model ID against the Gateway configuration. TypeSafe checks the model ID against its model list. These operations can make network requests.
