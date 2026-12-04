@@ -19,11 +19,7 @@
     "RunBlocked", "Retry", "AgentEvent", "drop_discarded", "RunStateTracker",
 ]
 "ai.tools" = ["ToolApproval", "ToolSpec", "ToolConfig", "Tool"]
-"ai.util" = [
-    "AsyncIterableQueue", "MultiWaiter", "OrderedSet", "FrozenMapping", "TaskGroup",
-    "get_loop_closing_checker", "maybe_aclosing", "run_right_now", "decouple",
-    "AsyncContextManagerGenerator", "merge",
-]
+
 
 # Do not add omissions here to make the baseline pass. Each exception needs a
 # specific compatibility or internal-only reason. New public APIs need docs.
@@ -32,3 +28,5 @@
 "ai.util.get_loop_closing_checker" = "Internal loop-shutdown helper used by TaskGroup; not an application API."
 "ai.util.run_right_now" = "Internal asyncio scheduling helper used by decouple; not an application API."
 "ai.util.AsyncContextManagerGenerator" = "Internal adapter returned by merge; applications use the async context manager protocol."
+
+"ai.messages.DUMMY_TOOL_CALL" = "Internal placeholder ToolCallPart used by provider protocol adapters; not an application tool call."

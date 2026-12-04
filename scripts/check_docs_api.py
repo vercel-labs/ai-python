@@ -10,14 +10,16 @@ import inspect
 import pathlib
 import re
 import sys
+import textwrap
 import tomllib
 import typing
+import warnings
 from typing import Any
 
 ParameterShape = tuple[str, str, str, str]
 SignatureShape = tuple[tuple[ParameterShape, ...], str]
-LiveParameterShape = tuple[str, str, str, set[str]]
-LiveSignatureShape = tuple[tuple[LiveParameterShape, ...], str]
+LiveParameterShape = tuple[str, str, set[str], set[str]]
+LiveSignatureShape = tuple[tuple[LiveParameterShape, ...], set[str]]
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REFERENCE = pathlib.Path("docs/ai-python/content/docs/reference")
@@ -49,37 +51,106 @@ FENCE = re.compile(r"^```([^\n]*)\n(.*?)^```\s*$", re.M | re.S)
 
 
 def resolve(name: str) -> Any:
-    """Resolve the longest importable module, then its public attributes."""
+    """Prefer public attributes over same-named implementation modules."""
     parts = name.split(".")
-    for end in range(len(parts), 0, -1):
-        try:
-            obj = importlib.import_module(".".join(parts[:end]))
-        except ModuleNotFoundError as exc:
-            requested = ".".join(parts[:end])
-            if exc.name != requested and not requested.startswith(
-                f"{exc.name}."
+    obj = importlib.import_module(parts[0])
+    for part in parts[1:]:
+        with warnings.catch_warnings(
+            action="ignore", category=DeprecationWarning
+        ):
+            try:
+                obj = getattr(obj, part)
+                continue
+            except AttributeError:
+                pass
+        if inspect.ismodule(obj):
+            requested = f"{obj.__name__}.{part}"
+            try:
+                obj = importlib.import_module(requested)
+                continue
+            except ModuleNotFoundError as exc:
+                if exc.name != requested and not requested.startswith(
+                    f"{exc.name}."
+                ):
+                    raise
+        else:
+            # Pydantic removes field attributes from the class namespace.
+            for attribute in (
+                "model_fields",
+                "__dataclass_fields__",
+                "__annotations__",
             ):
-                raise
+                fields = getattr(obj, attribute, {})
+                if part in fields:
+                    obj = fields[part]
+                    break
+            else:
+                raise AttributeError(f"{name}: no public attribute {part}")
             continue
-        for part in parts[end:]:
-            obj = getattr(obj, part)
-        return obj
-    raise ValueError(f"no module in {name}")
+        raise AttributeError(f"{name}: no public attribute {part}")
+    return obj
+
+
+class CanonicalExpression(ast.NodeTransformer):
+    """Compare source spellings, not private module paths or typing metadata."""
+
+    def visit_Attribute(self, node: ast.Attribute) -> ast.Name:  # noqa: N802
+        return ast.Name(
+            id="field" if node.attr in {"Field", "field"} else node.attr
+        )
+
+    def visit_Name(self, node: ast.Name) -> ast.Name:  # noqa: N802
+        return ast.Name(id="field" if node.id == "Field" else node.id)
+
+    def visit_Subscript(self, node: ast.Subscript) -> ast.AST:  # noqa: N802
+        transformed = self.generic_visit(node)
+        assert isinstance(transformed, ast.Subscript)
+        node = transformed
+        if isinstance(node.value, ast.Name) and node.value.id == "Annotated":
+            return (
+                node.slice.elts[0]
+                if isinstance(node.slice, ast.Tuple)
+                else node.slice
+            )
+        return node
 
 
 def normalized(value: str) -> str:
-    """Ignore formatting and spelling of typing/builtins qualification only."""
-    value = value.replace("typing.", "").replace("builtins.", "")
-    value = re.sub(
-        r"\b(?:dataclasses\.field|pydantic\.Field|Field)\(", "field(", value
-    )
+    """Normalize type qualifiers, strings, TypeVars, and metadata."""
+    value = re.sub(r"(?<!\w)~(?=\w)", "", value)
     try:
         node = ast.parse(value, mode="eval").body
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             return normalized(node.value)
-        return ast.dump(node, include_attributes=False)
+        return ast.dump(
+            CanonicalExpression().visit(node), include_attributes=False
+        )
     except SyntaxError:
         return value
+
+
+def source_tree(obj: Any) -> ast.Module | None:
+    """Read SDK declarations without evaluating documentation expressions."""
+    try:
+        return ast.parse(textwrap.dedent(inspect.getsource(obj)))
+    except (OSError, TypeError, SyntaxError):
+        return None
+
+
+def source_fields(obj: Any) -> dict[str, ast.AnnAssign]:
+    result = {}
+    for base in reversed(getattr(obj, "__mro__", ())):
+        tree = source_tree(base)
+        if tree and isinstance(tree.body[0], ast.ClassDef):
+            result.update(
+                {
+                    node.target.id: node
+                    for node in tree.body[0].body
+                    if isinstance(node, ast.AnnAssign)
+                    and isinstance(node.target, ast.Name)
+                }
+            )
+    return result
 
 
 def annotation(value: object) -> str:
@@ -170,6 +241,16 @@ def live_signature(obj: Any) -> LiveSignatureShape:
         obj = obj.fget
     sig = inspect.signature(obj)
     factories = {}
+    declarations = source_fields(obj)
+    source_parameters = {}
+    source_returns = set()
+    tree = source_tree(obj)
+    if tree and isinstance(
+        tree.body[0], ast.FunctionDef | ast.AsyncFunctionDef
+    ):
+        params, returns = signature_shape(tree.body[0])
+        source_parameters = {param[0]: param for param in params}
+        source_returns.add(returns)
     if dataclasses.is_dataclass(obj):
         factories = {
             field.name: field.default_factory
@@ -182,31 +263,154 @@ def live_signature(obj: Any) -> LiveSignatureShape:
             for name, field in obj.model_fields.items()
             if field.default_factory is not None
         }
-    return tuple(
-        (
-            p.name,
-            p.kind.name,
-            annotation(p.annotation),
-            default_options(p.default, factories.get(p.name)),
-        )
-        for p in sig.parameters.values()
-    ), annotation(sig.return_annotation)
+    parameters = []
+    for param in sig.parameters.values():
+        annotations = {annotation(param.annotation)}
+        defaults = default_options(param.default, factories.get(param.name))
+        if param.name in source_parameters:
+            source = source_parameters[param.name]
+            annotations.add(source[2])
+            defaults.add(source[3])
+        if param.name in declarations:
+            declaration = declarations[param.name]
+            annotations.add(expression(declaration.annotation))
+            defaults.add(expression(declaration.value))
+        parameters.append((param.name, param.kind.name, annotations, defaults))
+    return tuple(parameters), {
+        annotation(sig.return_annotation)
+    } | source_returns
 
 
 def signatures_match(
-    documented: SignatureShape,
-    runtime: LiveSignatureShape,
+    documented: SignatureShape, runtime: LiveSignatureShape
 ) -> bool:
     params, returns = documented
     live_params, live_returns = runtime
     return (
-        returns == live_returns
+        returns in live_returns
         and len(params) == len(live_params)
         and all(
-            doc[:3] == live[:3] and doc[3] in live[3]
+            doc[:2] == live[:2] and doc[2] in live[2] and doc[3] in live[3]
             for doc, live in zip(params, live_params, strict=True)
         )
     )
+
+
+def schema_default_matches(
+    node: ast.expr | None, field: Any, source: ast.AnnAssign | None
+) -> bool:
+    """Validate effective defaults and supplied alias/init/repr declarations."""
+    required = (
+        field.is_required()
+        if hasattr(field, "is_required")
+        else field.default is dataclasses.MISSING
+    )
+    value = inspect.Parameter.empty if required else field.default
+    factory = field.default_factory
+    if factory is dataclasses.MISSING:
+        factory = None
+    options = default_options(value, factory)
+    if node is None:
+        return "" in options
+    if isinstance(node, ast.Call) and normalized(
+        ast.unparse(node.func)
+    ) == normalized("field"):
+        keywords = {item.arg: item.value for item in node.keywords}
+        for key in ("alias", "init", "repr"):
+            if key in keywords and expression(keywords[key]) != normalized(
+                repr(getattr(field, key, None))
+            ):
+                return False
+        if "default_factory" in keywords:
+            if factory is None:
+                return False
+            documented_factory = expression(keywords["default_factory"])
+            candidates = {
+                normalized("..."),
+                normalized(getattr(factory, "__name__", repr(factory))),
+            }
+            if source and isinstance(source.value, ast.Call):
+                candidates.update(
+                    expression(item.value)
+                    for item in source.value.keywords
+                    if item.arg == "default_factory"
+                )
+            return documented_factory in candidates
+        if factory is not None:
+            return False
+        default = keywords.get("default", node.args[0] if node.args else None)
+        return expression(default) in options
+    if expression(node) in options:
+        return True
+    return source is not None and expression(node) == expression(source.value)
+
+
+def schema_matches(obj: Any, documented: dict[str, ast.AnnAssign]) -> bool:
+    declarations = source_fields(obj)
+    if hasattr(obj, "model_fields"):
+        fields = {
+            name: field
+            for name, field in obj.model_fields.items()
+            if not name.startswith("_")
+        }
+    elif dataclasses.is_dataclass(obj):
+        fields = {
+            field.name: field
+            for field in dataclasses.fields(obj)
+            if not field.name.startswith("_")
+        }
+    elif typing.is_typeddict(obj):
+        hints = typing.get_type_hints(obj, include_extras=True)
+        return documented.keys() == hints.keys() and all(
+            expression(node.annotation)
+            in {
+                annotation(hints[name]),
+                expression(declarations[name].annotation)
+                if name in declarations
+                else "",
+            }
+            and node.value is None
+            for name, node in documented.items()
+        )
+    else:
+        raise TypeError("not a Pydantic model, dataclass, or TypedDict")
+    # InitVar and ClassVar are source declarations, not instance/model fields.
+    optional = {}
+    for name, declaration in declarations.items():
+        declared_type = declaration.annotation
+        head = (
+            declared_type.value
+            if isinstance(declared_type, ast.Subscript)
+            else declared_type
+        )
+        if expression(head) in {normalized("InitVar"), normalized("ClassVar")}:
+            optional[name] = declaration
+    if (
+        not fields.keys() <= documented.keys()
+        or documented.keys() - fields.keys() - optional.keys()
+    ):
+        return False
+    for name, node in documented.items():
+        source = declarations.get(name)
+        if name in optional:
+            if expression(node.annotation) != expression(
+                optional[name].annotation
+            ) or expression(node.value) != expression(optional[name].value):
+                return False
+            continue
+        field = fields[name]
+        types = {
+            annotation(
+                field.annotation if hasattr(field, "annotation") else field.type
+            )
+        }
+        if source:
+            types.add(expression(source.annotation))
+        if expression(
+            node.annotation
+        ) not in types or not schema_default_matches(node.value, field, source):
+            return False
+    return True
 
 
 def check_contract(kind: str, name: str, code: str) -> list[str]:
@@ -224,8 +428,15 @@ def check_contract(kind: str, name: str, code: str) -> list[str]:
             ]
             if not nodes or len(nodes) != len(tree.body):
                 return [f"{name}: signature fence must contain function stubs"]
-            shapes = [live_signature(f) for f in typing.get_overloads(obj)]
+            overloads = (
+                typing.get_overloads(obj)
+                if hasattr(obj, "__module__") and hasattr(obj, "__qualname__")
+                else []
+            )
+            shapes = [live_signature(f) for f in overloads]
             shapes.append(live_signature(obj))
+            if inspect.ismethod(obj) and isinstance(obj.__self__, type):
+                shapes.append(live_signature(obj.__func__))
             return [
                 f"{name}: signature mismatch: {ast.unparse(n.args)}"
                 for n in nodes
@@ -238,58 +449,15 @@ def check_contract(kind: str, name: str, code: str) -> list[str]:
         if len(classes) != 1:
             return [f"{name}: schema fence must contain one class"]
         documented = {
-            n.target.id: (expression(n.annotation), expression(n.value))
-            for n in classes[0].body
-            if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
+            node.target.id: node
+            for node in classes[0].body
+            if isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
         }
-        if hasattr(obj, "model_fields"):
-            fields = {
-                key: (
-                    annotation(field.annotation),
-                    default_options(
-                        inspect.Parameter.empty
-                        if field.is_required()
-                        else field.default,
-                        field.default_factory,
-                    ),
-                )
-                for key, field in obj.model_fields.items()
-                if not key.startswith("_")
-            }
-        elif dataclasses.is_dataclass(obj):
-            fields = {
-                field.name: (
-                    annotation(field.type),
-                    default_options(
-                        field.default,
-                        None
-                        if field.default_factory is dataclasses.MISSING
-                        else field.default_factory,
-                    ),
-                )
-                for field in dataclasses.fields(obj)
-                if not field.name.startswith("_")
-            }
-        elif typing.is_typeddict(obj):
-            fields = {
-                key: (annotation(value), {""})
-                for key, value in typing.get_type_hints(
-                    obj, include_extras=True
-                ).items()
-            }
-        else:
-            return [f"{name}: not a Pydantic model, dataclass, or TypedDict"]
-        matches = documented.keys() == fields.keys() and all(
-            documented[key][0] == value[0] and documented[key][1] in value[1]
-            for key, value in fields.items()
-        )
         return (
             []
-            if matches
-            else [
-                f"{name}: schema mismatch; documented={documented!r}; "
-                f"runtime={fields!r}"
-            ]
+            if schema_matches(obj, documented)
+            else [f"{name}: schema mismatch"]
         )
     except (
         AttributeError,
@@ -315,6 +483,51 @@ def module_page(module: str) -> str:
     if module == "ai.ops.experimental":
         return "ops"
     return module.removeprefix("ai.")
+
+
+def symbol_exists(name: str) -> bool:
+    try:
+        resolve(name)
+        return True
+    except (AttributeError, ImportError, ValueError):
+        return False
+
+
+def prose_symbols(text: str, namespace: str | None) -> set[str]:
+    """Check qualified symbols and explicitly scoped API/helper lists."""
+    # These are SDK-emitted OTel string keys, not Python identifiers. Other
+    # string-valued keys must use quoted string literals in inline code.
+    attribute_keys = {
+        "ai.replay",
+        "ai.hook.label",
+        "ai.hook.type",
+        "ai.hook.status",
+    }
+    result = (
+        set(re.findall(r"`(ai(?:\.[A-Za-z_]\w*)+)`", text)) - attribute_keys
+    )
+    scope = namespace
+    api_list = False
+    for line in FENCE.sub("", text).splitlines():
+        if line.startswith("#"):
+            heading = line.lstrip("# ").strip("`")
+            if re.fullmatch(r"ai(?:\.[A-Za-z_]\w*)+", heading):
+                scope = heading
+            api_list = bool(
+                re.search(
+                    r"(?i)\b(helpers|primitives|exports|"
+                    r"public APIs|public symbols)\b",
+                    heading,
+                )
+            )
+        elif line.strip().endswith(":"):
+            api_list = bool(
+                re.search(r"(?i)\b(helpers|primitives|exports)\b", line)
+            )
+        match = re.fullmatch(r"\s*- `([A-Za-z_]\w*)`\s*", line)
+        if scope and api_list and match:
+            result.add(f"{scope}.{match[1]}")
+    return result
 
 
 def check(
@@ -379,46 +592,47 @@ def check(
                         f"{sorted(actual.symmetric_difference(exports))}"
                     )
             slug = module_page(module)
-            text = pages.get(slug, pages.get(slug + "/index", ""))
+            slugs = (
+                (
+                    "ai/models",
+                    "ai/params",
+                    "ai/get-model",
+                    "ai/experimental-generate",
+                    "ai/index",
+                )
+                if module == "ai.models"
+                else (slug,)
+            )
+            text = "\n".join(
+                pages.get(item, pages.get(item + "/index", ""))
+                for item in slugs
+            )
             if not text:
                 errors.append(
                     f"{module}: missing module reference page ({slug})"
                 )
             for export in exports:
                 name = f"{module}.{export}"
-                if not hasattr(obj, export):
+                if not symbol_exists(f"{module}.{export}"):
                     errors.append(f"{name}: exported symbol does not exist")
                 elif name not in exclusions and not re.search(
-                    rf"(?<![\w.]){re.escape(export)}(?!\w)", text
+                    rf"(?<!\w){re.escape(export)}(?!\w)", text
                 ):
                     errors.append(f"{name}: undocumented export")
         except ImportError as exc:
             errors.append(f"{module}: import failed: {exc}")
     for slug, text in pages.items():
-        for symbol in re.findall(r"`(ai(?:\.[A-Za-z_]\w*)+)`", text):
-            try:
-                resolve(symbol)
-            except (AttributeError, ImportError, ValueError):
-                errors.append(f"{slug}: nonexistent documented symbol {symbol}")
-        # Bare inline names on a module page are also declarations. Resolve
-        # names in API lists/headings, not arbitrary prose parameter names.
         namespace = next(
             (
-                m
-                for m in modules
-                if module_page(m) in (slug, slug.removesuffix("/index"))
+                module
+                for module in modules
+                if module_page(module) in (slug, slug.removesuffix("/index"))
             ),
             None,
         )
-        if namespace == "ai.util":
-            for match in re.finditer(r"^\s*- `([A-Za-z_]\w*)`\s*$", text, re.M):
-                try:
-                    resolve(f"{namespace}.{match[1]}")
-                except (AttributeError, ImportError, ValueError):
-                    errors.append(
-                        f"{slug}: nonexistent documented symbol "
-                        f"{namespace}.{match[1]}"
-                    )
+        for symbol in prose_symbols(text, namespace):
+            if not symbol_exists(symbol):
+                errors.append(f"{slug}: nonexistent documented symbol {symbol}")
         for match in FENCE.finditer(text):
             tag = re.fullmatch(
                 r"python (signature|schema)=([\w.]+)", match[1].strip()

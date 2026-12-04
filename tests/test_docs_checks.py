@@ -1,19 +1,32 @@
 from __future__ import annotations
 
+import ast
 import dataclasses
 import importlib.util
 import json
+import os
 import pathlib
 import sys
 import tempfile
+import textwrap
 import types
 from collections.abc import Iterator
-from typing import Any, NotRequired, TypedDict, overload
+from typing import (
+    Annotated,
+    Any,
+    ClassVar,
+    Literal,
+    NotRequired,
+    TypedDict,
+    overload,
+)
 
 import pydantic
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+FixtureRole = Literal["user", "agent"]
+_FIXTURE_DEFAULT = object()
 
 
 def load_script(name: str) -> Any:
@@ -52,12 +65,12 @@ def page(root: pathlib.Path, slug: str, text: str) -> pathlib.Path:
 
 
 def test_baseline_phantom_and_export_omission(doc_root: pathlib.Path) -> None:
-    page(doc_root, "reference/util", "- `unwrap_generator_exit`\n")
-    errors = api.check(doc_root, ("ai.util", "ai.durable"))
-    assert any(
-        "missing __all__ or checked export manifest" in error
-        for error in errors
+    page(
+        doc_root,
+        "reference/util",
+        "Lifecycle helpers:\n\n- `unwrap_generator_exit`\n",
     )
+    errors = api.check(doc_root, ("ai.util", "ai.durable"))
     assert any(
         "nonexistent documented symbol ai.util.unwrap_generator_exit" in error
         for error in errors
@@ -68,6 +81,30 @@ def test_baseline_phantom_and_export_omission(doc_root: pathlib.Path) -> None:
     )
     assert any(
         "ai.durable: missing module reference page" in error for error in errors
+    )
+
+
+@pytest.fixture
+def export_module(
+    doc_root: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> Any:
+    source = doc_root / "docs_fixture_exports.py"
+    source.write_text("def available(): pass\ndef added(): pass\n")
+    module: Any = types.ModuleType("docs_fixture_exports")
+    module.__file__ = str(source)
+    module.available = lambda: None
+    module.added = lambda: None
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    page(doc_root, "reference/docs_fixture_exports", "`available` `added`\n")
+    return module
+
+
+def test_missing_export_manifest(
+    doc_root: pathlib.Path, export_module: Any
+) -> None:
+    assert any(
+        "missing __all__ or checked export manifest" in error
+        for error in api.check(doc_root, (export_module.__name__,))
     )
 
 
@@ -91,16 +128,22 @@ def test_export_coverage_and_reasoned_exclusion(doc_root: pathlib.Path) -> None:
 
 
 def test_export_manifest_cannot_silently_hide_new_names(
-    doc_root: pathlib.Path,
+    doc_root: pathlib.Path, export_module: Any
 ) -> None:
-    page(doc_root, "reference/util", "`merge`\n")
-    (doc_root / "docs_exclusions.toml").write_text(
-        '[exports]\n"ai.util" = ["merge"]\n'
-    )
+    manifest = doc_root / "docs_exclusions.toml"
+    manifest.write_text('[exports]\n"docs_fixture_exports" = ["available"]\n')
     assert any(
         "export manifest drift" in error
-        for error in api.check(doc_root, ("ai.util",))
+        for error in api.check(doc_root, (export_module.__name__,))
     )
+    manifest.write_text(
+        '[exports]\n"docs_fixture_exports" = ["available", "added"]\n'
+    )
+    assert api.check(doc_root, (export_module.__name__,)) == []
+    # Adding __all__ takes precedence over the source manifest, as in PR 6.
+    export_module.__all__ = ["available", "added"]
+    manifest.write_text("")
+    assert api.check(doc_root, (export_module.__name__,)) == []
 
 
 def test_public_alias_resolution() -> None:
@@ -153,6 +196,26 @@ def contract_module(monkeypatch: pytest.MonkeyPatch) -> Any:
     module.Model = Model
     module.Mapping = Mapping
     module.Methods = Methods
+
+    @dataclasses.dataclass
+    class AdvancedRecord:
+        resume: dataclasses.InitVar[str | None] = None
+        cwd: str = dataclasses.field(default_factory=os.getcwd)
+        session: str = dataclasses.field(init=False, repr=False)
+        version: ClassVar[int] = 1
+
+    class WireModel(pydantic.BaseModel):
+        role: FixtureRole
+        values: Annotated[list[int], pydantic.Field(min_length=1)]
+        payload: object = _FIXTURE_DEFAULT
+        identifier: str = pydantic.Field(default_factory=lambda: "fixed")
+        metadata: dict[str, str] | None = pydantic.Field(
+            default=None, alias="providerMetadata"
+        )
+        required_alias: str = pydantic.Field(alias="wireName")
+
+    module.AdvancedRecord = AdvancedRecord
+    module.WireModel = WireModel
 
     @overload
     def overloaded(value: int) -> int: ...
@@ -303,6 +366,71 @@ def test_tagged_phantom_and_bad_python_fail(doc_root: pathlib.Path) -> None:
     assert all("cannot be verified" in error for error in errors)
 
 
+@pytest.mark.parametrize(
+    ("frontmatter", "diagnostic"),
+    [
+        ("", "missing YAML frontmatter"),
+        ("---\ntitle: Example\n", "unclosed YAML frontmatter"),
+        (
+            "title: Example\ndescription: Example\nsummary: Example\n",
+            "frontmatter type must be a non-empty string",
+        ),
+        (
+            "title: Example\ndescription: Example\ntype: guide\n"
+            "summary: Example\n",
+            "frontmatter type must be reference",
+        ),
+        (
+            "title: Example\ndescription: Example\ntype: reference\n",
+            "frontmatter summary must be a non-empty string",
+        ),
+        (
+            "description: Example\ntype: reference\nsummary: Example\n",
+            "frontmatter title must be a non-empty string",
+        ),
+        (
+            "title: Example\ntype: reference\nsummary: Example\n",
+            "frontmatter description must be a non-empty string",
+        ),
+        (
+            "title: ''\ndescription: null\ntype: reference\nsummary: Example\n",
+            "frontmatter title must be a non-empty string",
+        ),
+        (
+            "title: Example\ndescription: Example\ntype: reference\n"
+            "summary: []\n",
+            "frontmatter summary must be a non-empty string",
+        ),
+        (
+            "title: Example\ndescription: Example\ntype: reference\n"
+            "summary: Example\ntype: guide\n",
+            "duplicate frontmatter type",
+        ),
+    ],
+)
+def test_frontmatter_defects_fail(
+    doc_root: pathlib.Path, frontmatter: str, diagnostic: str
+) -> None:
+    text = frontmatter
+    if frontmatter and not frontmatter.startswith("---"):
+        text = f"---\n{frontmatter}---\n"
+    path = page(doc_root, "reference/nested/test", text)
+    assert any(
+        str(path) in error and diagnostic in error
+        for error in snippets.check(doc_root)
+    )
+
+
+def test_valid_frontmatter_is_accepted(doc_root: pathlib.Path) -> None:
+    page(
+        doc_root,
+        "reference/nested/test",
+        "---\ntitle: \"Example\"\ndescription: 'A description'\n"
+        "type: reference # type\nsummary: >\n  A summary.\n---\n",
+    )
+    assert snippets.check(doc_root) == []
+
+
 def test_offline_runnable_snippet() -> None:
     assert (
         snippets.check_text(
@@ -439,3 +567,196 @@ def test_opaque_factory_spelling(contract_module: Any) -> None:
         "    names: list[str] = Field(default_factory=...)\n"
     )
     assert api.check_contract("schema", "docs_fixture.Record", stub) == []
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        ("base.Provider[Any]", "ai.providers.base.Provider[Any]"),
+        ("messages_.Message", "ai.types.messages.Message"),
+        ("Mapping[str, str]", "collections.abc.Mapping[str, str]"),
+        ("pydantic.BaseModel", "pydantic.main.BaseModel"),
+        ("DataT_co", "~DataT_co"),
+        ("Annotated[list[int], Field(min_length=1)]", "list[int]"),
+    ],
+)
+def test_qualified_and_annotated_type_spellings(left: str, right: str) -> None:
+    assert api.normalized(left) == api.normalized(right)
+    assert api.normalized(left) != api.normalized("bytes")
+
+
+def test_public_functions_win_over_submodules_and_fields_resolve() -> None:
+    import ai
+    import ai.telemetry.span
+
+    assert api.resolve("ai.telemetry.span") is ai.telemetry.span
+    assert callable(api.resolve("ai.telemetry.span"))
+    assert api.resolve("ai.Model.protocol") is ai.Model.model_fields["protocol"]
+    assert (
+        api.resolve("ai.messages.FilePart.media_type")
+        is ai.messages.FilePart.model_fields["media_type"]
+    )
+    assert not api.symbol_exists("ai.Model.nonexistent_field")
+
+
+def test_c_wrapper_descriptor_signature() -> None:
+    assert (
+        api.check_contract(
+            "signature",
+            "ai.errors.AIError.__init__",
+            "def __init__(self, /, *args, **kwargs): ...",
+        )
+        == []
+    )
+
+
+def test_classmethod_accepts_cls_or_bound_form(contract_module: Any) -> None:
+    for args in ("cls, value: int", "value: int"):
+        assert (
+            api.check_contract(
+                "signature",
+                "docs_fixture.Methods.class_method",
+                f"@classmethod\ndef class_method({args}) -> int: ...",
+            )
+            == []
+        )
+    assert api.check_contract(
+        "signature",
+        "docs_fixture.Methods.class_method",
+        "def class_method(cls, value: str) -> int: ...",
+    )
+
+
+def test_source_initvar_classvar_and_dataclass_flags(
+    contract_module: Any,
+) -> None:
+    stub = (
+        "class AdvancedRecord:\n"
+        "    resume: dataclasses.InitVar[str | None] = None\n"
+        "    cwd: str = dataclasses.field(default_factory=os.getcwd)\n"
+        "    session: str = dataclasses.field(init=False, repr=False)\n"
+        "    version: ClassVar[int] = 1\n"
+    )
+    assert (
+        api.check_contract("schema", "docs_fixture.AdvancedRecord", stub) == []
+    )
+    for old, new in (
+        ("init=False", "init=True"),
+        ("repr=False", "repr=True"),
+        ("os.getcwd", "os.getpid"),
+        ("InitVar[str | None]", "InitVar[int]"),
+        ("ClassVar[int] = 1", "ClassVar[int] = 2"),
+    ):
+        assert api.check_contract(
+            "schema", "docs_fixture.AdvancedRecord", stub.replace(old, new)
+        )
+
+
+def wire_schema() -> str:
+    return (
+        "class WireModel:\n"
+        "    role: FixtureRole\n"
+        "    values: Annotated[list[int], Field(min_length=1)]\n"
+        "    payload: object = _FIXTURE_DEFAULT\n"
+        '    identifier: str = Field(default_factory=lambda: "fixed")\n'
+        "    metadata: dict[str, str] | None = Field(default=None, "
+        'alias="providerMetadata")\n'
+        '    required_alias: str = Field(alias="wireName")\n'
+    )
+
+
+def test_alias_expansion_lambda_factory_and_wire_aliases(
+    contract_module: Any,
+) -> None:
+    assert (
+        api.check_contract("schema", "docs_fixture.WireModel", wire_schema())
+        == []
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("FixtureRole", "str"),
+        ('lambda: "fixed"', 'lambda: "changed"'),
+        ('alias="providerMetadata"', 'alias="wrongAlias"'),
+        ('alias="wireName"', 'alias="missing"'),
+        ("default=None", "default=3"),
+        ("_FIXTURE_DEFAULT", "NONEXISTENT_DEFAULT"),
+    ],
+)
+def test_source_schema_alternatives_still_reject_drift(
+    contract_module: Any, old: str, new: str
+) -> None:
+    assert api.check_contract(
+        "schema", "docs_fixture.WireModel", wire_schema().replace(old, new)
+    )
+
+
+def test_otel_keys_are_not_symbols_but_phantoms_still_fail(
+    doc_root: pathlib.Path,
+) -> None:
+    page(
+        doc_root,
+        "reference/telemetry",
+        "`ai.replay` `ai.hook.label` `ai.hook.type` `ai.hook.status`\n",
+    )
+    assert api.check(doc_root, ()) == []
+    page(doc_root, "reference/telemetry", "`ai.telemetry.no_such_symbol`\n")
+    assert any(
+        "nonexistent documented symbol" in error
+        for error in api.check(doc_root, ())
+    )
+
+
+def test_qualified_export_and_model_page_coverage(
+    doc_root: pathlib.Path,
+) -> None:
+    import ai.models
+
+    # No export may be omitted just because the canonical module spans pages.
+    slugs = ("models", "params", "get-model", "experimental-generate", "index")
+    for index, slug in enumerate(slugs):
+        names = ai.models.__all__[index :: len(slugs)]
+        page(
+            doc_root,
+            "reference/ai/" + slug,
+            "\n".join(f"`ai.models.{name}`" for name in names),
+        )
+    assert api.check(doc_root, ("ai.models",)) == []
+    page(doc_root, "reference/ai/get-model", "No exports here.\n")
+    assert any(
+        "undocumented export" in error
+        for error in api.check(doc_root, ("ai.models",))
+    )
+
+
+def test_bare_phantom_check_is_namespace_and_section_scoped(
+    doc_root: pathlib.Path,
+) -> None:
+    page(doc_root, "reference/tools", "## Public APIs\n\n- `no_such_tool`\n")
+    assert any(
+        "ai.tools.no_such_tool" in error
+        for error in api.check(doc_root, ("ai.tools",))
+    )
+    text = "## ai.types.media\n\nURL helpers:\n\n- `is_url`\n"
+    assert "ai.types.media.is_url" in api.prose_symbols(text, "ai.types")
+    assert not api.prose_symbols("## Fields\n\n- `description`\n", "ai.tools")
+
+
+def test_source_module_constant_default_is_checked() -> None:
+    import ai
+
+    model = ai.events.ModelEvent
+    declarations = api.source_fields(model)
+    stub = "class ModelEvent:\n" + textwrap.indent(
+        "\n".join(
+            ast.unparse(declarations[name]) for name in model.model_fields
+        ),
+        "    ",
+    )
+    assert "_DUMMY_MESSAGE" in stub
+    assert api.check_contract("schema", "ai.events.ModelEvent", stub) == []
+    assert api.check_contract(
+        "schema", "ai.events.ModelEvent", stub.replace("_DUMMY_MESSAGE", "None")
+    )
