@@ -1,126 +1,523 @@
 ---
 title: "ai.messages"
-description: Reference for message models and message parts.
+description: Message schemas, output extraction, file inputs, and persistence contracts.
 type: reference
 summary: Reference for ai.messages.
 ---
 
-`ai.messages` is the public message-model namespace. Messages are Pydantic
-models and durable state shared by model calls, agents, tools, UI adapters,
-and resume flows.
+Use `import ai` and access message models as attributes of `ai.messages`. Stability: `stable`, except the low-level download helper noted below.
+`ai.messages` is an attribute on `ai`, not an importable submodule.
+Use `from ai import messages` or direct imports from `ai.types.messages`, not `from ai.messages import ...`. All schemas below use Pydantic models.
+Types in schemas refer to names in `ai.types.messages`. `usage_.Usage` is [`ai.types.usage.Usage`](/docs/reference/types).
+`pydantic.Field(default_factory=...)` runs the factory for each model instance.
 
-## Message
+## Message schema
 
-`Message` carries one conversation item.
-
-```python
-message.role
-message.parts
-message.id
-message.turn_id
-message.usage
-message.provider_metadata
-message.replay
+```python schema=ai.messages.Message
+class Message(pydantic.BaseModel):
+    role: MessageRole
+    parts: list[Part]
+    id: str = pydantic.Field(default_factory=lambda: generate_id('msg'))
+    turn_id: str | None = None
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    replay: bool = False
 ```
 
-Roles are `user`, `assistant`, `system`, `tool`, and `internal`.
+`MessageRole` accepts `"user"`, `"assistant"`, `"system"`, `"tool"`, and `"internal"`.
+`Part` is the union of the eight part schemas below, discriminated by `kind`.
 
-Convenience properties:
+- `text` and `reasoning` concatenate matching parts without separators.
+- `tool_calls`, `tool_results`, `builtin_tool_calls`, and `builtin_tool_returns` return new filtered lists containing the original parts.
+- `files` returns all `FilePart` values. `images`, `videos`, and `audio` filter `media_type` by `image/`, `video/`, and `audio/` prefixes.
+- `replay=False` is omitted from serialized messages. `replay=True` controls model-call bypass during resume. Preserve the flag deliberately.
 
-```python
-message.text
-message.reasoning
-message.tool_calls
-message.tool_results
-message.builtin_tool_calls
-message.builtin_tool_returns
-message.files
-message.images
-message.videos
-message.audio
-message.get_output(output_type=None)
-```
+See [schema failures and limits](#failures-and-limits-for-schemas) for construction errors and message mutability.
 
-`get_output()` returns text by default. With a Pydantic model, it validates the
-message text as JSON and returns that model.
+## Output extraction
 
-## Parts
+Access `ai.messages.Message.get_output`. Stability: `stable`.
+The message must have `role="assistant"` and contain no `ToolCallPart` values.
+A completed tool result does not remove a tool-call part or satisfy the guard.
+[`Stream.output`](/docs/reference/ai/stream) delegates to the same guard and validation.
+The guard does not test whether a stream has reached `StreamEnd`.
 
-Message parts store typed content inside a `Message`.
+```python signature=ai.messages.Message.get_output
+@overload
+def get_output(self, output_type: None=None) -> str:
+    ...
 
-Common parts:
+@overload
+def get_output[T: pydantic.BaseModel](self, output_type: type[T]) -> T:
+    ...
 
-- `TextPart`: Text content.
-- `FilePart`: File, image, document, audio, or video content.
-- `ReasoningPart`: Model reasoning text.
-
-Tool and runtime parts:
-
-- `ToolCallPart`: A host-executed tool call requested by the model.
-- `ToolResultPart`: The result for a host-executed tool call.
-- `BuiltinToolCallPart`: A provider-executed tool call.
-- `BuiltinToolReturnPart`: A provider-executed tool result.
-- `HookPart`: A hook suspension, resolution, or cancellation.
-
-`ToolResultPart.get_model_input()` returns the value sent back to the model. For
-most tools this is the same as `result`. Aggregator-backed tools can store a
-rich `result` while sending a simpler model-facing value.
-
-Fields and helpers for model-facing values:
-
-- `model_input`: Explicit model-facing value. Normal tools omit it from
-  serialized data.
-- `model_input_kind`: Shape of `model_input`: `json` or `special`.
-- `get_model_input()`: Return `model_input`, or fall back to `result` when no
-  explicit value is stored.
-- `has_model_input`: Whether an explicit model-facing value is stored.
-- `set_model_input(value)`: Store a model-facing value and set its kind.
-
-## Message Bundles
-
-Message bundle types are used when a tool or adapter needs to carry multiple
-message-layer values as one result.
-
-- `MessageBundle`: A tuple of `Message` values.
-- `ContentOutput`: A multipart tool result containing text and file parts.
-- `ContentPart`: The text-or-file part union used by `ContentOutput`.
-- `SpecialToolResult`: The special result union for multipart content and
-  message bundles.
-- `ResultKind`: The coarse tag for a tool result shape: `error`, `json`, or
-  `special`.
-- `ModelInputKind`: The coarse tag for a model-facing value: `json` or
-  `special`.
-
-## Message IDs
-
-`generate_id` creates SDK-style IDs for messages and parts.
-
-```python
-message_id = ai.messages.generate_id("msg")
-```
-
-Pass a prefix to control the ID family. If no prefix is supplied, the helper
-returns an unprefixed generated ID.
-
-`use_random` overrides the random source used for message and part IDs within
-an async context. Use it with a replay-safe random source inside durable
-workflows:
-
-```python
-@workflow.workflow
-@ai.messages.use_random(workflow.random)
-async def run_turn(...):
+def get_output(self, output_type: type[pydantic.BaseModel] | None=None) -> Any:
     ...
 ```
 
-## Serialization
+With `output_type=None`, return `message.text`. With a Pydantic model class, call `output_type.model_validate_json(message.text)`.
 
-Messages serialize through Pydantic.
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `ValueError` | Role is not assistant, or any host tool-call part remains | Propagates | Message unchanged |
+| `pydantic.ValidationError` | Text is not valid JSON for `output_type` | Propagates | Message unchanged |
 
-```python
-encoded = [message.model_dump(mode="json") for message in messages]
-restored = [ai.messages.Message.model_validate(item) for item in encoded]
+- Extraction does not run tools, wait for completion, or modify history.
+- Empty assistant text returns `""` in text mode.
+
+## Message and part builders
+
+Import the following functions from `ai`. Stability: `stable`.
+The implementations live in `ai.types.builders`. `PartLike` means `str | Part`.
+`events_.ToolCallResult` refers to `ai.events.ToolCallResult`.
+Builders create new message or part containers. Supplied part instances remain shared, not deep copied.
+
+### Conversation messages
+
+```python signature=ai.message
+def message(*content: PartLike, role: str) -> Message:
+    ...
 ```
 
-Persist messages after completed or suspended runs. Recreate providers, hooks,
-streams, and other live runtime objects on the next request.
+```python signature=ai.system_message
+def system_message(*content: PartLike) -> Message:
+    ...
+```
+
+```python signature=ai.user_message
+def user_message(*content: PartLike) -> Message:
+    ...
+```
+
+```python signature=ai.assistant_message
+def assistant_message(*content: PartLike) -> Message:
+    ...
+```
+
+`message` requires a keyword `role`. Pydantic validates the role against `MessageRole`.
+The role-specific builders set `system`, `user`, or `assistant` respectively.
+Each bare string becomes a `TextPart`. Existing parts are retained in argument order.
+Zero content arguments produce an empty message.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `TypeError` | Content is neither a string nor a supported part instance | Propagates | No message returned |
+| `pydantic.ValidationError` | `message(role=...)` receives an unknown role | Propagates | No message created |
+
+- Builders do not infer roles from content, parse JSON, or execute tools.
+- Adjacent string arguments remain separate text parts, although `Message.text` concatenates the strings.
+
+### Content parts and outputs
+
+```python signature=ai.file_part
+def file_part(data: str | bytes, *, media_type: str | None=None, filename: str | None=None) -> FilePart:
+    ...
+```
+
+```python signature=ai.text_part
+def text_part(text: str, *, provider_metadata: dict[str, Any] | None=None) -> TextPart:
+    ...
+```
+
+```python signature=ai.thinking
+def thinking(text: str, *, provider_metadata: dict[str, Any] | None=None) -> ReasoningPart:
+    ...
+```
+
+```python signature=ai.content_output
+def content_output(*content: str | TextPart | FilePart) -> ContentOutput:
+    ...
+```
+
+```python signature=ai.tool_result_part
+def tool_result_part(tool_call_id: str, *, result: Any=None, tool_name: str='', is_error: bool=False) -> ToolResultPart:
+    ...
+```
+
+- `file_part` sends strings to `FilePart.from_url` and bytes to `FilePart.from_bytes`. The same inference errors apply.
+- `file_part(filename=...)` forwards the filename only for bytes. The string branch ignores `filename`.
+- A base64 string needs explicit `media_type` when URL-style inference cannot identify a type.
+- `text_part` and `thinking` retain `provider_metadata` on the new text or reasoning part.
+- `content_output` converts bare strings to text parts and retains supplied text and file parts in order.
+- `tool_result_part` stores `result` and derives `result_kind`: `"error"` when `is_error=True`, otherwise `kind_for(result)`.
+- Special results include both `ContentOutput` and `MessageBundle`. `is_error=True` takes precedence over special-result detection.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `ValueError` | `file_part` cannot infer a media type and no explicit type is supplied | Propagates | No file part returned |
+| `pydantic.ValidationError` | A supplied value fails the target model schema, including invalid `content_output` parts | Propagates | No result model returned |
+
+- Builders do not download files. See the [download policy](#sdk-download-policy).
+- `content_output()` accepts zero parts. A valid container does not guarantee provider support for every part.
+- `tool_result_part` does not validate a tool's return annotation without a separate validation-context restoration step.
+
+### Tool messages
+
+```python signature=ai.tool_message
+def tool_message(*items: Message | ToolResultPart | events_.ToolCallResult | list[Message], tool_call_id: str | None=None, result: Any=None, tool_name: str='', is_error: bool=False) -> Message:
+    ...
+```
+
+Choose one form:
+
+- Keyword form: supply `tool_call_id`, optionally with `result`, `tool_name`, and `is_error`. The builder creates one result part.
+- Part form: supply one or more positional `ToolResultPart` instances.
+- Message form: supply tool-role messages, lists of tool-role messages, or `ToolCallResult` events. The builder flattens result parts in order.
+
+Every input message must have role `"tool"` and contain only `ToolResultPart` values.
+A `ToolCallResult` contributes its `message`, not an independent copy of `results`.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `TypeError` | Keyword result fields without a `tool_call_id`, or keyword form mixed with positional items | Propagates | No tool message returned |
+| `TypeError` | No items, an unsupported item, mixed message and result-part forms, a non-tool message, or a non-result part | Propagates | No tool message returned |
+| `pydantic.ValidationError` | Constructed message or result part fails validation | Propagates | No tool message returned |
+
+- `result=None`, `tool_name=""`, and `is_error=False` are defaults, not presence sentinels.
+- A supplied empty list counts as an item and produces an empty tool message.
+- The builder does not reconcile call IDs, merge duplicate results, or change source messages.
+- A new tool message gets a new ID and default metadata. Source message IDs, turn IDs, and usage are not merged.
+
+```python test
+import ai
+
+image = ai.file_part(b"abc", media_type="image/png", filename="image.png")
+request = ai.user_message("Describe:", image)
+assert request.role == "user" and request.files[0] is image
+assert ai.assistant_message(ai.thinking("checking"), "done").text == "done"
+output = ai.content_output("result", image)
+part = ai.tool_result_part("call-1", tool_name="inspect", result=output)
+assert part.result_kind == "special"
+merged = ai.tool_message(ai.tool_message(part))
+assert merged.parts[0] is part
+assert ai.tool_message([]).parts == []
+try:
+    ai.tool_message(part, tool_call_id="call-2")
+except TypeError:
+    pass
+else:
+    raise AssertionError("mixed forms must fail")
+```
+
+## Part schemas
+
+Access each class through `ai.messages` after `import ai`. Stability: `stable`.
+`ResultKind = Literal["error", "json", "special"]` and `ModelInputKind = Literal["json", "special"]`.
+Tool arguments are JSON strings, not parsed dictionaries.
+Provider-executed built-in calls are not host-executable tools.
+
+### `TextPart`
+
+```python schema=ai.messages.TextPart
+class TextPart(pydantic.BaseModel):
+    id: str = pydantic.Field(default_factory=lambda: generate_id('part'))
+    text: str
+    provider_metadata: dict[str, Any] | None = None
+    kind: Literal['text'] = 'text'
+```
+
+### `FilePart`
+
+```python schema=ai.messages.FilePart
+class FilePart(pydantic.BaseModel):
+    id: str = pydantic.Field(default_factory=lambda: generate_id('part'))
+    data: str | bytes
+    media_type: str
+    filename: str | None = None
+    kind: Literal['file'] = 'file'
+    provider_metadata: dict[str, Any] | None = None
+```
+
+### `ReasoningPart`
+
+```python schema=ai.messages.ReasoningPart
+class ReasoningPart(pydantic.BaseModel):
+    id: str = pydantic.Field(default_factory=lambda: generate_id('part'))
+    text: str
+    provider_metadata: dict[str, Any] | None = None
+    kind: Literal['reasoning'] = 'reasoning'
+```
+
+### `ToolCallPart`
+
+```python schema=ai.messages.ToolCallPart
+class ToolCallPart(pydantic.BaseModel):
+    id: str = pydantic.Field(default_factory=lambda: generate_id('part'))
+    tool_call_id: str
+    tool_name: str
+    tool_args: str
+    provider_metadata: dict[str, Any] | None = None
+    cached_result: ToolResultPart | None = None
+    kind: Literal['tool_call'] = 'tool_call'
+```
+
+### `ToolResultPart`
+
+```python schema=ai.messages.ToolResultPart
+class ToolResultPart(pydantic.BaseModel):
+    id: str = pydantic.Field(default_factory=lambda: generate_id('part'))
+    tool_call_id: str
+    tool_name: str
+    is_hook_deferred: bool = False
+    provider_metadata: dict[str, Any] | None = None
+    result: Any = None
+    result_kind: ResultKind = 'json'
+    model_input: Any = pydantic.Field(default_factory=lambda: MODEL_INPUT_UNSET)
+    model_input_kind: ModelInputKind = 'json'
+    kind: Literal['tool_result'] = 'tool_result'
+```
+
+### `BuiltinToolCallPart`
+
+```python schema=ai.messages.BuiltinToolCallPart
+class BuiltinToolCallPart(pydantic.BaseModel):
+    id: str = pydantic.Field(default_factory=lambda: generate_id('part'))
+    tool_call_id: str
+    tool_name: str
+    tool_args: str = ''
+    provider_metadata: dict[str, Any] | None = None
+    kind: Literal['builtin_tool_call'] = 'builtin_tool_call'
+```
+
+### `BuiltinToolReturnPart`
+
+```python schema=ai.messages.BuiltinToolReturnPart
+class BuiltinToolReturnPart(pydantic.BaseModel):
+    id: str = pydantic.Field(default_factory=lambda: generate_id('part'))
+    tool_call_id: str
+    tool_name: str
+    result: Any = None
+    is_error: bool = False
+    provider_metadata: dict[str, Any] | None = None
+    kind: Literal['builtin_tool_return'] = 'builtin_tool_return'
+```
+
+### `HookPart`
+
+```python schema=ai.messages.HookPart
+class HookPart[T](pydantic.BaseModel):
+    id: str = pydantic.Field(default_factory=lambda: generate_id('part'))
+    hook_id: str
+    hook_type: str
+    status: Literal['pending', 'resolved', 'cancelled']
+    metadata: dict[str, Any] = pydantic.Field(default_factory=dict)
+    resolution: T | None = None
+    tool_call_id: str | None = None
+    kind: Literal['hook'] = 'hook'
+```
+
+
+`HookPart[T].resolution` carries the typed hook result. See [hooks](/docs/reference/ai/hooks).
+`ai.messages.DUMMY_TOOL_CALL` is an internal mutable placeholder, not a call to execute.
+The placeholder has `id="<invalid>"`, empty `tool_call_id`, `tool_name`, and `tool_args`, and other `ToolCallPart` defaults.
+Do not mutate or persist the shared placeholder as a real tool call.
+`cached_result` persists when non-`None` and supports deferred-hook replay. A missing cache serializes without `cached_result`.
+`ToolResultPart.is_error` means `result_kind == "error"`. Built-in returns instead have an independent `is_error` field.
+
+### Failures and limits for schemas
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | Required field missing, invalid role, tag, field type, or frozen-field assignment | Propagates | Construction fails, or original field remains |
+
+- `Message`, `MessageBundle`, `TextPart`, `ReasoningPart`, `ToolCallPart`, and `BuiltinToolCallPart` permit field assignment.
+- `FilePart`, `ContentOutput`, `ToolResultPart`, `BuiltinToolReturnPart`, and `HookPart` are frozen.
+- Frozen models are not deeply immutable. Nested dictionaries, lists, and message objects can still change.
+- Models do not validate tool-call JSON strings during construction. Tool execution validates arguments separately.
+- Part and message IDs use random values. IDs are not cryptographic secrets or collision-free identifiers.
+
+## File constructors
+
+Access `ai.messages.FilePart.from_url` and `ai.messages.FilePart.from_bytes`. Stability: `stable`.
+Both constructors are local operations. Neither constructor downloads a URL.
+Provider conversion can trigger the [SDK download policy](#sdk-download-policy).
+
+```python signature=ai.messages.FilePart.from_url
+def from_url(url: str, *, media_type: str | None=None) -> Self:
+    ...
+```
+
+```python signature=ai.messages.FilePart.from_bytes
+def from_bytes(data: bytes, *, media_type: str | None=None, filename: str | None=None) -> Self:
+    ...
+```
+
+- `from_url` infers the media type from a data-URL prefix or an HTTP URL extension when `media_type=None`.
+- `from_bytes` detects image, then audio, then video signatures when `media_type=None`.
+- Explicit `media_type` bypasses inference. Constructors do not verify that the bytes match the supplied type.
+- `FilePart.data` accepts a URL, data URL, base64 string, or bytes. Provider support differs. See [media helpers](/docs/reference/types).
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `ValueError` | Media type cannot be inferred or detected and no explicit type is supplied | Propagates | No file part created |
+| `pydantic.ValidationError` | Supplied field value fails model validation | Propagates | No file part created |
+
+### SDK download policy
+
+Low-level import: `ai.models.core.helpers.files`. Stability: `experimental` implementation helper.
+`DownloadError` derives directly from `Exception`, not `ai.errors.AIError`.
+
+```python signature=ai.models.core.helpers.files.download
+async def download(url: str, *, max_bytes: int = 104857600) -> tuple[bytes, str | None]: ...
+```
+
+```python signature=ai.models.core.helpers.files.DownloadError.__init__
+def __init__(self, url: str, *, status_code: int | None = None, status_text: str | None = None, cause: BaseException | None = None) -> None: ...
+```
+
+`DEFAULT_MAX_BYTES = 100 * 1024 * 1024` (100 MiB). The size limit applies to declared content length and streamed decoded bytes.
+A successful download returns `(bytes, content_type_or_None)`. The content type excludes parameters after `;`.
+`DownloadError` stores `url`, `status_code`, and an optional `__cause__`. `status_text` contributes to the message, not a separate field.
+
+Limits and non-guarantees:
+
+- Only public HTTP and HTTPS destinations are allowed. URL credentials, localhost names, `.local` names, and non-public addresses are rejected.
+- Every redirect and every DNS answer is checked. Connections use checked IP addresses and retain the original hostname for TLS and `Host`.
+- Downloads allow at most 10 redirects. DNS resolution has a 5-second timeout. Environment proxies are disabled.
+- Private media must be fetched by trusted application code and supplied as bytes.
+- The policy does not cover configured model endpoints or provider-side URL fetches. Network address translation still needs egress controls.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `DownloadError` | Negative limit, rejected destination, excessive redirects, non-success HTTP status, oversized body, or ordinary network error | Wraps ordinary exceptions with `cause`, preserves existing `DownloadError` | No bytes returned, response and client closed |
+| `asyncio.CancelledError` | Calling task is cancelled | Propagates without wrapping | Response and client context exits run |
+
+## Bundles and multipart outputs
+
+Access `ai.messages.ContentOutput`, `MessageBundle`, `ContentPart`, and `SpecialToolResult`. Stability: `stable`.
+`MessageBundle` is a model containing a tuple, not a tuple alias.
+`ContentPart` is `TextPart | FilePart`, discriminated by `kind`.
+`SpecialToolResult` is `ContentOutput | MessageBundle`, discriminated by `type` when persisted as a special result.
+
+```python schema=ai.messages.ContentOutput
+class ContentOutput(pydantic.BaseModel):
+    type: Literal['content'] = 'content'
+    value: list[ContentPart]
+```
+
+```python schema=ai.messages.MessageBundle
+class MessageBundle(pydantic.BaseModel):
+    type: Literal['messages'] = 'messages'
+    messages: tuple['Message', ...]
+```
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | Missing fields, invalid parts, or a bare tuple where a bundle model is required | Propagates | Model not created |
+
+- `ContentOutput` is shallowly frozen. Its `value` list remains mutable.
+- A bundle contains ordinary message models, not live agent, provider, hook-registry, or stream objects.
+
+## Tool-result persistence
+
+Access the following helpers through `ai.messages` after `import ai`. Stability: `stable`.
+`ToolResultValidatorTool` is a structural protocol with `name: str` and `return_type: Any` properties.
+
+```python signature=ai.messages.tool_context
+def tool_context(tools: Sequence[ToolResultValidatorTool]) -> dict[str, dict[str, ToolResultValidatorTool]]:
+    ...
+```
+
+```python signature=ai.messages.ToolResultPart.kind_for
+def kind_for(result: Any) -> ResultKind:
+    ...
+```
+
+```python signature=ai.messages.ToolResultPart.get_model_input
+def get_model_input(self) -> Any:
+    ...
+```
+
+```python signature=ai.messages.ToolResultPart.set_model_input
+def set_model_input(self, value: Any) -> None:
+    ...
+```
+
+
+- `kind_for` returns `"special"` for `ContentOutput` or `MessageBundle`, otherwise `"json"`. The caller marks errors separately.
+- `get_model_input()` returns `model_input` when set, otherwise `result`.
+- `has_model_input` distinguishes an unset value from an explicit `None`.
+- `set_model_input(value)` mutates the frozen result through an explicit setter and derives `model_input_kind`.
+- `MODEL_INPUT_UNSET` is a distinct sentinel, not `None`. Unset `model_input` is omitted from dumps.
+- `model_input_kind="json"` is omitted from dumps. The `"special"` tag is retained.
+- Special tags rebuild `ContentOutput` and `MessageBundle` after JSON loading. Preserve the tags.
+- `tool_context(tools)` returns `{"ai.tools": {tool.name: tool for tool in tools}}`. The last duplicate name wins.
+- Ordinary non-error results validate against a matching tool's `return_type` when validation context is present.
+- Error results, special results, unknown tools, and tools with `return_type=None` skip ordinary return-type validation.
+- File bytes serialize to standard base64 text. Loading JSON does not restore the original bytes automatically.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | Invalid special result or tool return type during restoration | Propagates | Restored model not returned |
+
+- Serialization is not byte-for-byte Python object restoration. Recreate live runtime objects separately.
+- Pydantic dumps are snapshots of data, not immutable views of the original models.
+
+```python test
+import ai
+import pydantic
+from ai import messages
+from ai.types.messages import Message
+
+assert messages is ai.messages and Message is ai.messages.Message
+
+
+class Result(pydantic.BaseModel):
+    count: int
+
+
+class Tool:
+    name = "count"
+    return_type = Result
+
+
+bundle = ai.messages.MessageBundle(messages=(ai.user_message("Hello"),))
+assert bundle.model_dump(mode="json")["type"] == "messages"
+content = ai.messages.ContentOutput(value=[ai.messages.TextPart(text="done")])
+part = ai.messages.ToolResultPart(
+    tool_call_id="c", tool_name="count", result={"count": 2}
+)
+restored = ai.messages.ToolResultPart.model_validate_json(
+    part.model_dump_json(), context=ai.messages.tool_context([Tool()])
+)
+assert isinstance(restored.result, Result)
+assert restored.get_model_input().count == 2
+restored.set_model_input(None)
+assert restored.has_model_input and restored.get_model_input() is None
+message = ai.messages.Message(role="assistant", parts=[ai.messages.TextPart(text="ok")])
+assert message.get_output() == "ok"
+try:
+    ai.user_message("not an answer").get_output()
+except ValueError:
+    pass
+else:
+    raise AssertionError("expected output guard")
+file = ai.messages.FilePart.from_bytes(b"abc", media_type="application/octet-stream")
+assert ai.messages.FilePart.model_validate_json(file.model_dump_json()).data == "YWJj"
+```
+
+## Message IDs
+
+Access `ai.messages.generate_id`, `use_random`, and `RandomSource`. Stability: `stable`.
+`RandomSource` is `random.Random | Callable[[], random.Random]`.
+`use_random` is decorated with `contextlib.asynccontextmanager`. Use `async with`, not `await` or `async for`.
+
+```python signature=ai.messages.generate_id
+def generate_id(prefix: str | None=None) -> str:
+    ...
+```
+
+```python signature=ai.messages.use_random
+@contextlib.asynccontextmanager
+async def use_random(source: RandomSource) -> AsyncIterator[None]:
+    ...
+```
+
+`generate_id` formats 48 random bits as 12 hexadecimal digits. A truthy prefix produces `prefix_hex`; otherwise the result is unprefixed.
+`use_random` is an async context manager and async-function decorator. A factory runs on entry.
+The override applies to the current task and tasks spawned from the current context. Exit restores the previous source.
+
+Failures and exceptions: source-factory and random-source exceptions propagate. The override is not installed if factory evaluation fails.
+
+- The default random source is created lazily and reused. IDs are not guaranteed unique or cryptographically secure.
+- Reusing a seeded source advances that source. Entering `use_random` does not reset the seed.

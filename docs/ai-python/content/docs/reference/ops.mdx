@@ -2,314 +2,792 @@
 title: "ai.ops"
 description: Reference for dedicated model operations.
 type: reference
-summary: Reference for image, video, speech, embedding, transcription, reranking, and decision APIs.
+summary: Signatures, schemas, validation, and failures for dedicated model operations.
 ---
 
-`ai.ops` contains model operations that return standalone values instead of
-language-model messages.
+`ai.ops` returns standalone `Item` values, not messages for conversation history.
+Import stable symbols from `ai.ops`. Import experimental decision symbols from
+`ai.ops.experimental`.
 
-## Item
+Signature and schema annotations retain source module aliases. `model_.Model`
+means `ai.Model`, `items.Item` means `ai.ops.Item`, and `types.messages.FilePart`
+means `ai.messages.FilePart`. `types.usage.Usage` means `ai.types.usage.Usage`.
+`Sequence` and `Mapping` come from `collections.abc`.
 
-Every operation returns `Item[T]`.
+## Shared operation contract
 
-Fields:
+Stability: `stable` for `generate_image`, `generate_video`, `generate_audio`,
+`embed`, `transcribe`, and `rerank`.
 
-- `value`: The operation result.
-- `usage`: Normalized token usage, or `None` when the provider does not report
-  it.
-- `warnings`: `Warning` values reported during the operation. Empty when there
-  are none.
-- `metadata`: Framework-normalized operation data, or `None`.
-- `provider_metadata`: Provider-specific response data, or `None`.
+All six functions require an `ai.Model`, not a model ID string. Each function
+awaits the corresponding `model.provider` method. Base providers select
+`model.protocol` before the provider's default protocol.
 
-## Warning
+`params=None` creates the operation's default parameter dataclass.
+`provider_options` defaults to a fresh dictionary, keyed by provider name.
+The wrappers do not validate provider-specific options.
 
-A warning reported while running an operation, such as an unsupported or
-partially applied feature.
+Each operation except empty `rerank` opens a telemetry span. The span records
+model and provider names, usage, warnings, and result counts or timing.
+The wrappers return the provider's `Item` unchanged. `decide` instead validates
+and rewraps the result. See [Telemetry](/docs/reference/telemetry).
 
-Fields:
+### Failures and exceptions
 
-- `kind`: Warning category: `"unsupported"`, `"compatibility"`,
-  `"deprecated"`, or `"other"`.
-- `message`: Human-readable description, or `None`.
-- `feature`: The affected feature, for unsupported and compatibility warnings.
-- `setting`: The deprecated setting name, for deprecated warnings.
-- `details`: Additional detail, or `None`.
+The following table applies to all six stable operation functions. Decision
+validation adds the failures in [Decision failures](#decision-failures).
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `NotImplementedError` | Selected provider or protocol does not implement the operation | Propagates, without a chat fallback | No result returned |
+| `RuntimeError` | Base provider has no initialized client or default protocol | Propagates | No result returned |
+| `ValueError`, `pydantic.ValidationError`, or provider error | Protocol rejects input, cannot encode media, or fails during request or response handling | Propagates without retry in the operation wrapper | No result returned. A remote request can have completed |
+| Ordinary telemetry sink exception | A sink raises an `Exception` during `Span.push` | Logged and suppressed | Provider operation can continue |
+
+### Dataclass failures
+
+The following table applies to all prompt, parameter, and frame dataclasses
+for the six stable operations. These dataclasses are frozen and keyword-only.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `TypeError` | Positional dataclass fields, unknown keywords, or missing required fields | Python rejects construction | No dataclass created |
+| `dataclasses.FrozenInstanceError` | Assignment to a frozen dataclass field | Propagates | Field unchanged |
+
+### Limits and non-guarantees
+
+- The wrappers do not add batching, retries, cancellation recovery, or chat fallback.
+- Provider support, media handling, size limits, model limits, and accepted options vary.
+  See [Providers](/docs/reference/ai.providers).
+- An operation does not close the model's provider or its client.
+- `usage=None` means that usage was not reported. The wrapper does not estimate usage.
+- Provider-specific cost data can appear in `provider_metadata`. No common cost schema is guaranteed.
+- `Item`, `Warning`, `Transcription`, `TranscriptionSegment`, and `RankedDocument` use default Pydantic coercion and ignore unknown fields.
+- Warnings are data on the result, not Python warnings or exceptions.
+- Empty `rerank` bypasses the provider and telemetry. Empty `embed` does not have that shortcut.
+- Dataclass annotations do not enforce ranges, formats, counts, or provider support.
+- Frozen dataclasses do not freeze nested containers.
+
+## `Item` and `Warning`
+
+Import: `ai.ops.Item`, `ai.ops.Warning`. Stability: `stable`.
+
+```python schema=ai.ops.Item
+class Item[T](pydantic.BaseModel):
+    value: T
+    usage: types.usage.Usage | None = None
+    warnings: list[Warning] = []
+    metadata: dict[str, Any] | None = None
+    provider_metadata: dict[str, Any] | None = None
+```
+
+```python schema=ai.ops.Warning
+class Warning(pydantic.BaseModel):
+    kind: str = 'other'
+    message: str | None = None
+    feature: str | None = None
+    setting: str | None = None
+    details: str | None = None
+```
+
+`Item.value` is required. `metadata` contains SDK-normalized operation data.
+`provider_metadata` contains provider-specific data. Missing metadata defaults
+to `None`. `warnings` defaults to a separate empty list for each result.
+
+`Warning.kind` is a string, not a literal union. Conventional categories are
+`"unsupported"`, `"compatibility"`, `"deprecated"`, and `"other"`. `feature`
+identifies an unsupported or partially applied feature. `setting` identifies a
+deprecated setting. The other fields supply optional descriptions.
+
+### Failures and limits
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | Invalid field data at construction or field reassignment on these frozen models | Propagates | No valid new model or assignment |
+
+- Both models use `frozen=True`. Nested lists and dictionaries remain mutable.
+- `Warning.kind` does not reject unknown category strings.
+- Result schemas do not guarantee that a provider supports the requested operation.
 
 ## generate_image
 
-```python
-await ai.ops.generate_image(
-    model,
-    prompt,
+Import: `ai.ops.generate_image`, `ai.ops.ImagePrompt`, `ai.ops.ImageParams`. Stability: `stable`.
+
+```python signature=ai.ops.generate_image
+async def generate_image(
+    model: model_.Model,
+    prompt: str | ImagePrompt,
     *,
-    params=None,
-)
+    params: ImageParams | None = None,
+) -> items.Item[list[types.messages.FilePart]]:
+    ...
 ```
 
-Arguments:
+A string prompt becomes `ImagePrompt(text=prompt)`. The result is
+`Item[list[FilePart]]`.
 
-- `model`: Image model.
-- `prompt`: Text prompt as a string, or an `ImagePrompt`.
-- `params`: Optional `ImageParams`.
+`ImagePrompt.text=None` permits requests without text, such as upscaling, when
+the provider supports them. `images` supplies editing or variation inputs.
+`mask` supplies an inpainting mask. Each file input accepts `FilePart`, `bytes`,
+or a URL or base64 `str`.
 
-Returns `Item[list[FilePart]]`.
+`ImageParams.n` defaults to `1`. `size` uses a provider-supported size such as
+`"1024x1024"`. `aspect_ratio` uses a ratio such as `"16:9"`. `seed` requests
+provider-specific reproducibility.
 
-`ImagePrompt` fields:
+### ImagePrompt
 
-- `text`: Text prompt. Optional for operations that do not need one, such as
-  upscaling.
-- `images`: Input images for editing or variation generation. Each accepts a
-  `FilePart`, raw bytes, or a URL or base64 string.
-- `mask`: Mask image for inpainting operations.
+```python schema=ai.ops.ImagePrompt
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class ImagePrompt:
+    text: str | None = None
+    images: Sequence[types.messages.FilePart | bytes | str] = ()
+    mask: types.messages.FilePart | bytes | str | None = None
+```
 
-`ImageParams` fields:
+### ImageParams
 
-- `n`: Number of images. The default is `1`.
-- `size`: Image size such as `"1024x1024"`.
-- `aspect_ratio`: Aspect ratio such as `"16:9"`.
-- `seed`: Reproducibility seed.
-- `provider_options`: Provider-specific options keyed by provider name.
+```python schema=ai.ops.ImageParams
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class ImageParams:
+    n: int = 1
+    size: str | None = None
+    aspect_ratio: str | None = None
+    seed: int | None = None
+    provider_options: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+```
+
+### Failures and limits
+
+`generate_image` uses the [shared operation contract](#shared-operation-contract).
+
+- A seed does not guarantee identical output across providers or requests.
 
 ## generate_video
 
-```python
-await ai.ops.generate_video(
-    model,
-    prompt,
+Import: `ai.ops.generate_video`, `ai.ops.FrameImage`, `ai.ops.VideoPrompt`, `ai.ops.VideoParams`. Stability: `stable`.
+
+```python signature=ai.ops.generate_video
+async def generate_video(
+    model: model_.Model,
+    prompt: str | VideoPrompt,
     *,
-    params=None,
-)
+    params: VideoParams | None = None,
+) -> items.Item[list[types.messages.FilePart]]:
+    ...
 ```
 
-Arguments:
+A string prompt becomes `VideoPrompt(text=prompt)`. The result is
+`Item[list[FilePart]]`.
 
-- `model`: Video model.
-- `prompt`: Text prompt as a string, or a `VideoPrompt`.
-- `params`: Optional `VideoParams`.
+`image` supplies the starting image. `frame_images` labels starting and ending
+images with `"first_frame"` and `"last_frame"`. A `first_frame` entry takes
+precedence over `image`. `references` supplies reference images or videos.
+Providers can reject a combination of `references` and `frame_images`.
+The wrapper does not enforce the combination rule.
 
-Returns `Item[list[FilePart]]`.
+File inputs accept `FilePart`, `bytes`, or a URL or base64 `str`.
+`duration` uses seconds. `fps` is frames per second. `resolution` uses a
+provider-supported size such as `"1920x1080"`. `generate_audio=None` leaves
+audio behavior to the provider.
 
-`VideoPrompt` fields:
+### FrameImage
 
-- `text`: Text prompt.
-- `image`: Input image for image-to-video generation, used as the starting
-  frame. Accepts a `FilePart`, raw bytes, or a URL or base64 string.
-- `frame_images`: Role-tagged `FrameImage` values. A `first_frame` entry takes
-  precedence over `image` as the start image.
-- `references`: Reference images or videos for reference-to-video generation.
-  Cannot be combined with `frame_images`.
+```python schema=ai.ops.FrameImage
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class FrameImage:
+    image: types.messages.FilePart | bytes | str
+    frame_type: Literal['first_frame', 'last_frame']
+```
 
-`FrameImage` fields:
+### VideoPrompt
 
-- `image`: The image as a `FilePart`, raw bytes, or a URL or base64 string.
-- `frame_type`: `"first_frame"` to animate from the image, or `"last_frame"`
-  to animate towards it.
+```python schema=ai.ops.VideoPrompt
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class VideoPrompt:
+    text: str | None = None
+    image: types.messages.FilePart | bytes | str | None = None
+    frame_images: Sequence[FrameImage] = ()
+    references: Sequence[types.messages.FilePart | bytes | str] = ()
+```
 
-`VideoParams` fields:
+### VideoParams
 
-- `n`: Number of videos. The default is `1`.
-- `aspect_ratio`: Aspect ratio such as `"16:9"`.
-- `resolution`: Resolution such as `"1920x1080"`.
-- `duration`: Duration in seconds.
-- `fps`: Frames per second.
-- `seed`: Reproducibility seed.
-- `generate_audio`: Whether the model should generate audio alongside the
-  video.
-- `provider_options`: Provider-specific options keyed by provider name.
+```python schema=ai.ops.VideoParams
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class VideoParams:
+    n: int = 1
+    aspect_ratio: str | None = None
+    resolution: str | None = None
+    duration: int | None = None
+    fps: int | None = None
+    seed: int | None = None
+    generate_audio: bool | None = None
+    provider_options: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+```
+
+### Failures and limits
+
+`generate_video` uses the [shared operation contract](#shared-operation-contract).
+
+- The wrapper does not reject duplicate frame roles or validate frame-role strings.
 
 ## generate_audio
 
-```python
-await ai.ops.generate_audio(
-    model,
-    prompt,
+Import: `ai.ops.generate_audio`, `ai.ops.AudioPrompt`, `ai.ops.AudioParams`. Stability: `stable`.
+
+```python signature=ai.ops.generate_audio
+async def generate_audio(
+    model: model_.Model,
+    prompt: str | AudioPrompt,
     *,
-    params=None,
-)
+    params: AudioParams | None = None,
+) -> items.Item[list[types.messages.FilePart]]:
+    ...
 ```
 
-Arguments:
+A string prompt becomes `AudioPrompt(text=prompt)`. The result is
+`Item[list[FilePart]]`.
 
-- `model`: Speech model.
-- `prompt`: The text to speak as a string, or an `AudioPrompt`.
-- `params`: Optional `AudioParams`.
+`text` is the speech text. `instructions` controls delivery when supported.
+`voice` is a provider voice ID or name. `output_format` is a format such as
+`"mp3"` or `"wav"`. `speed` is a speech speed multiplier. `language` is an
+ISO 639-1 language code. `None` leaves each option unspecified.
 
-Returns `Item[list[FilePart]]`.
+### AudioPrompt
 
-`AudioPrompt` fields:
+```python schema=ai.ops.AudioPrompt
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class AudioPrompt:
+    text: str
+    instructions: str | None = None
+```
 
-- `text`: The text to convert to speech.
-- `instructions`: Instructions for tone, emotion, or delivery.
+### AudioParams
 
-`AudioParams` fields:
+```python schema=ai.ops.AudioParams
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class AudioParams:
+    voice: str | None = None
+    output_format: str | None = None
+    speed: float | None = None
+    language: str | None = None
+    provider_options: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+```
 
-- `voice`: Provider voice ID or name.
-- `output_format`: Audio format such as `"mp3"` or `"wav"`.
-- `speed`: Speech speed multiplier.
-- `language`: ISO 639-1 language code.
-- `provider_options`: Provider-specific options keyed by provider name.
+### Failures and limits
+
+`generate_audio` uses the [shared operation contract](#shared-operation-contract).
 
 ## embed
 
-```python
-await ai.ops.embed(
-    model,
-    values,
+Import: `ai.ops.embed`, `ai.ops.EmbedParams`. Stability: `stable`.
+
+```python signature=ai.ops.embed
+async def embed(
+    model: model_.Model,
+    values: list[str],
     *,
-    params=None,
-)
+    params: EmbedParams | None = None,
+) -> items.Item[list[list[float]]]:
+    ...
 ```
 
-Arguments:
+`values` is a list of text strings. The provider returns
+`Item[list[list[float]]]`, with a vector for each input in input order.
+Embedding usage reports input tokens when available.
+The wrapper forwards even an empty list to the provider.
 
-- `model`: Embedding model.
-- `values`: Text strings to embed.
-- `params`: Optional `EmbedParams`.
+### EmbedParams
 
-Returns `Item[list[list[float]]]` with one vector per input string, in input
-order.
+```python schema=ai.ops.EmbedParams
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class EmbedParams:
+    provider_options: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+```
 
-`EmbedParams` contains `provider_options`, keyed by provider name.
+### Failures and limits
+
+`embed` uses the [shared operation contract](#shared-operation-contract).
 
 ## transcribe
 
-```python
-await ai.ops.transcribe(
-    model,
-    audio,
+Import: `ai.ops.transcribe`, `ai.ops.TranscribeParams`, `ai.ops.Transcription`, `ai.ops.TranscriptionSegment`. Stability: `stable`.
+
+```python signature=ai.ops.transcribe
+async def transcribe(
+    model: model_.Model,
+    audio: types.messages.FilePart | bytes,
     *,
-    params=None,
-)
+    params: TranscribeParams | None = None,
+) -> items.Item[Transcription]:
+    ...
 ```
 
-Arguments:
+`audio` accepts a `FilePart` or raw `bytes`. A bare URL string is not an
+accepted annotated input. Wrap a URL in `ai.file_part(...)`.
+The result is `Item[Transcription]`.
 
-- `model`: Transcription model.
-- `audio`: Audio as a `FilePart` or raw bytes.
-- `params`: Optional `TranscribeParams`.
+`Transcription.text` contains the full transcript. `segments` defaults to an
+empty list when timing is absent. Segment times and `duration_seconds` use
+seconds. `language` is a detected ISO 639-1 language code when reported.
 
-Returns `Item[Transcription]`.
+### TranscribeParams
 
-`TranscribeParams` contains `provider_options`, keyed by provider name.
+```python schema=ai.ops.TranscribeParams
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class TranscribeParams:
+    provider_options: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+```
 
-`Transcription` fields:
+### Transcription
 
-- `text`: Complete transcript.
-- `segments`: Timed `TranscriptionSegment` values when reported.
-- `language`: Detected ISO 639-1 language code when reported.
-- `duration_seconds`: Total input duration when reported.
+```python schema=ai.ops.Transcription
+class Transcription(pydantic.BaseModel):
+    text: str
+    segments: list[TranscriptionSegment] = []
+    language: str | None = None
+    duration_seconds: float | None = None
+```
 
-`TranscriptionSegment` fields:
+### TranscriptionSegment
 
-- `text`: Segment text.
-- `start_second`: Segment start time.
-- `end_second`: Segment end time.
+```python schema=ai.ops.TranscriptionSegment
+class TranscriptionSegment(pydantic.BaseModel):
+    text: str
+    start_second: float
+    end_second: float
+```
+
+### Failures and limits
+
+`transcribe` uses the [shared operation contract](#shared-operation-contract).
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | Invalid result-model fields or reassignment of frozen result-model fields | Propagates | No valid new model or assignment |
+
+- Result models are frozen. Nested result lists remain mutable where present.
+- Result models do not validate timestamp order, non-negative times, or duration bounds.
 
 ## rerank
 
-```python
-await ai.ops.rerank(
-    model,
-    documents,
-    query,
+Import: `ai.ops.rerank`, `ai.ops.RerankParams`, `ai.ops.RankedDocument`. Stability: `stable`.
+
+```python signature=ai.ops.rerank
+async def rerank(
+    model: model_.Model,
+    documents: list[str] | list[dict[str, Any]],
+    query: str,
     *,
-    params=None,
+    params: RerankParams | None = None,
+) -> items.Item[list[RankedDocument]]:
+    ...
+```
+
+`documents` is a list of strings or a list of JSON objects. `query` supplies
+the ranking query. The result is `Item[list[RankedDocument]]`.
+`RankedDocument.index` refers to the original input position. `score` is the
+provider's relevance score.
+
+Providers return descending relevance order. The wrapper does not sort or
+validate score order. `top_n=None` requests all documents. An empty document
+list returns `Item(value=[])` before reading the model or creating a span.
+
+### RerankParams
+
+```python schema=ai.ops.RerankParams
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class RerankParams:
+    top_n: int | None = None
+    provider_options: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+```
+
+### RankedDocument
+
+```python schema=ai.ops.RankedDocument
+class RankedDocument(pydantic.BaseModel):
+    index: int
+    score: float
+```
+
+### Failures and limits
+
+`rerank` uses the [shared operation contract](#shared-operation-contract).
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | Invalid result-model fields or reassignment of frozen result-model fields | Propagates | No valid new model or assignment |
+
+- `RankedDocument` does not validate index bounds or relevance-score bounds.
+
+## Experimental decision inputs
+
+Import: `ai.ops.experimental.DecisionInput`. Stability: `experimental`.
+Decision APIs can change or be removed.
+
+The following static grammar describes accepted input. `_DecisionValue` is a
+private recursive helper, not a public import. The runtime alias uses Pydantic
+validators and discriminators to implement the grammar.
+
+```python
+# Fragment (not standalone)
+type _DecisionValue = (
+    str
+    | int
+    | float
+    | bool
+    | ai.messages.FilePart
+    | Sequence[_DecisionValue]
+    | Mapping[str, _DecisionValue]
+    | None
+)
+type DecisionInput = (
+    str
+    | ai.messages.FilePart
+    | Mapping[str, _DecisionValue]
+    | Sequence[_DecisionValue]
 )
 ```
 
-Arguments:
+- `state`, question `instructions`, and non-null criteria descriptions accept `DecisionInput`.
+- A `FilePart` can appear at the root or inside mappings and sequences.
+- Strings are always text, never implicit file URLs. Use `ai.file_part(url)` for a file URL.
+- A file-shaped dictionary remains JSON data. Validation does not convert the dictionary into a `FilePart`.
+- Mappings become dictionaries. Sequences become lists. Keys must be strings.
+- Nested JSON values can be numbers, booleans, or `None`. Floats must be finite.
+- Bare root numbers, booleans, `None`, `bytes`, `bytearray`, and `memoryview` are not input forms.
+- Binary data is also invalid inside containers. Wrap binary data in a `FilePart`.
 
-- `model`: Reranking model.
-- `documents`: Text strings or JSON objects to rank.
-- `query`: Query used to score the documents.
-- `params`: Optional `RerankParams`.
+### Failures and limits
 
-Returns `Item[list[RankedDocument]]`, ordered by descending relevance score.
-Passing an empty document list returns an empty result without calling the
-provider.
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | Invalid input grammar, invalid mapping key, binary data, or non-finite float during state or question validation | Propagates | No request from `decide` |
+| Provider-specific error | A provider cannot send the supplied file | Propagates | No decision result |
 
-`RerankParams` fields:
+- Validation checks input structure, not file content or provider media support.
+- Nested keys have no SDK-defined meaning.
+- Container normalization is not a deep-copy guarantee for `FilePart` objects.
 
-- `top_n`: Maximum number of results. The default returns all documents.
-- `provider_options`: Provider-specific options keyed by provider name.
+## Experimental question schemas
 
-`RankedDocument` fields:
+Import: `ai.ops.experimental.ChoiceQuestion`, `ScoreQuestion`,
+`PredicateQuestion`, `PredicateCriteria`. Stability: `experimental`.
 
-- `index`: Position of the document in the original input list.
-- `score`: Relevance score for the query.
+All question models use `strict=True`, `extra="forbid"`, `frozen=True`, and
+`allow_inf_nan=False`. `instructions` is required. A criteria description can
+be `None` to leave that description unspecified.
+
+### ChoiceQuestion
+
+```python schema=ai.ops.experimental.ChoiceQuestion
+class ChoiceQuestion(pydantic.BaseModel):
+    instructions: DecisionInput
+    criteria: Annotated[dict[str, DecisionInput | None], pydantic.Field(min_length=1)]
+    type: Literal['choice'] = 'choice'
+```
+
+### ScoreQuestion
+
+```python schema=ai.ops.experimental.ScoreQuestion
+class ScoreQuestion(pydantic.BaseModel):
+    instructions: DecisionInput
+    criteria: Annotated[list[DecisionInput | None], pydantic.Field(min_length=2)]
+    type: Literal['score'] = 'score'
+```
+
+### PredicateQuestion
+
+```python schema=ai.ops.experimental.PredicateQuestion
+class PredicateQuestion(pydantic.BaseModel):
+    instructions: DecisionInput
+    criteria: PredicateCriteria | None = None
+    type: Literal['predicate'] = 'predicate'
+```
+
+### PredicateCriteria
+
+```python schema=ai.ops.experimental.PredicateCriteria
+class PredicateCriteria(TypedDict, total=False):
+    true: DecisionInput | None
+    false: DecisionInput | None
+```
+
+`ChoiceQuestion` selects one key from a nonempty criteria mapping.
+`ScoreQuestion` supplies at least two ordered levels, starting at index `0`.
+`PredicateQuestion` asks whether its instructions hold. Optional `true` and
+`false` descriptions refine the two predicate outcomes.
+`PredicateCriteria` is a `TypedDict` with no required keys.
+
+### Failures and limits
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | Invalid `DecisionInput`, empty choice criteria, fewer than two score levels, unknown predicate criteria keys, wrong types, extra fields, or frozen-model field reassignment | Propagates | No valid new question or assignment |
+
+- A direct `PredicateCriteria(...)` call creates an ordinary dictionary without runtime validation. `PredicateQuestion` validates the dictionary.
+- Frozen question models do not freeze nested criteria dictionaries or lists.
+- Constructing a question does not call a provider or verify provider support.
+
+## Experimental answer schemas
+
+Import: `ai.ops.experimental.ChoiceAnswer`, `ScoreAnswer`, `PredicateAnswer`,
+`RefusalAnswer`. Stability: `experimental`.
+
+`Probability` and `ScoreValue` below are source annotation helpers, not exports
+from `ai.ops.experimental`.
+
+```python
+# Fragment (not standalone)
+Probability = Annotated[
+    pydantic.StrictFloat,
+    pydantic.Field(ge=0, le=1, allow_inf_nan=False),
+]
+ScoreValue = Annotated[
+    pydantic.StrictFloat,
+    pydantic.Field(allow_inf_nan=False),
+]
+```
+
+### ChoiceAnswer
+
+```python schema=ai.ops.experimental.ChoiceAnswer
+class ChoiceAnswer(pydantic.BaseModel):
+    type: Literal['choice'] = 'choice'
+    choice: str
+    probabilities: dict[str, Probability] | None = None
+    confidence: Probability | None = None
+```
+
+### ScoreAnswer
+
+```python schema=ai.ops.experimental.ScoreAnswer
+class ScoreAnswer(pydantic.BaseModel):
+    type: Literal['score'] = 'score'
+    score: ScoreValue
+    probabilities: dict[str, Probability] | None = None
+    confidence: Probability | None = None
+```
+
+### PredicateAnswer
+
+```python schema=ai.ops.experimental.PredicateAnswer
+class PredicateAnswer(pydantic.BaseModel):
+    type: Literal['predicate'] = 'predicate'
+    probability: Probability
+```
+
+### RefusalAnswer
+
+```python schema=ai.ops.experimental.RefusalAnswer
+class RefusalAnswer(pydantic.BaseModel):
+    type: Literal['refusal'] = 'refusal'
+```
+
+`ChoiceAnswer.choice` identifies the selected criteria key.
+`ScoreAnswer.score` is a fractional score on the ordered rubric.
+`probabilities`, when supplied by a conforming provider, describes the full
+choice distribution or the score-level distribution keyed by string indices.
+A score distribution represents a probability-weighted mean.
+
+`confidence` is optional provider-reported confidence, not a field on
+`PredicateAnswer`. `PredicateAnswer.probability` estimates the probability of
+true, not confidence in either outcome. `RefusalAnswer` contains only its
+`type` discriminator. A refusal has no choice, score, probability, or reason field.
+
+### Failures and limits
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | Missing required answer field, wrong discriminator, non-finite score, invalid probability or confidence, or frozen-model field reassignment | Propagates | No valid new answer or assignment |
+
+- All answer models use `frozen=True`. Nested probability dictionaries remain mutable.
+- Answer models use Pydantic's default extra-field behavior. Unknown fields are ignored.
+- Individual probabilities and confidence values must be finite numbers in `[0, 1]`.
+- Answer schemas alone do not enforce complete distributions, sums of `1`, choice membership, score bounds, or weighted-score equality.
+- `decide` does not add those semantic checks. Protocol-specific checks can be stricter.
 
 ## experimental.decide
 
-Decision questions, answers, `DecisionInput`, and `DecideParams` live
-under `ai.ops.experimental`.
+Import: `ai.ops.experimental.decide`, `ai.ops.experimental.DecideParams`.
+Stability: `experimental`.
 
-```python
-await ai.ops.experimental.decide(
-    model,
-    state,
-    questions,
+The signature block includes both overloads and the runtime implementation
+signature. `_Answer` is the private source alias for
+`ChoiceAnswer | ScoreAnswer | PredicateAnswer | RefusalAnswer`.
+
+```python signature=ai.ops.experimental.decide
+@overload
+async def decide[AnswerT: pydantic.BaseModel](
+    model: model_.Model,
+    state: DecisionInput,
+    questions: pydantic.BaseModel,
     *,
-    output_type=Answers,
-    params=None,
-)
+    output_type: type[AnswerT],
+    params: DecideParams | None = None,
+) -> items.Item[AnswerT]:
+    ...
+
+@overload
+async def decide(
+    model: model_.Model,
+    state: DecisionInput,
+    questions: Mapping[str, pydantic.BaseModel],
+    *,
+    output_type: None = None,
+    params: DecideParams | None = None,
+) -> items.Item[dict[str, _Answer]]:
+    ...
+
+async def decide(
+    model: model_.Model,
+    state: DecisionInput,
+    questions: pydantic.BaseModel | Mapping[str, pydantic.BaseModel],
+    *,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: DecideParams | None = None,
+) -> items.Item[Any]:
+    ...
 ```
 
-Arguments:
-
-- `model`: Decision model.
-- `state`: Shared JSON-compatible string, object, or array.
-- `questions`: A nonempty Pydantic model or mapping whose fields contain
-  `ChoiceQuestion`, `ScoreQuestion`, or `PredicateQuestion` values.
-- `output_type`: Required with a Pydantic question model. It must be a Pydantic
-  model class with the same fields and corresponding answer types. Omit it with
-  mapped questions.
-- `params`: Optional `DecideParams`.
-
-Pydantic questions return `Item[Answers]`, whose value is an instance of
-`output_type`. Mapped questions return
-`Item[dict[str, ChoiceAnswer | ScoreAnswer | PredicateAnswer]]`:
-
-```python
-result = await ai.ops.experimental.decide(
-    model,
-    state,
-    {
-        question_id: ai.ops.experimental.PredicateQuestion(instructions=instructions)
-        for question_id, instructions in dynamic_questions.items()
-    },
-)
-
-for question_id, answer in result.value.items():
-    print(question_id, answer)
+```python schema=ai.ops.experimental.DecideParams
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class DecideParams:
+    provider_options: Mapping[str, Any] = dataclasses.field(default_factory=dict)
 ```
 
-Provider-declared rounding is available under `result.metadata["rounding"]`.
+`DecideParams` is a frozen, keyword-only dataclass. `provider_options` defaults
+to a fresh dictionary keyed by provider name.
 
-Question and answer types:
+### Input modes and validation order
 
-- `ChoiceQuestion`: Selects one key from a nonempty `criteria` mapping.
-  `ChoiceAnswer` contains the selected `choice` and an optional complete
-  `probabilities` distribution.
-- `ScoreQuestion`: Scores at least two ordered `criteria` levels, starting at
-  index `0`. `ScoreAnswer` contains a fractional `score` and an optional complete
-  `probabilities` distribution keyed by string indices. With a distribution,
-  `score` is its probability-weighted mean.
-- `PredicateQuestion`: Estimates whether its instructions are true. Its optional
-  `criteria` mapping can describe `"true"` and `"false"`. `PredicateAnswer.probability`
-  is the estimated probability of true, not confidence in either outcome.
+State validation runs first. All local checks finish before provider dispatch
+and before the operation's telemetry span opens.
 
-`ChoiceAnswer.confidence` and `ScoreAnswer.confidence` expose a value from 0 to 1
-when the provider supplies it, or `None` otherwise. For TypeSafe through AI Gateway,
-these values come from `provider_metadata["typesafe"]["confidence"]`, which is also
-preserved on the result. Predicate answers have no separate confidence field.
+- Typed mode accepts a nonempty Pydantic question model and requires a Pydantic model class as `output_type`.
+- Typed question models cannot contain populated extra fields. Answer field names must match question field names exactly.
+- Each output field annotation must be the corresponding answer class, or exactly that class unioned with `RefusalAnswer`.
+- Additional union members, optional answers, and a refusal-only annotation do not satisfy the annotation check.
+- Mapped mode accepts a nonempty mapping with string IDs and question instances. `output_type` must be omitted or `None`.
+- Each question value must be a `ChoiceQuestion`, `ScoreQuestion`, or `PredicateQuestion` instance, not a raw dictionary.
+- Mapped mode accepts refusals for every question.
 
-Instructions accept strings, JSON objects, or JSON arrays. Criteria descriptions
-accept the same values or `None`. Nested keys are model input and have no
-SDK-defined meaning.
+### Output and side effects
 
-`DecideParams` contains `provider_options`, keyed by provider name.
+Typed mode returns `Item[AnswerT]`, with an instance of `output_type` as `value`.
+Mapped mode returns
+`Item[dict[str, ChoiceAnswer | ScoreAnswer | PredicateAnswer | RefusalAnswer]]`.
 
-The old `evaluate`, `EvaluationInput`, `EvaluationParams`, and `Noul*` names,
-`type="noul"`, and `PredicateAnswer.noul` still work but emit a
-`DeprecationWarning`.
+The wrapper requires exactly one answer for every question ID. Typed mode
+validates the whole response with `output_type.model_validate`. Mapped mode
+validates each answer against the class for the question, or `RefusalAnswer`.
+No partial result is returned after a validation failure.
+
+The new `Item` retains usage, warnings, metadata, and provider metadata.
+Provider-declared rounding can appear at `result.metadata["rounding"]` when
+`metadata` is not `None`. The wrapper does not add rounding metadata.
+TypeSafe confidence data can also remain in `provider_metadata["typesafe"]`.
+See [TypeSafe](/docs/reference/ai.providers/typesafe).
+
+### Decision failures
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | Invalid state | Propagates before telemetry and provider work | No request sent |
+| `TypeError` | Missing or invalid typed `output_type`, mapped questions with `output_type`, invalid questions container, non-string ID, non-question value, populated question extras, mismatched fields, or wrong answer annotation | Propagates before provider work | No request sent |
+| `ValueError` | Empty questions | Propagates before provider work | No request sent |
+| `ValueError` | Provider answer IDs differ from question IDs | Propagates after provider work | No answers returned |
+| `ValueError` | Typed field receives a refusal without the exact corresponding `Answer \| RefusalAnswer` annotation | Propagates after provider work | No answers returned |
+| `pydantic.ValidationError` | Invalid provider answer or custom `output_type` validation fails | Propagates after provider work | No answers returned |
+| `TypeError` or `dataclasses.FrozenInstanceError` | Invalid `DecideParams` constructor arguments or assignment to a frozen field | Propagates | No new parameter object or assignment |
+| Provider exception | Provider dispatch fails | Uses the shared operation failure contract | No result returned. Provider work can have completed |
+
+### Limits and non-guarantees
+
+- Decisions do not execute tools or append messages to agent history.
+- A file input does not imply that the selected model supports images or other media.
+- The wrapper does not retry, repair malformed answers, or return partial answers.
+- Parameter annotations do not validate provider options. Nested options remain mutable.
+- A refusal is a successful value only in mapped mode or an opted-in typed field.
+
+### Runnable file and refusal example
+
+The local provider below makes no network request. Real provider credentials
+and media support are outside this example.
+
+```python test
+import asyncio
+from typing import Literal
+
+import ai
+import pydantic
+from ai.ops import experimental as decisions
+
+
+class LocalDecisionProvider(ai.models.Provider):
+    provider_class_id: Literal["docs-ops-local-decision"] = "docs-ops-local-decision"
+    name: str = "docs-local"
+    default_base_url: str = "http://unused.invalid"
+
+    async def decide(self, model, state, questions, *, params):
+        assert isinstance(state["photo"], ai.messages.FilePart)
+        return ai.ops.Item(value={"damaged": {"type": "refusal"}})
+
+
+class Questions(pydantic.BaseModel):
+    damaged: decisions.PredicateQuestion
+
+
+class Answers(pydantic.BaseModel):
+    damaged: decisions.PredicateAnswer | decisions.RefusalAnswer
+
+
+class StrictAnswers(pydantic.BaseModel):
+    damaged: decisions.PredicateAnswer
+
+
+async def main():
+    model = ai.Model(id="local", provider=LocalDecisionProvider())
+    state = {"photo": ai.file_part(b"image", media_type="image/png")}
+    questions = Questions(
+        damaged=decisions.PredicateQuestion(instructions="Is the item damaged?")
+    )
+    typed = await decisions.decide(model, state, questions, output_type=Answers)
+    assert isinstance(typed.value.damaged, decisions.RefusalAnswer)
+    mapped = await decisions.decide(model, state, {"damaged": questions.damaged})
+    assert isinstance(mapped.value["damaged"], decisions.RefusalAnswer)
+    try:
+        await decisions.decide(model, state, questions, output_type=StrictAnswers)
+    except ValueError as error:
+        assert "refused question" in str(error)
+    else:
+        raise AssertionError("Expected an unaccepted refusal to fail")
+
+
+asyncio.run(main())
+```
+
+## Deprecated decision names
+
+Import from `ai.ops.experimental`. Stability: `deprecated`.
+
+- `evaluate` is an alias of `decide` with the same signatures and behavior.
+- `EvaluationInput` is an alias of `DecisionInput` with the same grammar.
+- `EvaluationParams` is an alias of `DecideParams` with the same fields.
+- `NoulAnswer`, `NoulCriteria`, and `NoulQuestion` alias `PredicateAnswer`, `PredicateCriteria`, and `PredicateQuestion` with the same schemas.
+
+Attribute lookup for each alias emits `DeprecationWarning`. Use the replacement
+names above. Predicate model validation also accepts `type="noul"` and
+normalizes the value to `"predicate"`, with `DeprecationWarning`.
+`PredicateAnswer` accepts the old `noul` field and moves its value to
+`probability`. If both fields occur, the `noul` value replaces `probability`.
+
+`PredicateAnswer.noul` is a deprecated read-only property. Use `probability`.
+The getter emits `DeprecationWarning` and returns the same float.
+
+### Failures and limits
+
+- Aliases have the replacement's failure and limit contracts.
+- `DeprecationWarning` is normally filtered by Python. Warning filters can turn the warning into an exception.
+- Deprecated names are compatibility attributes, not entries in `ai.ops.experimental.__all__`.
