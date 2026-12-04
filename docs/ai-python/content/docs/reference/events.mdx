@@ -1,125 +1,487 @@
 ---
 title: "ai.events"
-description: Reference for event classes and event helpers.
+description: Event schemas, serialization, message reconstruction, and blocked-run state.
 type: reference
 summary: Reference for ai.events.
 ---
 
-Streams and agents yield event objects from `ai.events`. This is the public
-event-model namespace, and events are Pydantic models.
+Import event classes and helpers from `ai.events`, an alias of `ai.types.events`.
+Stability: `stable`, except `OmitEventMessages`, which is an experimental implementation helper.
+Schemas use `messages` for `ai.messages` and `usage_` for `ai.types.usage`.
+All event classes are Pydantic models. Inherited fields are included through the displayed base classes.
 
-## Stream Events
+## Common event fields
 
-Model stream events inherit from `ModelEvent`.
-
-```python
-event.message
-event.usage
-event.provider_metadata
+```python schema=ai.events.BaseEvent
+class BaseEvent(pydantic.BaseModel):
+    replay: bool = False
 ```
 
-Text events:
+```python schema=ai.events.ModelEvent
+class ModelEvent(BaseEvent):
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+```
 
-- `StreamStart`
-- `TextStart`
-- `TextDelta`
-- `TextEnd`
-- `StreamEnd`
+Events are shallowly frozen. Nested parts, messages, and dictionaries can still change.
+`replay` is excluded from serialization. `Agent.run` suppresses replay events from the consumer stream while dispatching replayed calls internally.
+`_EventMessage` is a `Message` with special validation and serialization hooks.
+`_DUMMY_MESSAGE` has `id="<unset>"`, `role="assistant"`, and `parts=[]`.
+`Stream` replaces the placeholder with the live assistant message before yielding a model event.
 
-`StreamEnd` carries the final response metadata. New in 0.4.0:
+- `usage` is the latest provider-reported value, not an increment. Missing usage does not clear prior usage.
+- Retained events can share the same changing `message` object. Use `event.model_copy(deep=True)` for historical snapshots.
 
-- `finish_reason`: Why the model stopped: `stop`, `length`, `content_filter`,
-  `tool_call`, `error`, or `other`. Raw provider value is kept in `provider_metadata`.
-- `response_id`: The provider's id for the response.
-- `response_model`: The model that produced the response. It can differ from
-  the requested model under gateway routing or fallbacks.
+## Model event schemas
 
-Reasoning events:
+Import each schema from `ai.events`. Stability: `stable`.
+`Event` is the union of all 16 concrete model event classes below.
+Each model event inherits `replay`, `message`, `usage`, and `provider_metadata`.
 
-- `ReasoningStart`
-- `ReasoningDelta`
-- `ReasoningEnd`
+### `StreamStart`
 
-Tool events:
+```python schema=ai.events.StreamStart
+class StreamStart(ModelEvent):
+    kind: Literal['stream_start'] = 'stream_start'
+```
 
-- `ToolStart`
-- `ToolDelta`
-- `ToolEnd`
-- `BuiltinToolStart`
-- `BuiltinToolDelta`
-- `BuiltinToolEnd`
-- `BuiltinToolResult`
+### `StreamEnd`
 
-File events:
+```python schema=ai.events.StreamEnd
+class StreamEnd(ModelEvent):
+    kind: Literal['stream_end'] = 'stream_end'
+    finish_reason: str | None = None
+    response_id: str | None = None
+    response_model: str | None = None
+```
 
-- `FileEvent`
+### `TextStart`
 
-Stream event union:
+```python schema=ai.events.TextStart
+class TextStart(ModelEvent):
+    block_id: str = ''
+    kind: Literal['text_start'] = 'text_start'
+```
 
-- `Event`: union of all model stream events above.
+### `TextDelta`
 
-## Agent Events
+```python schema=ai.events.TextDelta
+class TextDelta(ModelEvent):
+    chunk: str
+    block_id: str = ''
+    kind: Literal['text_delta'] = 'text_delta'
+```
 
-Agents can emit event values that are not raw provider stream events.
+### `TextEnd`
 
-- `ToolCallResult`: Carries the tool result message and result parts.
-- `PartialToolCallResult`: Carries values yielded by streaming tools and
-  `yield_from`.
-- `HookEvent`: Carries an internal hook message and `HookPart`. Every
-  instance is one of the per-status subclasses — `PendingHookEvent`,
-  `ResolvedHookEvent`, or `CancelledHookEvent` — so match on the subclass
-  instead of checking `hook.status`.
-- `RunBlocked`: Emitted when the run is blocked on deferred hooks.
-- `Retry`: Discards everything since the most recent `StreamStart`: the
-  in-progress assistant message and any tool results for it. The
-  library does not emit this yet; it is for custom loops that retry a model
-  call after it already produced events. Such loops should call
-  `ToolRunner.discard_all()` to cancel tools scheduled for the discarded
-  response.
+```python schema=ai.events.TextEnd
+class TextEnd(ModelEvent):
+    block_id: str = ''
+    kind: Literal['text_end'] = 'text_end'
+```
 
-Agent event union:
+### `ReasoningStart`
 
-- `AgentEvent`: everything an agent run can yield: `Event` plus
-  `ToolCallResult`, `HookEvent`, `PartialToolCallResult`, `RunBlocked`,
-  and `Retry`.
-  The union is annotated with a Pydantic discriminator on the `kind` field,
-  so use it as a field or `TypeAdapter` type when deserializing events and
-  Pydantic picks the right event class from `kind`. Hook events all share
-  `kind: "hook"`; validating against `HookEvent` dispatches to the
-  per-status subclass from `hook.status`.
+```python schema=ai.events.ReasoningStart
+class ReasoningStart(ModelEvent):
+    block_id: str = ''
+    kind: Literal['reasoning_start'] = 'reasoning_start'
+```
 
-## drop_discarded
+### `ReasoningDelta`
 
-A tool scheduled for a response that later gets retried can still produce
-output after the `Retry`, for example when the tool runs in a separate durable
-step. `drop_discarded` wraps an event stream and drops that leftover output.
+```python schema=ai.events.ReasoningDelta
+class ReasoningDelta(ModelEvent):
+    chunk: str
+    block_id: str = ''
+    kind: Literal['reasoning_delta'] = 'reasoning_delta'
+```
 
-```python
-async for event in ai.events.drop_discarded(events):
+### `ReasoningEnd`
+
+```python schema=ai.events.ReasoningEnd
+class ReasoningEnd(ModelEvent):
+    block_id: str = ''
+    kind: Literal['reasoning_end'] = 'reasoning_end'
+```
+
+### `ToolStart`
+
+```python schema=ai.events.ToolStart
+class ToolStart(ModelEvent):
+    tool_call_id: str = ''
+    tool_name: str = ''
+    kind: Literal['tool_start'] = 'tool_start'
+```
+
+### `ToolDelta`
+
+```python schema=ai.events.ToolDelta
+class ToolDelta(ModelEvent):
+    chunk: str
+    tool_call_id: str = ''
+    kind: Literal['tool_delta'] = 'tool_delta'
+```
+
+### `ToolEnd`
+
+```python schema=ai.events.ToolEnd
+class ToolEnd(ModelEvent):
+    tool_call: messages.ToolCallPart
+    tool_call_id: str = ''
+    kind: Literal['tool_end'] = 'tool_end'
+```
+
+### `BuiltinToolStart`
+
+```python schema=ai.events.BuiltinToolStart
+class BuiltinToolStart(ModelEvent):
+    tool_call_id: str = ''
+    tool_name: str = ''
+    kind: Literal['builtin_tool_start'] = 'builtin_tool_start'
+```
+
+### `BuiltinToolDelta`
+
+```python schema=ai.events.BuiltinToolDelta
+class BuiltinToolDelta(ModelEvent):
+    chunk: str
+    tool_call_id: str = ''
+    kind: Literal['builtin_tool_delta'] = 'builtin_tool_delta'
+```
+
+### `BuiltinToolEnd`
+
+```python schema=ai.events.BuiltinToolEnd
+class BuiltinToolEnd(ModelEvent):
+    tool_call: messages.BuiltinToolCallPart
+    tool_call_id: str = ''
+    kind: Literal['builtin_tool_end'] = 'builtin_tool_end'
+```
+
+### `BuiltinToolResult`
+
+```python schema=ai.events.BuiltinToolResult
+class BuiltinToolResult(ModelEvent):
+    result: messages.BuiltinToolReturnPart
+    tool_call_id: str = ''
+    kind: Literal['builtin_tool_result'] = 'builtin_tool_result'
+```
+
+### `FileEvent`
+
+```python schema=ai.events.FileEvent
+class FileEvent(ModelEvent):
+    block_id: str = ''
+    media_type: str
+    data: str | bytes
+    filename: str | None = None
+    kind: Literal['file'] = 'file'
+```
+
+
+`StreamEnd.finish_reason` uses `stop`, `length`, `content_filter`, `tool_call`, `error`, or `other` when normalized by an adapter.
+The field type remains `str | None`, not a closed enum. Unknown provider reasons can be preserved in `provider_metadata`.
+`response_model` can differ from the requested model because of routing or fallback. Unreported response metadata remains `None`.
+`FileEvent.data` bytes serialize as base64 text. Loading does not infer the original bytes type.
+
+### Failures and limits for event construction
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | Missing required payload, invalid field, or assignment to a frozen field | Propagates | Event not created, or original field retained |
+
+- Empty block and tool IDs are schema defaults, not unique identifiers. Producers must use consistent IDs for reconstruction.
+- `ToolDelta.chunk` contains argument text fragments. A chunk need not be complete JSON.
+- A file event carries a complete file, not a file delta.
+
+## Agent event schemas
+
+Import each schema from `ai.events`. Stability: `stable`.
+`AgentEvent` adds the following classes to `Event`, with a Pydantic `kind` discriminator.
+Hook subclasses share `kind="hook"`; validation dispatches further on `hook.status`.
+
+### `PartialToolCallResult`
+
+```python schema=ai.events.PartialToolCallResult
+class PartialToolCallResult(BaseEvent):
+    tool_call_id: str | None = None
+    tool_name: str | None = None
+    label: object = None
+    value: Any = None
+    aggregator_factory: Callable[[], Aggregator[Any, Any, Any]] | None = None
+    kind: Literal['partial_tool_call_result'] = 'partial_tool_call_result'
+```
+
+### `ToolCallResult`
+
+```python schema=ai.events.ToolCallResult
+class ToolCallResult(BaseEvent):
+    message: messages.Message
+    results: Sequence[messages.ToolResultPart]
+    exception: BaseException | None = None
+    kind: Literal['tool_call_result'] = 'tool_call_result'
+```
+
+### `HookEvent`
+
+```python schema=ai.events.HookEvent
+class HookEvent(BaseEvent):
+    message: messages.Message
+    hook: messages.HookPart[Any]
+    kind: Literal['hook'] = 'hook'
+```
+
+### `PendingHookEvent`
+
+```python schema=ai.events.PendingHookEvent
+class PendingHookEvent(HookEvent):
+    pass
+```
+
+### `ResolvedHookEvent`
+
+```python schema=ai.events.ResolvedHookEvent
+class ResolvedHookEvent(HookEvent):
+    pass
+```
+
+### `CancelledHookEvent`
+
+```python schema=ai.events.CancelledHookEvent
+class CancelledHookEvent(HookEvent):
+    pass
+```
+
+### `RunBlocked`
+
+```python schema=ai.events.RunBlocked
+class RunBlocked(BaseEvent):
+    hooks: tuple[messages.HookPart[Any], ...] = ()
+    kind: Literal['run_blocked'] = 'run_blocked'
+```
+
+### `Retry`
+
+```python schema=ai.events.Retry
+class Retry(BaseEvent):
+    kind: Literal['retry'] = 'retry'
+```
+
+```python signature=ai.events.PartialToolCallResult.key
+def key(self) -> object:
     ...
 ```
 
-It drops a `ToolCallResult`, `PartialToolCallResult`, or `HookEvent` whose
-tool call belonged to a discarded response. If the retried response reuses a
-tool call id, output for that id is kept again.
-
-`Agent.run`, `MessageHydrator`, `RunStateTracker`, `MessageAggregator`, and
-the AI SDK UI adapter already filter this way, so only custom consumers of raw
-event streams need it.
-
-## Aggregator
-
-`Aggregator[Item, Result, ModelInput]` is the interface used by streaming tools
-and `yield_from`.
-
-```python
-class MyAggregator(ai.events.Aggregator[Item, Result, ModelInput]):
-    def feed(self, item: Item) -> None: ...
-    def snapshot(self) -> Result: ...
-
-    @classmethod
-    def to_model_input(cls, snapshot: Result) -> ModelInput: ...
+```python signature=ai.events.HookEvent.for_hook
+def for_hook(message: messages.Message, hook: messages.HookPart[Any]) -> HookEvent:
+    ...
 ```
 
-`snapshot()` is the rich value stored in tool results. `get_model_input()` is
-the value sent back to the model.
+- `PartialToolCallResult.key()` returns `(tool_call_id, label)`. Labels need to be hashable when a consumer uses the key in a mapping.
+- Partial values are streaming items, not necessarily final result snapshots.
+- `aggregator_factory` is runtime-only and excluded from serialization.
+- `ToolCallResult.exception` retains the real exception and traceback at runtime, but is excluded from serialization.
+- A caught tool exception can coexist with a model-facing `ToolResultPart.result` containing only `str(exception)`.
+- `HookEvent.for_hook` constructs `PendingHookEvent`, `ResolvedHookEvent`, or `CancelledHookEvent` for the matching status.
+- `RunBlocked.hooks` snapshots the deferred hooks. There is no separate unblocked event.
+- A deferred tool-result placeholder can arrive while a run remains blocked, then the run can end blocked.
+- `Retry` invalidates the response since the most recent `StreamStart`, including tool results. The library does not emit `Retry` automatically.
+- A custom loop emitting `Retry` must cancel scheduled calls with `ToolRunner.discard_all()`. See [agents](/docs/reference/ai.agents).
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `TypeError` | Direct `HookEvent(...)` construction | Propagates, use factory or subclass | No hook event created |
+| `pydantic.ValidationError` | Invalid fields, invalid status, or hook subclass and status mismatch | Propagates | No valid event returned |
+| None | `key()` and `for_hook()` with valid typed inputs | No API-specific exception | Inputs unchanged |
+
+- Runtime exceptions and factories do not survive event serialization.
+- Constructing an event does not emit the event or change an agent run.
+
+## Stream ordering and reconstruction
+
+Import `ai.events.MessageHydrator`. Stability: `stable`.
+Feed events sequentially in producer order. Do not combine independent responses without a deliberate ordering scheme.
+
+```python signature=ai.events.MessageHydrator.__init__
+def __init__(self, seed_message: messages.Message | None=None) -> None:
+    ...
+```
+
+```python signature=ai.events.MessageHydrator.feed
+def feed[T: BaseEvent](self, event: T) -> T:
+    ...
+```
+
+A normal text path has the following sequence. A response can contain other blocks or interleave block types.
+
+```text
+StreamStart
+TextStart(block_id="text-1")
+TextDelta(block_id="text-1", chunk="...")  repeated zero or more times
+TextEnd(block_id="text-1")
+StreamEnd
+```
+
+Scope and omitted paths: One normal text block. Omits reasoning, files, tools, retries, concurrent tool execution, and provider-specific ordering.
+The SDK requires normal provider exhaustion to include `StreamEnd`. [`Stream`](/docs/reference/ai/stream) raises `ProviderIncompleteResponseError` otherwise.
+The hydrator alone does not raise on incomplete exhaustion. Check `ended`.
+
+| Input | Observable fold state |
+| --- | --- |
+| Initial state | `message` is the seed or a new empty assistant message. `messages=[]`, `messages_by_id={}`, `ended=False`, response metadata is `None` |
+| First real message ID with a seed | Require the seed ID to match |
+| Start for text, reasoning, or a tool | Append a part and index by block or call ID |
+| Matching delta | Append text or argument text to the existing matching part |
+| Unmatched delta | Ignore the delta, do not create a missing part |
+| Model event with non-`None` usage | Replace `message.usage` |
+| `StreamEnd` | Set `ended=True`, record finish and response metadata, apply non-`None` message-level provider metadata |
+| `ToolCallResult` or `HookEvent` | Use the event's full message and update message history by ID |
+| `Retry` after a model response started | Drop the in-progress message and all later history, reset completion and response metadata |
+| Replay model event | Keep seeded content, mark ended, return an event referencing that message |
+
+`feed` returns the input event or a model copy with the shared hydrated message and corrected tool-call reference.
+`messages` and `messages_by_id` expose live reconstructed objects. The seed is not recorded until an event is fed.
+Part-level provider metadata updates on matching block events. Message-level provider metadata updates at `StreamEnd` only.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `ValueError` | First real model-event ID differs from the seed message ID | Propagates | Seed remains, seed check has run. Use a new hydrator for a fresh attempt |
+
+- Hydration needs start events before deltas. ID-only deserialization alone does not restore history.
+- The hydrator does not validate a universal event-order grammar or detect every malformed sequence.
+- Hydration mutates shared message objects. Copies require explicit deep copying.
+
+```python test
+import ai
+
+hydrator = ai.events.MessageHydrator()
+for event in (
+    ai.events.StreamStart(),
+    ai.events.TextStart(block_id="t"),
+    ai.events.TextDelta(block_id="t", chunk="Hello"),
+    ai.events.TextEnd(block_id="t"),
+    ai.events.StreamEnd(finish_reason="stop"),
+):
+    hydrated = hydrator.feed(event)
+assert hydrator.ended and hydrator.message.text == "Hello"
+assert hydrated.message is hydrator.message
+assert hydrator.finish_reason == "stop"
+```
+
+## Blocked-run tracking
+
+Import `ai.events.RunStateTracker`. Stability: `stable`.
+
+```python signature=ai.events.RunStateTracker.__init__
+def __init__(self) -> None:
+    ...
+```
+
+```python signature=ai.events.RunStateTracker.feed
+def feed(self, event: AgentEvent) -> RunBlocked | None:
+    ...
+```
+
+`blocked` initially returns `False`. `deferred_hooks` returns a new list of current hook objects.
+`feed` returns `RunBlocked` only when the fold first enters blocked state, otherwise `None`.
+Resolving or cancelling a hook can clear `blocked` silently. Other outstanding hooks can keep the run blocked.
+
+All conditions must hold:
+
+- At least one pending hook exists.
+- A model stream has ended and no model stream is active.
+- Every in-flight tool call has a matching deferred hook's `tool_call_id`.
+
+`StreamEnd.message.tool_calls` schedules calls in the fold. `ToolCallResult.results` settles calls by ID.
+Pending hooks add state; resolved and cancelled hooks remove state.
+`Retry` undoes the last response's stream activity and scheduled calls. Discarded late output is ignored.
+
+Failures and exceptions: None for valid typed events.
+
+- Feed every event in order, including `StreamEnd` with its assistant message.
+- Custom tool gating must attribute hooks with `tool_call_id`. Unattributed hooks can suppress the signal while tools remain in flight.
+- The tracker reports event-derived state, not process health, deadlock detection, or a durable scheduler status.
+
+## Discarded tool output
+
+Import `ai.events.drop_discarded`. Stability: `stable`.
+
+```python signature=ai.events.drop_discarded
+async def drop_discarded[E: BaseEvent](events: AsyncIterable[E]) -> AsyncGenerator[E]:
+    ...
+```
+
+After `Retry`, the filter drops `PartialToolCallResult` and `HookEvent` values attributed to discarded calls.
+A `ToolCallResult` is dropped only when the result sequence is nonempty and every result belongs to discarded calls.
+Mixed result batches are retained intact, not trimmed per part. Reused tool IDs become live again.
+`Agent.run`, `MessageHydrator`, `RunStateTracker`, message aggregators, and the AI SDK UI adapter already apply this filtering.
+
+Failures and exceptions: source iteration exceptions propagate. The filter does not retry the source.
+
+- Filtering does not cancel tools. Custom loops must discard scheduled calls separately.
+- Unknown or unattributed calls cannot be identified as discarded from IDs alone.
+
+## Aggregators
+
+Import `ai.events.Aggregator[Item, Result, ModelInput]`. Stability: `stable`.
+
+```python signature=ai.events.Aggregator.feed
+def feed(self, item: Item) -> None:
+    ...
+```
+
+```python signature=ai.events.Aggregator.snapshot
+def snapshot(self) -> Result:
+    ...
+```
+
+```python signature=ai.events.Aggregator.get_model_input
+def get_model_input(self) -> ModelInput:
+    ...
+```
+
+```python signature=ai.events.Aggregator.to_model_input
+def to_model_input(snapshot: Result) -> ModelInput:
+    ...
+```
+
+
+Implement `feed`, `snapshot`, and `to_model_input` in a subclass.
+`get_model_input()` defaults to `type(self).to_model_input(self.snapshot())`.
+A snapshot is the rich stored result. `to_model_input` is stateless so a stored snapshot can regenerate model-facing input.
+
+Failures and exceptions: subclass exceptions propagate. The base methods do not validate item or snapshot types at runtime.
+
+- The base class provides no storage, copying, locking, or serialization policy.
+- `get_model_input` can be overridden when snapshot conversion is not the required live-state behavior.
+
+## Compact event serialization
+
+Import `ai.events.OmitEventMessages[T]`. Stability: `experimental`, internal serialization helper. No independent source caller establishes broader adoption.
+The alias wraps `T` with a Pydantic serializer that emits model-event messages as `{"id": message.id}`.
+On validation, an ID-only message becomes an empty assistant shell with that ID.
+
+```python test
+import ai
+import pydantic
+
+message = ai.messages.Message(id="m", role="assistant", parts=[])
+event = ai.events.TextDelta(chunk="hello", block_id="t", message=message)
+full = event.model_dump(mode="json")
+assert full["message"]["role"] == "assistant"
+adapter = pydantic.TypeAdapter(ai.events.OmitEventMessages[ai.events.TextDelta])
+compact = adapter.dump_python(event, mode="json")
+assert compact["message"] == {"id": "m"}
+restored = adapter.validate_python(compact)
+assert restored.message.parts == [] and restored.message.id == "m"
+```
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | Invalid wrapped value or event payload | Propagates | No validated value returned |
+
+- Compact serialization is lossy without ordered events and reconstruction state.
+- `replay`, tool exceptions, and aggregator factories remain runtime-only.
+- The serializer uses task-local context and restores the previous setting after serialization, including failure.

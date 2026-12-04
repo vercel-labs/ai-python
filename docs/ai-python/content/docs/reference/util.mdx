@@ -1,63 +1,604 @@
 ---
 title: "ai.util"
-description: Reference for async utility helpers.
+description: Reference for asynchronous iteration, task groups, queues, and futures.
 type: reference
-summary: Reference for ai.util.
+summary: Signatures, ownership, ordering, and failure rules for async utilities.
 ---
 
-`ai.util` contains asynchronous utility primitives used by the SDK.
+Import the helpers below from `ai.util`. Stability: `stable`.
 
 ## merge
 
-`merge` consumes multiple async iterables concurrently and yields items as they
-become available.
+```python signature=ai.util.merge
+def merge[T](
+    *aiterables: AsyncIterable[T],
+    restart: bool = True,
+    priority: bool = False,
+) -> AsyncContextManagerGenerator[T, None]: ...
+```
 
-```python
-async with ai.util.merge(stream, tool_runner.events()) as events:
-    async for event in events:
-        ...
+`merge` yields source values concurrently. The returned object supports async
+iteration, `anext`, `asend`, `athrow`, `aclose`, and `async with`.
+Exiting `async with` awaits `aclose()`.
+
+- The first request starts one eager `anext()` for each source.
+- After a source yields, that source advances again when the consumer requests
+  the next merged value. Each source runs in a separate, consistent worker task.
+- With `priority=False`, a batch of completed reads is processed in source order.
+- With `priority=True`, earlier sources take precedence among ready reads.
+  Set `restart=False` when you set `priority=True`.
+- With `restart=True`, a value from one source can restart another exhausted
+  source. Restart attempts run after the consumer resumes past the yielded values.
+- A source is restartable only when `aiter(source) is not source`.
+  Async generators are not restartable. A restart calls `aiter(source)` again.
+- Zero sources produce zero values. Iteration ends when no reads remain active.
+- Closing cancels active reads and closes the managed `decouple` iterators.
+  Each worker closes its source iterator if that iterator has `aclose`.
+
+### Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `ValueError` | `priority=True` and `restart=True` | Raises on first iteration, not on the `merge()` call | No source iterator created |
+| `ExceptionGroup` or `BaseExceptionGroup` | A source read fails | `TaskGroup` cancels sibling reads and propagates the group | Managed iterators close during teardown |
+| Source cleanup exception | A source's `aclose()` fails | Propagates through cleanup, possibly in an exception group | Remaining cleanup is not guaranteed if a close callback fails |
+| `asyncio.CancelledError` | The consumer task is cancelled | Cancels reads and runs cleanup before propagation | Merge terminates |
+
+### Limits and non-guarantees
+
+- Use `async with` or explicitly await `aclose()` if you stop before exhaustion.
+  A bare `break` does not immediately close an async iterator.
+- Priority does not guarantee fairness. A ready earlier source can delay later sources.
+- Restart is not polling. An exhausted source does not restart without another source's value.
+- Source timing affects interleaving. `priority=False` does not promise global completion order.
+- Cleanup targets source iterators, not a separate iterable container returned by the caller.
+
+```python test
+import asyncio
+from ai import util
+
+
+async def values(*items):
+    for item in items:
+        yield item
+
+
+async def main():
+    async with util.merge(
+        values(1, 2), values(3), restart=False, priority=True
+    ) as merged:
+        assert [item async for item in merged] == [1, 2, 3]
+    try:
+        async with util.merge(priority=True) as merged:
+            await anext(merged)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("The default restart=True must reject priority=True")
+
+
+asyncio.run(main())
 ```
 
 ## decouple
 
-`decouple` runs an async iterable in its own task and hands its items to the
-consumer through a buffer. Use it to let a producer keep going while the
-consumer is slow. (`Agent.LOOP_BUFFER` exposes this for the agent loop.)
-
-```python
-async for item in ai.util.decouple(source, buffer=None):
-    ...
+```python signature=ai.util.decouple
+async def decouple[T](
+    iter: AsyncIterable[T],
+    *,
+    buffer: int | None,
+) -> AsyncGenerator[T]: ...
 ```
 
-`buffer` is required and sets how many items the producer may run ahead of
-the consumer:
+`decouple` starts one worker task on the first read. Every source read runs in
+that task. Sequential reads of the result can come from different consumer tasks.
+Source context variables and task identity remain consistent across reads.
 
-- `None`: unbounded. The producer is never held back by the consumer.
-- `n`: the producer may run up to `n` items ahead.
-- `0`: lockstep. The iterable is only advanced when the consumer asks for an
-  item. This is how `merge` drives its sources.
+`buffer` is required:
 
-Every step of the iterable runs in the same worker task.
+- `None` allows an unbounded number of values ahead of the consumer.
+- A positive integer allows that many values ahead of the consumer.
+- `0` advances the source in lockstep with consumer requests.
+- A negative integer fails when iteration starts.
 
-This makes the lockstep variant useful for when an async generator needs to
-be driven from multiple different tasks.
+The worker enters `maybe_aclosing(iter)`. Normal exhaustion queues a stop marker.
+A source `Exception`, `asyncio.CancelledError`, or `BaseExceptionGroup` queues an
+error marker after previously produced values. The consumer raises that error
+when the consumer reaches the marker.
 
-## Queues
+Closing the result sets the worker's stop flag, releases blocked demand, cancels
+the worker if needed, and awaits the worker. Cleanup suppresses the worker's
+`asyncio.CancelledError`. Other worker errors, including source close errors,
+propagate. Source `aclose()` runs in the worker task when available.
 
-Queue primitives:
+Cancellation while the worker waits for demand has a separate rule. Internal
+cancellation waits for demand before re-delivery into the source. Closing the
+result or detected event-loop shutdown bypasses that wait.
 
-- `AsyncIterableQueue`
-- `MultiWaiter`
+### Failures and exceptions
 
-`AsyncIterableQueue` is an async iterable queue that can be closed. `MultiWaiter`
-waits for the first completed item across multiple async sources.
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `ValueError` | `buffer < 0` | `asyncio.Semaphore` raises on first read | No worker created |
+| Source `Exception`, `asyncio.CancelledError`, or `BaseExceptionGroup` | Source iteration fails | Queues the original exception for the consumer | Earlier queued values remain ahead of the error |
+| Source cleanup exception | `iter.aclose()` fails | Propagates from the worker when awaited during result cleanup | Worker terminates |
+| `asyncio.CancelledError` | Consumer task is cancelled | Runs result cleanup and cancels the worker | Result terminates |
 
-## Lifecycle Helpers
+### Limits and non-guarantees
 
-Lifecycle helpers:
+- Use `maybe_aclosing` when you stop early. A bare `break` does not force cleanup.
+- `buffer=None` has no memory bound and can consume an entire source before demand.
+- Different consumer tasks must not issue overlapping reads of the result.
+- Sources without `aclose` have no source-close guarantee. Cancellation can lose
+  an in-flight value from such a source.
+- Arbitrary `BaseException` values outside the listed classes are not queued as
+  error markers. Do not use `SystemExit` or `KeyboardInterrupt` as stream messages.
 
-- `unwrap_generator_exit`
-- `maybe_aclosing`
+```python test
+import asyncio
+from ai import util
 
-Use these helpers when implementing custom async generators or safely closing
-optional async resources.
+
+async def main():
+    closed = []
+
+    async def source():
+        try:
+            yield 1
+            yield 2
+        finally:
+            closed.append(asyncio.current_task())
+
+    async with util.maybe_aclosing(util.decouple(source(), buffer=0)) as stream:
+        assert await anext(stream) == 1
+    assert len(closed) == 1
+    assert closed[0] is not asyncio.current_task()
+
+
+asyncio.run(main())
+```
+
+## AsyncIterableQueue
+
+Import `ai.util.AsyncIterableQueue`. Stability: `stable`.
+The class extends `asyncio.Queue` and adds sentinel-based async iteration.
+
+```python signature=ai.util.AsyncIterableQueue.__init__
+def __init__(self, maxsize: int = 0) -> None: ...
+```
+
+```python signature=ai.util.AsyncIterableQueue.__aiter__
+async def __aiter__(self) -> AsyncIterator[T]: ...
+```
+
+```python signature=ai.util.AsyncIterableQueue.athrow
+async def athrow(self, e: BaseException) -> None: ...
+```
+
+```python signature=ai.util.AsyncIterableQueue.astop
+async def astop(self) -> None: ...
+```
+
+`maxsize <= 0` gives an unbounded queue. A positive `maxsize` bounds queued items.
+Inherited `put`, `put_nowait`, `get`, `get_nowait`, `task_done`, and `join` retain
+`asyncio.Queue` behavior.
+
+`astop()` enqueues a normal stop marker. `athrow(e)` enqueues an error marker.
+Both calls await space on a full queue. Values already queued arrive before the
+marker. Iteration consumes the marker and then stops or raises `e`.
+
+### Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| The supplied `BaseException` | Iteration consumes an `athrow(e)` marker | Raises `e` without wrapping | Marker removed, later entries remain queued |
+| `asyncio.QueueFull` | Inherited `put_nowait` finds a full queue | Propagates | Entry not added |
+| `asyncio.QueueEmpty` | Inherited `get_nowait` finds an empty queue | Propagates | Queue unchanged |
+| `asyncio.CancelledError` | Task is cancelled during a blocking queue operation | Propagates | A pending stop or error marker might not have been enqueued |
+
+### Limits and non-guarantees
+
+- Use one consumer task. Multiple concurrent iteration consumers are not supported.
+- There is no SDK `close()` method or persistent closed flag. A new iteration can
+  consume values after a stop marker. Producers can still add values.
+- Iteration does not call `task_done()`, including for stop and error markers.
+  Do not assume iteration makes `join()` complete.
+
+```python test
+import asyncio
+from ai import util
+
+
+async def main():
+    queue = util.AsyncIterableQueue[int]()
+    await queue.put(1)
+    await queue.astop()
+    assert [item async for item in queue] == [1]
+    await queue.put(2)
+    await queue.athrow(ValueError("producer failed"))
+    stream = aiter(queue)
+    assert await anext(stream) == 2
+    try:
+        await anext(stream)
+    except ValueError as error:
+        assert str(error) == "producer failed"
+    else:
+        raise AssertionError("Expected the queued error")
+
+
+asyncio.run(main())
+```
+
+## MultiWaiter
+
+Import `ai.util.MultiWaiter`. Stability: `stable`.
+`MultiWaiter` tracks futures, not async iterables.
+
+```python signature=ai.util.MultiWaiter.__init__
+def __init__(self, *tasks: asyncio.Future[T]) -> None: ...
+```
+
+```python signature=ai.util.MultiWaiter.add
+def add(self, *tasks: asyncio.Future[T]) -> None: ...
+```
+
+```python signature=ai.util.MultiWaiter.discard
+def discard(self, *tasks: asyncio.Future[T]) -> None: ...
+```
+
+```python signature=ai.util.MultiWaiter.clear
+def clear(self) -> None: ...
+```
+
+```python signature=ai.util.MultiWaiter.tasks
+def tasks(self) -> Collection[asyncio.Future[T]]: ...
+```
+
+```python signature=ai.util.MultiWaiter.wait
+async def wait(self) -> asyncio.Future[T] | None: ...
+```
+
+```python signature=ai.util.MultiWaiter.__await__
+def __await__(self) -> Generator[Any, Any, asyncio.Future[T] | None]: ...
+```
+
+```python signature=ai.util.MultiWaiter.__aenter__
+async def __aenter__(self) -> MultiWaiter[T]: ...
+```
+
+```python signature=ai.util.MultiWaiter.__aexit__
+async def __aexit__(
+    self,
+    exc_type: type[BaseException] | None,
+    exc: BaseException | None,
+    tb: Any | None,
+) -> bool: ...
+```
+
+`await waiter` delegates to `wait()`.  A wait removes and returns one completed
+future, or returns `None` when no tracked futures remain. Completion callbacks
+enqueue futures in callback order. Futures can be added while a wait is pending.
+Call `result()` or await the returned future to obtain a value or raise its error.
+
+`discard(*tasks)` removes callbacks and wakes a pending wait to recheck the set.
+Queued completions for discarded futures are skipped. `clear()` removes all
+callbacks but does not itself wake an already blocked wait. `tasks()` returns a
+live view of tracked futures. `async with waiter` returns the waiter and calls
+`clear()` on exit. Context exit does not suppress the body's exception.
+
+### Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `asyncio.CancelledError` | Task awaiting `wait()` is cancelled | Propagates without cancelling tracked futures | Futures remain tracked unless context exit clears them |
+| Future's exception | Caller reads a failed returned future | `wait()` returns the future without reading its result | Future has already been removed from the waiter |
+
+### Limits and non-guarantees
+
+- The waiter does not create, cancel, await, or retrieve results from tracked futures.
+- Context exit removes callbacks. Context exit does not wait for unfinished tasks.
+- Completion order is callback order, not wall-clock timestamps or batched completion.
+- `clear()` alone cannot release a wait already blocked on an empty completion queue.
+- Discard and re-add of the same future does not erase already queued callbacks.
+
+```python test
+import asyncio
+from ai import util
+
+
+async def main():
+    future = asyncio.get_running_loop().create_future()
+    async with util.MultiWaiter(future) as waiter:
+        future.set_result(7)
+        completed = await waiter
+        assert completed is future
+        assert completed.result() == 7
+        assert await waiter is None
+
+
+asyncio.run(main())
+```
+
+## TaskGroup
+
+Import `ai.util.TaskGroup`. Stability: `stable`.
+`TaskGroup` extends `asyncio.TaskGroup` and retains the inherited task-creation API.
+
+```python signature=ai.util.TaskGroup.__init__
+def __init__(self) -> None: ...
+```
+
+```python signature=ai.util.TaskGroup.__aexit__
+async def __aexit__(
+    self,
+    et: type[BaseException] | None,
+    exc: BaseException | None,
+    tb: TracebackType | None,
+) -> None: ...
+```
+
+Use `TaskGroup` in async generators. On exceptional exit, child tasks receive
+cancellation in creation order. Normal exit waits for child tasks.
+
+When the context body raises `GeneratorExit`, the group checks the resulting
+`BaseExceptionGroup`. If the group contains only that same `GeneratorExit`,
+`__aexit__` re-raises the unwrapped exception. An async generator's `aclose()` can
+then accept the close. Multiple exceptions remain grouped so no failure is lost.
+
+### Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `GeneratorExit` | The body raises `GeneratorExit` and the resulting group contains only that exact exception | Unwraps and re-raises | Child tasks have completed teardown |
+| `ExceptionGroup` or `BaseExceptionGroup` | Body or child tasks fail, except for the lone-`GeneratorExit` case | Preserves the group | Child tasks have completed teardown |
+| `asyncio.CancelledError`, `KeyboardInterrupt`, or `SystemExit` | Inherited task-group rules propagate a base exception directly | Preserves standard-library behavior | Group exit waits for child teardown |
+
+### Limits and non-guarantees
+
+- Cancellation request order does not guarantee completion order when task cleanup awaits other work.
+- The SDK does not replace inherited `asyncio.TaskGroup` task-creation restrictions.
+- Only a body-raised, sole, identical `GeneratorExit` is unwrapped.
+
+```python test
+import asyncio
+from ai import util
+
+
+async def source():
+    async with util.TaskGroup():
+        yield 1
+        yield 2
+
+
+async def main():
+    stream = source()
+    assert await anext(stream) == 1
+    await stream.aclose()
+
+
+asyncio.run(main())
+```
+
+## maybe_aclosing
+
+Import `ai.util.maybe_aclosing`. Stability: `stable`.
+The function is decorated with `contextlib.asynccontextmanager`.
+
+```python signature=ai.util.maybe_aclosing
+async def maybe_aclosing(
+    iter: AsyncIterable[Any],
+) -> AsyncIterator[AsyncIterable[Any]]: ...
+```
+
+The context manager yields the original iterable. On every context exit, the
+context manager reads `iter.aclose`. If the attribute is not `None`, the context
+manager calls and awaits the attribute in the exiting task. An absent or `None`
+attribute makes cleanup a no-op. The iterable need not have started iteration.
+
+### Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| Body exception | Code in the context fails | Awaits optional close, then propagates | Optional close attempted |
+| Close exception, including `TypeError` | `aclose` fails, is not callable, or returns a non-awaitable | Propagates without suppression | Cleanup incomplete, body error can be replaced as the active error |
+
+### Limits and non-guarantees
+
+- `maybe_aclosing` does not obtain a separate iterator with `aiter()`.
+- The helper closes the supplied object, not a distinct iterator that object creates.
+- The helper does not move cleanup into a producer task. `decouple` supplies that task boundary.
+
+## OrderedSet
+
+Import `ai.util.OrderedSet`. Stability: `stable`.
+The class implements `collections.abc.MutableSet` with dictionary insertion order.
+
+```python signature=ai.util.OrderedSet.__init__
+def __init__(self, iterable: Iterable[T] = ()) -> None: ...
+```
+
+```python signature=ai.util.OrderedSet.add
+def add(self, value: T) -> None: ...
+```
+
+```python signature=ai.util.OrderedSet.discard
+def discard(self, value: T) -> None: ...
+```
+
+Construction removes duplicate values. Iteration yields values in insertion
+order. Membership and length delegate to the backing dictionary. Adding an
+existing value keeps its position. Discarding a missing value is a no-op.
+Removing and re-adding a value puts that value last. Other set operations come
+from `MutableSet`.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `TypeError` | A supplied value is unhashable | Propagates from the dictionary | No successful insertion or removal for that value |
+| `RuntimeError` | The backing dictionary changes size during iteration | Propagates | Mutations before the failure remain applied |
+
+Limits and non-guarantees:
+
+- Values must follow Python dictionary hash and equality rules.
+- The set does not copy or freeze its values.
+- The set has no thread-safety or task-synchronization mechanism.
+
+## FrozenMapping
+
+Import `ai.util.FrozenMapping`. Stability: `stable`.
+The class implements `collections.abc.Mapping` and supports pickling.
+
+```python signature=ai.util.FrozenMapping.__init__
+def __init__(self, data: Mapping[K, V]) -> None: ...
+```
+
+Construction copies `data` into a dictionary. Indexing, iteration, and length
+read that dictionary. Representation uses the dictionary's representation.
+The public mapping interface has no item assignment or deletion.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `KeyError` | Indexing requests a missing key | Propagates | Mapping unchanged |
+| `TypeError` | Caller attempts item assignment or deletion | Python rejects the unsupported operation | Mapping unchanged |
+| Pickle error | A key or value cannot be pickled | Pickle propagates the error | Mapping unchanged |
+
+Limits and non-guarantees:
+
+- The constructor makes a shallow copy. Nested values remain shared and mutable.
+- Read-only access does not make values hashable or deeply immutable.
+- The class does not add a custom serialization format.
+
+```python test
+import pickle
+from ai import util
+
+ordered = util.OrderedSet([2, 1, 2])
+ordered.add(2)
+assert list(ordered) == [2, 1]
+ordered.discard(2)
+ordered.add(2)
+assert list(ordered) == [1, 2]
+original = {"items": []}
+frozen = util.FrozenMapping(original)
+original["other"] = 1
+assert "other" not in frozen
+original["items"].append(3)
+assert frozen["items"] == [3]
+assert dict(pickle.loads(pickle.dumps(frozen))) == {"items": [3]}
+```
+
+## get_loop_closing_checker
+
+Import `ai.util.get_loop_closing_checker`. Stability: `stable`.
+
+```python signature=ai.util.get_loop_closing_checker
+def get_loop_closing_checker() -> Callable[[], bool]: ...
+```
+
+The function requires a running event loop. The first call for a loop creates a
+task named `closing-dummy` that waits indefinitely. Subsequent calls reuse the
+task until the task completes. A completion callback removes the loop's cache
+entry. The returned zero-argument checker reports whether the dummy task has a
+pending cancellation request or is cancelled.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `RuntimeError` | No event loop is running | `asyncio.get_running_loop()` raises | No dummy task created |
+
+Limits and non-guarantees:
+
+- The checker detects cancellation of its dummy task, not an event-loop closed flag.
+- The checker can detect shutdown only after the function creates or reuses the dummy task.
+- Code that cancels all tasks can produce `True` without closing the loop.
+- A shutdown mechanism that does not cancel the dummy task need not produce `True`.
+- The helper leaves the dummy task running until cancellation or loop teardown.
+
+## run_right_now
+
+Import `ai.util.run_right_now`. Stability: `stable`.
+
+```python signature=ai.util.run_right_now
+def run_right_now[T](fut: asyncio.Future[T], val: T) -> None: ...
+```
+
+The function completes `fut` with `val`. When the future has exactly one callback,
+the function removes that callback, sets the result, and invokes the callback
+synchronously in its captured context. The function temporarily leaves the
+current task and restores that task after callback execution. With any callback
+count other than one, the function uses `fut.set_result(val)` without the shortcut.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `TypeError` | `fut._callbacks` is `None`, as for a future without callbacks | `len(fut._callbacks)` raises before result assignment | Future unchanged |
+| `asyncio.InvalidStateError` | `set_result` rejects a completed or cancelled future after callback inspection | Propagates | Existing future result or cancellation retained |
+| `RuntimeError` or `AssertionError` | Shortcut has no running loop or current task | Propagates after result assignment | Future can already be completed with its callback removed |
+| Callback exception | The synchronous callback raises | Restores the current task, then propagates | Future completed, callback already removed |
+
+Limits and non-guarantees:
+
+- Use a pending future with a callback and a current task on the same running loop.
+- The implementation uses private `asyncio` task and future attributes.
+  Other event-loop implementations need not support the shortcut.
+- A single callback can run before `run_right_now` returns. Do not assume normal scheduler ordering.
+- A callback-count mismatch uses normal scheduling, not immediate execution.
+
+## AsyncContextManagerGenerator
+
+Import `ai.util.AsyncContextManagerGenerator`. Stability: `stable`.
+The class wraps an `AsyncGenerator[YieldT, SendT]` and adds async context management.
+
+```python signature=ai.util.AsyncContextManagerGenerator.__init__
+def __init__(self, iter: AsyncGenerator[YieldT, SendT]) -> None: ...
+```
+
+```python signature=ai.util.AsyncContextManagerGenerator.__aiter__
+def __aiter__(self) -> AsyncIterator[YieldT]: ...
+```
+
+```python signature=ai.util.AsyncContextManagerGenerator.__anext__
+async def __anext__(self) -> YieldT: ...
+```
+
+```python signature=ai.util.AsyncContextManagerGenerator.aclose
+async def aclose(self) -> None: ...
+```
+
+```python signature=ai.util.AsyncContextManagerGenerator.asend
+async def asend(self, value: SendT, /) -> YieldT: ...
+```
+
+```python signature=ai.util.AsyncContextManagerGenerator.athrow
+async def athrow(self, *args: Any) -> YieldT: ...
+```
+
+```python signature=ai.util.AsyncContextManagerGenerator.__aenter__
+async def __aenter__(
+    self,
+) -> AsyncContextManagerGenerator[YieldT, SendT]: ...
+```
+
+```python signature=ai.util.AsyncContextManagerGenerator.__aexit__
+async def __aexit__(
+    self,
+    exc_type: type[BaseException] | None,
+    exc_value: BaseException | None,
+    traceback: TracebackType | None,
+) -> None: ...
+```
+
+`__aiter__` and `__aenter__` return the wrapper itself. The generator methods
+delegate to the wrapped generator. Context exit calls `aclose()` regardless of
+the body's outcome. Context exit does not pass the body's exception to `athrow`
+and does not suppress the exception.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| Wrapped generator exception | A delegated read, send, throw, or close fails | Propagates unchanged | Follows the wrapped generator's state |
+| Body exception | Code inside `async with` fails | Awaits close, then propagates | Wrapped generator close attempted |
+| Close exception | Wrapped generator close fails during context exit | Propagates as the active error | Body error can remain as exception context |
+
+Limits and non-guarantees:
+
+- The wrapper does not buffer values or move execution to another task.
+- The wrapper does not make concurrent generator reads safe.
+- A context that never starts an async generator closes that unstarted generator.
+  Python does not execute an unstarted generator's body or its cleanup code.
