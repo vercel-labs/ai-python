@@ -38,6 +38,9 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv run --frozen pytest tests/test_docs_checks.py
       - run: uv run --frozen ruff check scripts/ tests/test_docs_checks.py
+      - run: uv run --frozen ruff format --check scripts/ tests/test_docs_checks.py
+      - run: uv run --frozen mypy scripts/ tests/test_docs_checks.py
+      - run: uv run --frozen ty check scripts/ tests/test_docs_checks.py
       - run: uv run --frozen python scripts/check_docs_api.py
       - run: uv run --frozen python scripts/check_docs_snippets.py
       - run: uv run --frozen python scripts/check_docs_links.py

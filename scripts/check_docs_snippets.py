@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import pathlib
 import re
@@ -127,13 +128,89 @@ def check_text(
     return errors
 
 
+def check_frontmatter(text: str, path: pathlib.Path) -> list[str]:
+    """Check required top-level YAML string scalars in page frontmatter.
+
+    Required fields support plain, quoted, and indented block scalars. Other
+    YAML forms are rejected for these fields rather than guessed.
+    """
+    lines = text.splitlines()
+    if not lines or lines[0] != "---":
+        return [f"{path}:1: missing YAML frontmatter"]
+    try:
+        end = lines.index("---", 1)
+    except ValueError:
+        return [f"{path}:1: unclosed YAML frontmatter"]
+
+    required = {"title", "description", "type", "summary"}
+    values: dict[str, str] = {}
+    errors = []
+    for index, line in enumerate(lines[1:end], 1):
+        match = re.match(
+            r"^(title|description|type|summary):(?:\s|$)(.*)$", line
+        )
+        if not match:
+            continue
+        key, raw = match.groups()
+        if key in values:
+            errors.append(f"{path}:{index + 1}: duplicate frontmatter {key}")
+            continue
+        raw = raw.strip()
+        value = ""
+        if re.fullmatch(r"[|>][+-]?(?:\s+#.*)?", raw):
+            block = []
+            for continuation in lines[index + 1 : end]:
+                if continuation and not continuation[0].isspace():
+                    break
+                block.append(continuation.strip())
+            value = " ".join(block).strip()
+        elif raw.startswith('"'):
+            try:
+                parsed, offset = json.JSONDecoder().raw_decode(raw)
+                tail = raw[offset:].strip()
+                if isinstance(parsed, str) and (
+                    not tail or tail.startswith("#")
+                ):
+                    value = parsed
+            except ValueError:
+                pass
+        elif raw.startswith("'"):
+            quoted = re.fullmatch(r"'((?:[^']|'')*)'\s*(?:#.*)?", raw)
+            if quoted:
+                value = quoted[1].replace("''", "'")
+        else:
+            value = re.split(r"\s+#", raw, maxsplit=1)[0].strip()
+            if (
+                re.match(r"^[\[\]{}&*!|>'\"%@`#]", value)
+                or re.search(r":(?:\s|$)", value)
+                or value.lower() in {"null", "~", "true", "false"}
+                or re.fullmatch(
+                    r"[-+]?(?:\d[\d_.]*|\.\d[\d_]*)(?:[eE][-+]?\d+)?", value
+                )
+            ):
+                value = ""
+        values[key] = value.strip()
+
+    for key in sorted(required):
+        if not values.get(key):
+            errors.append(
+                f"{path}:1: frontmatter {key} must be a non-empty string"
+            )
+    if values.get("type") and values["type"] != "reference":
+        errors.append(f"{path}:1: frontmatter type must be reference")
+    return errors
+
+
 def check(root: pathlib.Path = ROOT) -> list[str]:
     pages = sorted((root / REFERENCE).rglob("*.mdx"))
     if not pages:
         return [f"{root / REFERENCE}: no reference pages found"]
-    return [
-        error for page in pages for error in check_text(page.read_text(), page)
-    ]
+    errors = []
+    for page in pages:
+        text = page.read_text()
+        errors.extend(check_frontmatter(text, page))
+        errors.extend(check_text(text, page))
+    return errors
 
 
 def main() -> int:
