@@ -1,7 +1,7 @@
 """Inbound adapter from AI SDK v6 UIMessages to internal messages.
 
-The primary entry point is :func:`to_messages`, which bundles normalization,
-approval extraction, parsing, and pre-registration of approval resolutions.
+The primary entry point is :func:`to_messages`, which normalizes and parses
+messages and extracts approval responses. The caller applies the approvals.
 """
 
 from __future__ import annotations

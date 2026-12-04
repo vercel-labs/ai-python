@@ -207,7 +207,7 @@ class UIDynamicToolPart(pydantic.BaseModel):
 
 
 class UIFilePart(pydantic.BaseModel):
-    """File part. TODO: FilePart not yet supported in core messages."""
+    """File part in a UI message."""
 
     model_config = _UI_MODEL_CONFIG
 
