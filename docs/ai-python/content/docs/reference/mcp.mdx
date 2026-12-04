@@ -5,53 +5,87 @@ type: reference
 summary: Reference for ai.mcp.
 ---
 
-`ai.mcp` loads MCP server tools as `AgentTool` values.
-
-Install the MCP extra before using these helpers:
+Import `get_stdio_tools`, `get_http_tools`, and `close_connections` from `ai.mcp`. Stability: `stable`. Install the MCP extra before use:
 
 ```bash
 uv add "ai[mcp]"
 ```
 
+MCP discovery connects to the server and calls `list_tools`. Returned `AgentTool` functions need an active connection pool during execution. `Agent.run()` creates the pool and closes its connections when the run ends. Calling a returned function outside an active pool raises `RuntimeError`; calling `close_connections()` does not create a pool.
+
 ## get_stdio_tools
 
-`get_stdio_tools` starts an MCP server subprocess and returns `AgentTool`
-values that can be passed to `ai.Agent`.
-
-```python
-tools = await ai.mcp.get_stdio_tools(
-    "npx", "-y", "@modelcontextprotocol/server-filesystem", "/tmp"
-)
+```python signature=ai.mcp.get_stdio_tools
+async def get_stdio_tools(
+    command: str,
+    *args: str,
+    env: dict[str, str] | None = None,
+    cwd: str | None = None,
+    tool_prefix: str | None = None,
+) -> list[AgentTool]: ...
 ```
 
-Arguments:
-
-- `command`: Subprocess command.
-- `*args`: Subprocess arguments.
-- `env`: Optional environment variables.
-- `cwd`: Optional working directory.
-- `tool_prefix`: Optional prefix for tool names.
+The helper discovers tools from a subprocess. `env` and `cwd` configure the subprocess. A nonempty `tool_prefix` changes each exposed name to `{tool_prefix}_{server_name}`. Calls still use the original server name.
 
 ## get_http_tools
 
-`get_http_tools` connects to an MCP HTTP server and returns `AgentTool` values
-that can be passed to `ai.Agent`.
-
-```python
-tools = await ai.mcp.get_http_tools("https://example.com/mcp")
+```python signature=ai.mcp.get_http_tools
+async def get_http_tools(
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    tool_prefix: str | None = None,
+) -> list[AgentTool]: ...
 ```
 
-Arguments:
+The helper discovers tools over Streamable HTTP. `headers` configures the HTTP client. Prefixing follows the same rule as `get_stdio_tools`.
 
-- `url`: MCP server endpoint.
-- `headers`: Optional HTTP headers.
-- `tool_prefix`: Optional prefix for tool names.
+## Connection lifetime and identity
 
-Use `tool_prefix` when multiple servers expose overlapping tool names.
+Discovery reuses an active pool if one exists. Otherwise discovery creates a temporary pool and closes it after `list_tools`. Execution in a later agent run opens a connection on first use and reuses the connection within that run. Nested discovery within an active pool can reuse the existing connection.
 
-## close_connections
+Pool keys are `stdio:{command}:{colon-joined args}` and `http:{url}`. The stdio key ignores `env` and `cwd`; the HTTP key ignores `headers`. Prefixes are also absent from keys. Different configurations with the same key can reuse the first connection in a pool. Colon-joined stdio arguments can also produce the same key for different argument lists. Avoid conflicting configurations in one pool.
 
-`close_connections` closes pooled MCP connections for the active context.
+```python signature=ai.mcp.close_connections
+async def close_connections() -> None: ...
+```
 
-Agent runs clean up MCP connections automatically. Call this helper only when
-you manage MCP tool lifetimes manually.
+`close_connections()` closes and clears the current pool. With no active pool or an empty pool, it does nothing. Cleanup suppresses exceptions from individual connection closes. Agent runs perform cleanup automatically.
+
+## Execution result
+
+Each call waits at most 30 seconds for the MCP `call_tool` operation, after connection setup. Server errors become `RuntimeError`; the message joins text parts with spaces or uses `Unknown error` when no text is present. For a successful result, conversion uses the first applicable rule:
+
+1. Return `structured_content` when not `None`.
+2. Otherwise return the first text part. If its first character is `{` or `[`, try JSON decoding; on decode failure return the original text.
+3. If no text part exists, return the raw content list.
+
+Other content parts are not included when structured content or a text part is selected.
+
+```python
+# Illustrative (requires external CLI)
+import ai
+
+
+tools = await ai.mcp.get_stdio_tools(
+    "npx", "-y", "@modelcontextprotocol/server-filesystem", "/data",
+    tool_prefix="files",
+)
+agent = ai.Agent(tools=tools)
+```
+
+## Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `ai.InstallationError` | Required MCP module is missing | Raised on lazy import | No connection established |
+| `RuntimeError` | Tool function runs with no active pool | Raised by the function; agent execution converts tool exceptions to error results | No pooled connection created |
+| `RuntimeError` | MCP `call_tool` times out after 30 seconds or returns an error result | Raised by the function; agent execution converts tool exceptions to error results | Connection remains in the pool until cleanup; server-side effects may have occurred |
+| Transport, initialization, or discovery exception | Server startup, connection, initialization, or `list_tools` fails | Propagates to caller; failed connection setup closes its exit stack | No tools returned; temporary discovery pool is cleaned up |
+
+## Limits and non-guarantees
+
+- The 30-second limit applies to `call_tool`, not connection setup or discovery.
+- Discovery does not reserve a connection for a later agent run.
+- A timeout does not prove that the server did not execute the operation. The SDK does not roll back server-side effects.
+- Server commands and endpoints are external resources. The SDK does not sandbox their behavior.

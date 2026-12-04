@@ -1,82 +1,55 @@
 ---
 title: "generate"
 description: Generate a buffered language-model response.
-type: reference
-summary: Reference for ai.generate.
 ---
 
-`ai.generate` makes one language-model call and returns the
-complete assistant `Message` without exposing streamed events.
+`ai.generate` is stable. Import with `from ai import generate`. `ai.experimental_generate` is a deprecated alias; use `ai.generate`. Accessing the alias emits `DeprecationWarning`.
 
-`ai.experimental_generate` is a deprecated alias for `ai.generate`.
-
-```python
-message = await ai.generate(model, messages)
-print(message.text)
-```
-
-## Function
-
-```python
-await ai.generate(
-    model,
-    messages,
+```python signature=ai.generate
+async def generate(
+    model: model_.ModelLike | None = None,
+    messages: list[types.messages.Message] | None = None,
     *,
-    tools=None,
-    output_type=None,
-    params=None,
-)
+    context: StreamContext | None = None,
+    tools: Sequence[types.tools.Tool] | None = None,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: params_.InferenceRequestParams | None = None,
+) -> types.messages.Message: ...
 ```
 
-You can also pass an agent-loop context:
+## Input and result
 
-```python
-message = await ai.generate(context=context)
+Pass `model` and `messages`, or pass `context`. With `context`, do not pass `model`, `messages`, or `tools`. `context.model`, `context.messages`, and `context.tools` provide those values. A non-`None` `output_type` or `params` overrides the context value; `None` uses the context value. See [model protocols](/docs/reference/ai/models) and [request parameters](/docs/reference/ai/params).
+
+`tools` contains model-facing tool declarations. `output_type` is a Pydantic model class for structured output. The result is a complete `ai.messages.Message`; parse structured output with `message.get_output(output_type)`. The call does not execute tools or continue an agent loop.
+
+The SDK copies the messages list into a request, opens an `AiGenerateSpanData` telemetry span, and calls `model.provider.generate`. If that call raises `NotImplementedError`, the SDK drains `model.provider.stream`, hydrates a message from its events, and closes the stream. Other exceptions propagate. Native generation and fallback record response data on the generate span. Fallback also records finish and response metadata.
+
+## Failures
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `TypeError` | Missing model or messages, or mixed context and model, messages, or tools | Raised before dispatch | No request made |
+| `NotImplementedError` | Native `provider.generate` raises it | Caught; SDK attempts streaming fallback | Native call may already have had side effects |
+| `ai.errors.ProviderIncompleteResponseError` | Fallback stream ends without a finish event | Raised; fallback stream is closed | No message returned; span can contain partial response |
+| Provider, telemetry, or stream exception | Provider, event handling, or telemetry fails | Propagated; fallback stream is closed when entered | No message returned; remote or partial effects may exist |
+
+## Limits and non-guarantees
+
+- A `NotImplementedError` from any part of native generation triggers fallback, not only an explicit unsupported-method signal.
+- Fallback can make another provider request. No rollback or retry guarantee is made.
+- Unlike `ai.stream`, `ai.generate` does not use the last message's `replay` flag to bypass the provider.
+- Provider support for structured output and parameters varies. This call does not validate the returned message against `output_type`.
+
+```python test
+import asyncio
+import ai
+
+async def main():
+    prompt = ai.user_message("hello")
+    model = ai.testing.FakeModel([prompt, ai.assistant_message("hi")])
+    result = await ai.generate(model, [prompt])
+    assert result.text == "hi"
+
+asyncio.run(main())
 ```
-
-Pass either `model` and `messages`, or `context=`, not both.
-
-## Arguments
-
-- `model`: `ai.Model`.
-- `messages`: List of `ai.messages.Message` values.
-- `tools`: Optional model-facing `ai.Tool` declarations.
-- `output_type`: Optional Pydantic model used to constrain structured output.
-- `params`: Optional `ai.InferenceRequestParams`.
-- `context`: Optional `ai.Context`. Its model, messages, tools, output type,
-  and params supply defaults for the call.
-
-When you pass `context=`, do not pass `model`, `messages`, or `tools`.
-`output_type` and `params` can override the values from the context.
-
-## Return value
-
-Returns the complete assistant `Message`. With structured output, parse the
-message using the same Pydantic model:
-
-```python
-import pydantic
-
-
-class Summary(pydantic.BaseModel):
-    title: str
-    points: list[str]
-
-
-message = await ai.generate(
-    model,
-    [ai.user_message("Summarize the mission as JSON.")],
-    output_type=Summary,
-)
-summary = message.get_output(Summary)
-```
-
-## Provider behavior
-
-The SDK uses the provider's native non-streaming generation method when it is
-available. Otherwise, it drains the provider's stream internally and returns
-the aggregated message.
-
-Use [`ai.stream`](/docs/reference/ai/stream) when your application needs events
-as the response arrives. Use `Agent.run` when the SDK should execute Python
-tools and continue the model loop.

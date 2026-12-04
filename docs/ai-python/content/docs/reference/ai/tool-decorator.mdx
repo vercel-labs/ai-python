@@ -5,89 +5,137 @@ type: reference
 summary: Reference for the ai.tool decorator.
 ---
 
-`@ai.tool` turns an async Python function into an executable `AgentTool`.
+Import `tool` and `AgentTool` from `ai`. Stability: `stable`.
 
-```python
-@ai.tool
-async def contact_mothership(query: str) -> str:
-    """Contact the mothership."""
-    return "Soon."
+## Decorator
+
+```python signature=ai.tool
+def tool[**P, T, R](
+    fn: Callable[P, Awaitable[R]] | Callable[P, AsyncIterable[T]] | None = None,
+    /,
+    *,
+    aggregator: Callable[[], events_.Aggregator[Any, Any, Any]] | None = None,
+    require_approval: bool = False,
+    to_model_input: Callable[[Any], Any] | None = None,
+    return_type: Any = None,
+) -> (
+    Callable[[Callable[P, AsyncIterable[Any]]], AgentTool]
+    | Callable[[Callable[P, Awaitable[R]]], AgentTool]
+    | AgentTool
+): ...
 ```
 
-## Forms
+Use `@ai.tool`, `@ai.tool(...)`, or `ai.tool(fn)`. The decorator returns an `AgentTool`, not the original function. The function name becomes the tool name, its docstring becomes the description, and its parameters define a Pydantic validator and JSON schema. An unannotated parameter defaults to `str`; a parameter without a Python default is required. `Annotated` and Pydantic `Field` can add schema metadata.
 
-```python
-@ai.tool
-async def name(...) -> Result: ...
+The function must return an awaitable or an async iterable at execution time. A regular function that returns either also works. An async iterable needs an aggregator factory, supplied with `aggregator=` or an `ai.agents.Aggregate` return-annotation marker. Do not supply both. An aggregator and `to_model_input` are mutually exclusive.
 
-@ai.tool(require_approval=True)
-async def name(...) -> Result: ...
+`to_model_input` converts a successful result to the model-facing value. The original result remains on `ToolResultPart`. Streaming tools derive the model-facing value from the aggregator. The converter is not called when the tool raises.
 
-@ai.tool(aggregator=...)
-async def name(...) -> AsyncIterable[Item]: ...
+`return_type` selects the type used to validate a round-tripped `ToolResultPart.result`, not the model-facing input or the immediate return value. A truthy explicit `return_type` takes precedence. Otherwise the decorator uses the function return annotation. For an async iterable annotation, the decorator derives the aggregator snapshot type from its `Aggregator` generic arguments when possible. If type hints or a result type cannot be resolved, the result type can be `None`. Validation occurs when a non-error, non-special result is parsed with a validation context containing the tool by name. Create the context with `ai.messages.tool_context([tool])`. Without that context or a return type, this validation does not run.
 
-@ai.tool(to_model_input=...)
-async def name(...) -> Result: ...
-```
-
-The function name becomes the tool name. The docstring becomes the tool
-description. The function signature becomes a Pydantic validator and JSON
-schema.
-
-## Parameter descriptions
-
-Describe a parameter with `Annotated` and pydantic's `Field`:
-
-```python
+```python test
+import asyncio
 from typing import Annotated
 
 import ai
 from pydantic import Field
 
 
+@ai.tool(return_type=str)
+async def weather(city: Annotated[str, Field(description="City")]) -> str:
+    """Get the weather."""
+    return f"Sunny in {city}"
+
+
+assert weather.name == "weather"
+assert weather.validator.model_validate({"city": "Oslo"}).city == "Oslo"
+assert asyncio.run(weather.fn(city="Oslo")) == "Sunny in Oslo"
+```
+
+The following example restores a typed result from JSON. It also runs a streaming tool with a fake model and checks the aggregator snapshot stored in the result.
+
+```python test
+import asyncio
+
+import ai
+from pydantic import BaseModel
+
+
+class Weather(BaseModel):
+    city: str
+    degrees: int
+
+
+@ai.tool(return_type=Weather)
+async def forecast(city: str) -> Weather:
+    return Weather(city=city, degrees=12)
+
+
 @ai.tool
-async def get_weather(
-    city: Annotated[str, Field(description="City name")],
-    days: Annotated[int, Field(ge=1, le=7, description="Forecast length")] = 3,
-) -> str:
-    """Get the weather forecast."""
-    return "sunny"
+async def spell() -> ai.StreamingTextTool:
+    yield "hel"
+    yield "lo"
+
+
+async def main():
+    original = ai.messages.ToolResultPart(
+        tool_call_id="call-1",
+        tool_name=forecast.name,
+        result=await forecast.fn(city="Oslo"),
+    )
+    restored = ai.messages.ToolResultPart.model_validate_json(
+        original.model_dump_json(),
+        context=ai.messages.tool_context([forecast]),
+    )
+    assert isinstance(restored.result, Weather)
+    assert restored.result.degrees == 12
+
+    user = ai.user_message("Spell hello")
+    call = ai.testing.tool_call(spell)
+    model = ai.testing.FakeModel([
+        user,
+        ai.assistant_message("", call),
+        ai.assistant_message("Done"),
+    ])
+    agent = ai.Agent(tools=[spell])
+    async with agent.run(model, [user]) as stream:
+        events = [event async for event in stream]
+    results = [event for event in events if isinstance(event, ai.events.ToolCallResult)]
+    assert spell.return_type is str
+    assert results[0].results[0].result == "hello"
+
+
+asyncio.run(main())
 ```
 
-`Field` metadata always survives into the JSON schema.
+## AgentTool
 
-The decorated callable must return an awaitable or an async iterable. Every
-async iterable tool needs an aggregator. Pass `aggregator=` or annotate the
-return type with an `ai.agents.Aggregate` marker, but do not use both.
+`AgentTool` is a frozen dataclass pairing a model-facing declaration with a local callable.
 
-## Sending the model something else
-
-`to_model_input=` takes a callable that converts the tool's result into the
-value the model sees. The full result stays on the `ToolResultPart` for the UI
-and for session persistence:
-
-```python
-class EditResult(pydantic.BaseModel):
-    message: str
-    old_content: str
-    new_content: str
-
-
-@ai.tool(to_model_input=lambda r: r.message)
-async def edit(path: str, ...) -> EditResult:
-    """Edit a file."""
-    ...
+```python schema=ai.AgentTool
+class AgentTool:
+    tool: Tool
+    fn: Callable[..., Any]
+    validator: type[pydantic.BaseModel] | None = None
+    aggregator: Callable[[], events_.Aggregator[Any, Any, Any]] | None = None
+    to_model_input: Callable[[Any], Any] | None = None
+    return_type: Any = None
 ```
 
-The model sees `"Successfully replaced 2 block(s) in f.py."`; the UI still has
-both file versions to render a diff from.
+`name` and `require_approval` read the corresponding fields of `tool`. `validator` validates arguments when present. `fn` supplies the execution callable. `aggregator`, `to_model_input`, and `return_type` control result handling as described above. For declarations without local execution, see [`ai.tools`](/docs/reference/tools).
 
-The callable receives the tool's return value, and is not called for a tool
-that raised.
+## Failures and exceptions
 
-`to_model_input=` and an aggregator are mutually exclusive -- a streaming tool
-derives the model-facing value from its aggregator's own `to_model_input`, so
-declaring both raises `TypeError`.
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `TypeError` | Multiple `Aggregate` markers, both marker and `aggregator`, or aggregator and `to_model_input` | Raised during decoration | No `AgentTool` returned |
+| Type-hint or Pydantic schema error | Invalid or unresolved parameter annotations or schema | May propagate during decoration | No `AgentTool` returned |
+| `TypeError` | Function returns neither an awaitable nor async iterable, or iterable lacks aggregator | Agent execution converts the error to a tool error result | Tool call completes with an error result |
+| Tool or converter exception | Callable, iterable, aggregator, or `to_model_input` fails during agent execution | Agent execution converts the exception to a tool error result | Error result retains the exception on the event |
+| `pydantic.ValidationError` | Round-tripped result fails `return_type` validation with tool context | Propagates during message validation | No validated result returned |
 
-For model-facing tool declarations and provider-executed tools, use
-[`ai.tools`](/docs/reference/tools).
+## Limits and non-guarantees
+
+- `return_type` does not validate the result at the moment the function returns.
+- Tool execution can have side effects before a failure. The SDK does not roll those effects back.
+- Decoration does not check whether a function will return an awaitable or an async iterable. The execution path checks the returned value.

@@ -1,0 +1,68 @@
+---
+title: "Durable agents"
+description: Agent loop primitives for durable execution.
+---
+
+`ai.durable.DurableAgent` and `ai.durable.Streamer` are stable. Import them
+from `ai.durable`. These primitives do not persist state by themselves. The
+caller supplies a streamer and a durable execution environment. See the
+[durable execution guide](/docs/basics/durable-execution).
+
+## Streamer
+
+```python signature=ai.durable.Streamer.__call__
+def __call__(self, *, context: agents.Context) -> contextlib.AbstractAsyncContextManager[AsyncGenerator[events.AgentEvent]]: ...
+```
+
+A `Streamer` accepts the live `Context` by keyword and returns an async
+context manager whose value is an async generator of agent events. The loop
+uses `StreamStart`, `ToolEnd`, and `StreamEnd` to determine scheduling and
+history updates. The streamer must supply a coherent event sequence.
+
+## DurableAgent
+
+```python signature=ai.durable.DurableAgent.__init__
+def __init__(self, *, tools: Sequence[agents.AgentTool | agents.Tool] | None = None, streamer: Streamer, eager_tools: Collection[str] = ()) -> None: ...
+```
+
+```python signature=ai.durable.DurableAgent.loop
+async def loop(self, context: agents.Context) -> AsyncGenerator[events.AgentEvent]: ...
+```
+
+`DurableAgent` inherits `Agent.run`, tool registration, and replay processing.
+`eager_tools` is stored as a `frozenset` of names. `LOOP_BUFFER = 0` keeps loop
+advancement in lockstep with the consumer. It does not itself persist events or
+prevent a side effect from being repeated after a process failure.
+
+For each turn, the loop opens the supplied streamer and a `ToolRunner`. It
+yields each stream event before acting on it. On `ToolEnd`, it schedules the
+call if a `StreamStart` has been seen in this turn or the tool name is in
+`eager_tools`. On `StreamEnd`, it resolves the final message's tool calls,
+passes them to `discard_all(except_=...)`, and adds the message to the context.
+The runner keeps tasks with those IDs and cancels and discards other tasks.
+After the stream ends, the loop yields runner events, adds the combined tool
+message, and checks `Context.keep_running()` again. Unlike the default agent
+loop, runner results are drained after the streamer ends, not merged with the
+streamer events.
+
+Eager calls can begin before the final message identifies which calls survive.
+Discard cannot reverse side effects. A consumer must not assume that a discarded
+call never executed. The final message's calls are resolved at `StreamEnd` but
+are not scheduled there; scheduling depends on `ToolEnd` events.
+
+## Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `KeyError` | A scheduled `ToolEnd` or final `StreamEnd` names an unregistered executable tool | Propagates | Earlier eager calls may have run or may be cancelled during cleanup |
+| Streamer or task exception | Streamer or scheduled custom work fails | Propagates through the context managers | Earlier events and side effects are not undone |
+| Tool execution exception | Bound tool fails | Converted to an error result by the agent | Tool side effects already performed remain |
+
+## Limits and non-guarantees
+
+- `DurableAgent` supplies scheduling, not checkpointing, exactly-once effects,
+  recovery storage, or a default turn limit.
+- Tool results are drained only after the streamer ends. A streamer that never
+  ends prevents the loop from reaching that drain.
+- The streamer owns event production and the external durable integration.
+  Persist messages and any external workflow state separately.
