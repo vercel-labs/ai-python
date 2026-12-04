@@ -1,16 +1,224 @@
 ---
 title: "ai.ui.ai_sdk.UIMessage"
-description: Parse AI SDK UI messages.
+description: Validate AI SDK UI messages and serialize client wire values.
 type: reference
-summary: Reference for ai.ui.ai_sdk.UIMessage.
+summary: Message and part fields, aliases, validation losses, and wire dumping.
 ---
 
-Use `UIMessage` as the request model for AI SDK UI clients.
+Import `UIMessage` from `ai.ui.ai_sdk`. Stability: `stable`.
+Part models are available from `ai.ui.ai_sdk.ui_messages`.
 
-```python
-class ChatRequest(pydantic.BaseModel):
-    messages: list[ai.ui.ai_sdk.UIMessage]
+## Message schema
+
+`role` is required. `id` defaults to a generated `msg` ID.
+`parts` defaults to a new empty list. `metadata` accepts any value and defaults to `None`.
+`messages_` below denotes `ai.messages`. `UIMessagePart` is the union of the part models listed below.
+
+```python schema=ai.ui.ai_sdk.UIMessage
+class UIMessage(pydantic.BaseModel):
+    id: str = pydantic.Field(default_factory=lambda: messages_.generate_id("msg"))
+    role: Literal["user", "assistant", "system"]
+    metadata: Any | None = None
+    parts: list[UIMessagePart] = pydantic.Field(default_factory=list)
 ```
 
-AI SDK UI messages use a `parts` array. Tool parts can carry approval state and
-provider metadata.
+All UI models accept extra fields and both field names and aliases.
+Model dumps use aliases. Extra fields can survive validation but do not necessarily survive runtime conversion.
+Unknown hashable part types are silently dropped when validating the `parts` list.
+An unhashable `type`, such as a list or dictionary, raises `TypeError`.
+Known part types use typed validation and can raise `pydantic.ValidationError`.
+An empty message can validate but fail [inbound conversion](/docs/reference/ai.ui/ai-sdk/inbound-messages).
+
+## Part schemas
+
+Every part requires `type`. The static types below match their literal values.
+`UIToolPart` accepts `tool-{name}`. `UIDynamicToolPart` uses `dynamic-tool` and a separate `toolName`.
+`UIDataPart` accepts `data-*`. Legacy `tool-invocation` is also accepted.
+
+`UIToolInvocationState` permits exactly `input-streaming`, `input-available`,
+`approval-requested`, `approval-responded`, `output-available`, `output-error`, and `output-denied`.
+
+The following field schemas use `Any` and `Literal` from `typing`, and `pydantic`.
+`pydantic.Field(alias=...)` gives the exact wire key.
+
+```python schema=ai.ui.ai_sdk.ui_messages.UITextPart
+class UITextPart(pydantic.BaseModel):
+    type: Literal['text']
+    text: str
+    state: Literal['streaming', 'done'] | None = None
+    provider_metadata: dict[str, Any] | None = pydantic.Field(default=None, alias='providerMetadata')
+```
+
+```python schema=ai.ui.ai_sdk.ui_messages.UIReasoningPart
+class UIReasoningPart(pydantic.BaseModel):
+    type: Literal['reasoning']
+    text: str
+    state: Literal['streaming', 'done'] | None = None
+    provider_metadata: dict[str, Any] | None = pydantic.Field(default=None, alias='providerMetadata')
+```
+
+```python schema=ai.ui.ai_sdk.ui_messages.UICustomPart
+class UICustomPart(pydantic.BaseModel):
+    type: Literal['custom']
+    kind: str
+    provider_metadata: dict[str, Any] | None = pydantic.Field(default=None, alias='providerMetadata')
+```
+
+```python schema=ai.ui.ai_sdk.ui_messages.UIToolInvocationPart
+class UIToolInvocationPart(pydantic.BaseModel):
+    type: Literal['tool-invocation']
+    tool_invocation_id: str = pydantic.Field(alias='toolInvocationId')
+    tool_name: str = pydantic.Field(alias='toolName')
+    args: dict[str, Any] = pydantic.Field(default_factory=dict)
+    state: UIToolInvocationState = 'input-available'
+    result: Any | None = None
+    provider_executed: bool | None = pydantic.Field(default=None, alias='providerExecuted')
+```
+
+```python schema=ai.ui.ai_sdk.ui_messages.UIStepStartPart
+class UIStepStartPart(pydantic.BaseModel):
+    type: Literal['step-start']
+```
+
+```python schema=ai.ui.ai_sdk.ui_messages.UIToolApproval
+class UIToolApproval(pydantic.BaseModel):
+    id: str
+    approved: bool | None = None
+    reason: str | None = None
+    is_automatic: bool | None = pydantic.Field(default=None, alias='isAutomatic')
+```
+
+```python schema=ai.ui.ai_sdk.ui_messages.UIToolPart
+class UIToolPart(pydantic.BaseModel):
+    type: str
+    tool_call_id: str = pydantic.Field(alias='toolCallId')
+    state: UIToolInvocationState
+    input: str | dict[str, Any] | None = None
+    output: Any | None = None
+    raw_input: Any | None = pydantic.Field(default=None, alias='rawInput')
+    error_text: str | None = pydantic.Field(default=None, alias='errorText')
+    approval: UIToolApproval | None = None
+    provider_executed: bool | None = pydantic.Field(default=None, alias='providerExecuted')
+    call_provider_metadata: dict[str, Any] | None = pydantic.Field(default=None, alias='callProviderMetadata')
+    result_provider_metadata: dict[str, Any] | None = pydantic.Field(default=None, alias='resultProviderMetadata')
+    tool_metadata: dict[str, Any] | None = pydantic.Field(default=None, alias='toolMetadata')
+    preliminary: bool | None = None
+    title: str | None = None
+```
+
+```python schema=ai.ui.ai_sdk.ui_messages.UIDynamicToolPart
+class UIDynamicToolPart(pydantic.BaseModel):
+    type: Literal['dynamic-tool']
+    tool_name: str = pydantic.Field(alias='toolName')
+    tool_call_id: str = pydantic.Field(alias='toolCallId')
+    state: UIToolInvocationState
+    input: Any | None = None
+    output: Any | None = None
+    raw_input: Any | None = pydantic.Field(default=None, alias='rawInput')
+    error_text: str | None = pydantic.Field(default=None, alias='errorText')
+    approval: UIToolApproval | None = None
+    provider_executed: bool | None = pydantic.Field(default=None, alias='providerExecuted')
+    call_provider_metadata: dict[str, Any] | None = pydantic.Field(default=None, alias='callProviderMetadata')
+    result_provider_metadata: dict[str, Any] | None = pydantic.Field(default=None, alias='resultProviderMetadata')
+    tool_metadata: dict[str, Any] | None = pydantic.Field(default=None, alias='toolMetadata')
+    preliminary: bool | None = None
+    title: str | None = None
+```
+
+```python schema=ai.ui.ai_sdk.ui_messages.UIFilePart
+class UIFilePart(pydantic.BaseModel):
+    type: Literal['file']
+    media_type: str = pydantic.Field(alias='mediaType')
+    url: str
+    filename: str | None = None
+    provider_reference: dict[str, Any] | None = pydantic.Field(default=None, alias='providerReference')
+    provider_metadata: dict[str, Any] | None = pydantic.Field(default=None, alias='providerMetadata')
+```
+
+```python schema=ai.ui.ai_sdk.ui_messages.UIReasoningFilePart
+class UIReasoningFilePart(pydantic.BaseModel):
+    type: Literal['reasoning-file']
+    media_type: str = pydantic.Field(alias='mediaType')
+    url: str
+    provider_metadata: dict[str, Any] | None = pydantic.Field(default=None, alias='providerMetadata')
+```
+
+```python schema=ai.ui.ai_sdk.ui_messages.UISourceUrlPart
+class UISourceUrlPart(pydantic.BaseModel):
+    type: Literal['source-url']
+    source_id: str = pydantic.Field(alias='sourceId')
+    url: str
+    title: str | None = None
+    provider_metadata: dict[str, Any] | None = pydantic.Field(default=None, alias='providerMetadata')
+```
+
+```python schema=ai.ui.ai_sdk.ui_messages.UISourceDocumentPart
+class UISourceDocumentPart(pydantic.BaseModel):
+    type: Literal['source-document']
+    source_id: str = pydantic.Field(alias='sourceId')
+    media_type: str = pydantic.Field(alias='mediaType')
+    title: str
+    filename: str | None = None
+    provider_metadata: dict[str, Any] | None = pydantic.Field(default=None, alias='providerMetadata')
+```
+
+```python schema=ai.ui.ai_sdk.ui_messages.UIDataPart
+class UIDataPart(pydantic.BaseModel):
+    type: str
+    id: str | None = None
+    data: Any
+    transient: bool | None = None
+```
+
+## Serialization and file support
+
+Send UI values with `message.model_dump(mode="json", exclude_none=True)`.
+The TypeScript wire schema uses optional fields, not null fields.
+Aliases such as `mediaType`, `toolCallId`, and `providerMetadata` are enabled by default.
+A framework's automatic response encoding can have different null handling.
+
+File parts convert to runtime `FilePart` and back. Conversion supports URLs and data URLs.
+Validation does not fetch files or establish that a URL is safe or reachable.
+Parsing a part does not guarantee runtime preservation.
+See the [inbound](/docs/reference/ai.ui/ai-sdk/inbound-messages#conversion-and-loss-matrix)
+and [outbound](/docs/reference/ai.ui/ai-sdk/outbound-messages#conversion-and-loss-matrix) loss matrices.
+
+## Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | Missing role, invalid role, invalid known part, or incompatible field type | Propagates | No validated message returned |
+| `TypeError` | A part dictionary has an unhashable `type` | Propagates | No validated message returned |
+| `pydantic_core.PydanticSerializationError` | Arbitrary metadata or extra values cannot serialize in JSON mode | Propagates | Model remains available; no wire value returned |
+
+## Limits and non-guarantees
+
+- Unknown part types disappear instead of producing a validation error.
+- Extra fields are not a runtime-extension mechanism. Converters can omit those fields.
+- Message validation does not authorize tool execution or approval decisions.
+- Wire dumping omits nulls. Wire dumping does not redact text, tool outputs, metadata, or file URLs.
+
+## Runnable example
+
+```python test
+from ai.ui.ai_sdk import UIMessage
+
+message = UIMessage.model_validate({
+    "role": "user",
+    "parts": [
+        {"type": "unknown-extension", "value": "dropped"},
+        {"type": "file", "mediaType": "text/plain", "url": "data:text/plain,hello"},
+    ],
+})
+assert len(message.parts) == 1
+wire = message.model_dump(mode="json", exclude_none=True)
+assert wire["parts"][0]["mediaType"] == "text/plain"
+assert "metadata" not in wire
+assert "filename" not in wire["parts"][0]
+try:
+    UIMessage.model_validate({"role": "user", "parts": [{"type": []}]})
+except TypeError:
+    pass
+else:
+    raise AssertionError("unhashable part types must fail")
+```

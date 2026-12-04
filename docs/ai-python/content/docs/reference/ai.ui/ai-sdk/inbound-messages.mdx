@@ -1,16 +1,134 @@
 ---
 title: "ai.ui.ai_sdk.to_messages"
-description: Convert UI messages to runtime messages.
+description: Convert UI messages to runtime messages and extract approval decisions.
 type: reference
-summary: Reference for inbound AI SDK UI message conversion.
+summary: Inbound conversion, validation, loss, and identity rules.
 ---
 
-`to_messages` converts AI SDK UI messages into runtime messages and extracts
-approval responses.
+Import `to_messages` from `ai.ui.ai_sdk`. Stability: `stable`.
 
-```python
-messages, approvals = ai.ui.ai_sdk.to_messages(ui_messages)
+```python signature=ai.ui.ai_sdk.to_messages
+def to_messages(
+    ui_messages: list[ui_messages_.UIMessage],
+    *,
+    tools: list[AgentTool] | None = None,
+) -> tuple[list[messages_.Message], list[ApprovalResponse]]: ...
 ```
 
-Call `apply_approvals` inside the `agent.run` context, before iteration, when
-resuming a run with extracted approvals.
+Annotation names refer to `ai.ui.ai_sdk.ui_messages` (`ui_messages_`),
+`ai.messages` (`messages_`), `ai.agents.agent.AgentTool`, and
+[`ApprovalResponse`](/docs/reference/ai.ui/ai-sdk/approvals).
+Pass validated [`UIMessage`](/docs/reference/ai.ui/ai-sdk/ui-message) objects, not raw dictionaries.
+The return value is `(messages, approvals)`. Conversion does not register approvals or execute tools.
+Use the [approval-order rule](/docs/reference/ai.ui/ai-sdk/approvals#approval-order-rule) before resuming execution.
+
+## Conversion and loss matrix
+
+| UI input | Runtime output | Information not preserved |
+| --- | --- | --- |
+| Nonempty `text` | `TextPart` with provider metadata | UI `state` and extra fields |
+| Nonempty `reasoning` | `ReasoningPart` with provider metadata | UI `state` and extra fields |
+| `file` | `FilePart(data=url, media_type=mediaType, filename=filename)` with provider metadata | `providerReference` and extra fields |
+| `tool-{name}` or `dynamic-tool`, except `input-streaming` | `ToolCallPart`, plus completed result and approval hook when present | Display fields such as `title`, `preliminary`, and `toolMetadata` |
+| Tool part with `providerExecuted=True` | `BuiltinToolCallPart` and, when completed, `BuiltinToolReturnPart` in assistant content | Tool-result type hints do not rehydrate provider-executed results |
+| Legacy `tool-invocation` | Tool call from `toolInvocationId`, `toolName`, and `args`, plus completed `result` | Legacy provider metadata is not restored |
+| Empty text or reasoning, `input-streaming` tool | Skipped | Entire part |
+| `step-start`, `source-url`, `source-document`, `reasoning-file`, `custom`, `data-*` | Skipped | Entire part |
+| Unknown part `type` | Dropped by `UIMessage` validation before conversion | Entire part |
+| User or system with no converted assistant-content parts | `ValueError` | No returned result |
+| Assistant with no converted content or hooks | No runtime message | Original empty bubble |
+
+File conversion stores the supplied URL or data URL. Conversion does not fetch the file.
+User and system messages keep their UI ID unless adapter metadata restores another ID.
+Assistant content splits into assistant/tool pairs at completed tool-call boundaries.
+Consecutive tool calls stay together. Each resulting assistant, tool, or hook message uses the UI ID as `turn_id` before metadata restoration.
+Provider-executed calls and returns stay in assistant content.
+
+## Tool inputs, results, and validation
+
+- String tool inputs pass through as serialized arguments. `None` becomes `"{}"`. Other inputs use `json.dumps`.
+- For `output-error` with `input=None`, conversion uses `rawInput` as arguments.
+- Completed states are `output-available`, `output-error`, and `output-denied`.
+- Ordinary non-dict results become `{"value": output}`. `None` remains `None`.
+- `output-error` produces an error result. Nonempty `errorText` adds an `error` key unless output already has one.
+- `output-denied` produces `{"type": "error-text", "value": reason}`. The fallback reason is `Tool call execution denied.`.
+- `resultProviderMetadata` sets local result metadata. Provider-executed results fall back to `callProviderMetadata` when result metadata is empty or absent.
+- `metadata.aiPython.toolResultKinds[toolCallId] == "content"` validates output as `ContentOutput`.
+- A `"messages"` hint recursively parses one UI message or a list into `MessageBundle`. An empty list produces an empty bundle.
+- Without a special-result hint, conversion treats the output as an ordinary JSON result, not a typed content or message result.
+- `tools=None` supplies no return-type validation context. `tools=[]` supplies an empty context.
+- With `tools`, ordinary non-error results validate against the matching tool's non-null `return_type`. Duplicate names use the last tool.
+- Missing tool names, error results, and special results bypass ordinary return-type validation.
+- Conversion does not compute a tool's model-facing value. `Agent.run` owns that step.
+
+Normalization precedes extraction and parsing. A non-null output promotes stale states to
+`output-error` when `errorText` exists or the state is already `output-error`.
+Otherwise denial wins when the state is `output-denied` or `approval.approved is False`.
+Other non-null outputs become `output-available`.
+The normalizer also handles a stored `call` state as `input-available`.
+Normal model validation does not accept `call` as a tool state.
+Normalization copies changed models. Conversion does not mutate the supplied models.
+
+Resolved approval hook messages are removed from returned history.
+A trailing assistant/tool pair receives deferred result placeholders for missing calls with extracted approval responses.
+Each placeholder has `result_kind="error"` and `is_hook_deferred=True`.
+The helper does not patch other history positions.
+
+## Identity metadata
+
+`to_ui_messages` writes `metadata.aiPython.sourceMessages` entries with `id`, `role`, `turnId`, and `partIds`.
+Inbound restoration scans these entries in order for each generated message's role.
+A match restores the message ID and turn ID. Part IDs restore only when the part counts match.
+Missing or malformed metadata containers and entries are usually ignored.
+An entry with a string ID and an unhashable `role` instead raises `TypeError` during role lookup.
+Missing matches keep the generated identity.
+`toolResultKinds` records special-result discriminators by tool call ID.
+
+## Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `ValueError` | User or system content converts to no parts | Propagates | No result returned; supplied models unchanged |
+| `pydantic.ValidationError` | Runtime part, special result, nested UI message, or declared tool return type fails validation | Propagates | No result returned; supplied models unchanged |
+| `TypeError` | Identity metadata has a string ID and an unhashable role, such as a list | Propagates | No result returned; supplied models unchanged |
+| `TypeError` or `ValueError` | A tool input cannot be JSON serialized | Propagates | No result returned; supplied models unchanged |
+
+## Limits and non-guarantees
+
+- Conversion is not a lossless round trip. Skipped parts, arbitrary UI metadata, and display fields do not become runtime content.
+- Retain adapter metadata to preserve IDs and special result types. Editing parts can invalidate identity matching.
+- Metadata is an identity hint, not an authenticity check. Validate client authorization before accepting history or approvals.
+- A valid `UIMessage` can still fail conversion, as the data-only user example shows.
+
+## Runnable example
+
+```python test
+from ai.ui.ai_sdk import UIMessage, to_messages
+
+message = UIMessage.model_validate({
+    "role": "user",
+    "parts": [{"type": "file", "mediaType": "text/plain", "url": "data:text/plain;base64,aGk="}],
+})
+messages, approvals = to_messages([message])
+assert messages[0].parts[0].kind == "file"
+assert approvals == []
+empty = UIMessage.model_validate({
+    "role": "user", "parts": [{"type": "data-status", "data": "ready"}],
+})
+try:
+    to_messages([empty])
+except ValueError as error:
+    assert "no content" in str(error)
+else:
+    raise AssertionError("data-only user input must fail")
+malformed = UIMessage.model_validate({
+    "role": "user", "parts": [{"type": "text", "text": "Hello"}],
+    "metadata": {"aiPython": {"sourceMessages": [{"id": "source", "role": []}]}},
+})
+try:
+    to_messages([malformed])
+except TypeError:
+    pass
+else:
+    raise AssertionError("unhashable identity roles must fail")
+```

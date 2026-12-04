@@ -2,36 +2,29 @@
 title: Telemetry
 description: Trace agent runs, model calls, and tool executions.
 type: guide
-summary: Turn on automatic tracing, open your own spans, export to OpenTelemetry, and connect any observability vendor with a small adapter.
+summary: Configure OpenTelemetry, add instrumentation, and collect spans across durable workers.
 ---
 
-The SDK records what happens during a run — every model call, tool execution,
-and agent loop turn — as a tree of *spans*. You decide where the spans go:
-export them to OpenTelemetry, send them to an observability vendor, or print
-them to the terminal.
-
-Telemetry lives in the `ai.telemetry` module.
+The SDK records agent runs, model calls, tool executions, loop turns, and hook suspensions as spans.
+A span contains IDs, timestamps, typed operation data, events, and an optional error record.
+Use an adapter to export spans, or a sink to collect records for later delivery.
+See the [`ai.telemetry` reference](/docs/reference/telemetry) for exact contracts and data schemas.
 
 ## Turn on tracing
 
-The SDK instruments itself. Every agent run, loop turn, model call, tool
-execution, and hook suspension produces a span, with no changes to your code.
-Nothing is reported until you register an adapter.
+Install the OpenTelemetry dependencies:
 
-Each span is a plain Pydantic record: a name, timestamps, a parent id, typed `data`
-describing the work, events, and an `error` field when the work failed.
-
-There is a built-in OpenTelemetry adapter:
-
-```bash title="Terminal"
+```bash
 uv add "ai[otel]"
 ```
 
-`OtelAdapter` uses the global tracer provider unless you pass one. Registering
-it alone does not configure an exporter. Create a tracer provider and an
-exporter before running your agent:
+`OtelAdapter` does not configure an exporter. Set up a provider and exporter before instrumented work starts.
+The SDK provider's ID generator is wrapped in place to support serialized parents.
+The provider is shared: shutting down the adapter also shuts down that provider.
 
 ```python
+# Illustrative (requires external CLI)
+# Start an OTLP collector or the terminal viewer before sending spans.
 import ai
 from ai.telemetry import otel
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
@@ -44,87 +37,233 @@ provider.add_span_processor(
         OTLPSpanExporter(endpoint="http://127.0.0.1:4318/v1/traces")
     )
 )
-ai.telemetry.register(otel.OtelAdapter(tracer_provider=provider))
+adapter = otel.OtelAdapter(tracer_provider=provider, capture_content=False)
+ai.telemetry.register(adapter)
+
+# Run the application before these shutdown calls.
+# At application shutdown:
+ai.telemetry.unregister(adapter)
+adapter.shutdown()
 ```
 
-Point the exporter at your collector. At application shutdown, call
-`provider.shutdown()` to flush and close it. See the
-[OpenTelemetry exporter documentation](https://opentelemetry.io/docs/languages/python/exporters/#usage)
-for other destinations and authentication.
+Register one adapter per intended export. Duplicate registration produces duplicate callbacks.
+Prompts and responses are excluded from built-in OTel content attributes unless capture is enabled.
+`capture_content=False` is not a secret filter. Custom attributes, events, and error text still export.
+Other adapters can read full span records. See [privacy rules](/docs/reference/telemetry#content-capture-and-privacy).
 
-## Open your own spans
+For local diagnosis, run the terminal viewer in another terminal:
 
-You can create your own spans that will automatically nest with SDK's spans and interact
-with adapters.
-
-
-```python
-import ai
-
-async with ai.telemetry.span("retrieval") as sp:
-    sp.set_attrs(query=query)
-    docs = await search(query)
-    sp.set_attrs(count=len(docs))
+```bash
+uv run --frozen python -m ai.telemetry.utils.viewer
 ```
 
-Attach attributes with `sp.set_attrs(...)`. Attribute names that are not
-valid Python keywords, such as the dotted names many trace viewers use, go
-in a positional mapping:
+The viewer listens on `127.0.0.1:4318` by default. The viewer prints a tree when a parentless span arrives.
+Late children can be absent from that tree.
+For direct console output without OTel, register `ai.telemetry.utils.console.ConsoleAdapter()` instead.
+Console output can include tool arguments and custom attributes.
 
-```python
-sp.set_attrs({"output.value": title}, model="claude-haiku-4.5")
+## Open custom spans
+
+A `DictSink` enables recording without an exporter or network request.
+The context manager creates a span, stamps and pushes its start, then stamps and pushes its end.
+
+```python test
+import asyncio
+from ai import telemetry
+
+
+async def main() -> None:
+    sink = telemetry.DictSink()
+    async with telemetry.use_sink(sink):
+        async with telemetry.span("retrieval") as span:
+            span.set_attrs({"query.length": 5}, count=2)
+            span.add_event("cache_miss", key="public-key")
+    finished = sink.finished_spans
+    assert len(finished) == 1
+    assert finished[0].data.attrs["count"] == 2
+    assert finished[0].events[0].name == "cache_miss"
+
+
+asyncio.run(main())
 ```
 
-Record a milestone inside a span with `sp.add_event(name)` — it becomes a
-timestamped event on the span, like the `first_token` event the SDK records on
-model calls.
-
-If the block raises, the span records the error and re-raises. You keep your
-`try`/`except` logic; the trace shows where the failure happened.
+`add_event` only appends. Push explicitly for delivery before the block ends.
+Body exceptions are recorded and re-raised when telemetry is enabled, except `GeneratorExit` from stream closure.
+An existing span error is retained. Disabled context-manager spans do not record errors or stamp timestamps.
+Close current-setting contexts innermost-first in the task that opened each context.
 
 ## Write an adapter
 
-You can connect a vendor SDK directly by writing an adapter. The `@adapter`
-decorator builds one from a single function using a generator trick similar
-to pytest fixtures or FastAPI lifecycles.
+`@adapter` accepts an async generator function or a class with an async generator `__call__` method.
+The generator runs once per span. Start advances to the first yield.
+Each pushed event resumes the yield with a `SpanEvent`. End resumes with `None`.
+
+This example records only custom spans and needs no vendor SDK:
+
+```python test
+import asyncio
+from ai import telemetry
+
+counts = []
 
 
-```python
-import ai
+@telemetry.adapter
+async def custom_metrics(span):
+    if not isinstance(span.data, telemetry.CustomSpanData):
+        return
+    event_count = 0
+    while (yield) is not None:
+        event_count += 1
+    counts.append((span.name, event_count, span.error))
 
-@ai.telemetry.adapter
-async def vendor(span):
-    with sdk.start_span(span.name) as v:    # create a span before the loop
-        while (ev := (yield)) is not None:  # process events coming from span.add_event()
-            v.log_event(ev.name, timestamp=ev.time_ns)
-        if span.error is not None:          # finish the span after the loop
-            v.set_error(span.error.message)
-        v.update(output=span.data.model_dump(mode="json"))
 
-ai.telemetry.register(vendor)  # register custom adapter
+async def main() -> None:
+    telemetry.register(custom_metrics)
+    try:
+        async with telemetry.span("retrieval") as span:
+            span.add_event("complete")
+    finally:
+        telemetry.unregister(custom_metrics)
+    assert counts == [("retrieval", 1, None)]
+
+
+asyncio.run(main())
 ```
 
-The function runs once per span:
+Read the updated `span.data` and `span.error` after the loop to export final state.
+Do not assume every restored custom payload has a `model_dump` method. Validate custom data with `Span[MyData]` first.
+Return before the first yield to skip a span. Return during the loop to skip the remaining events and end.
+The registry logs and swallows ordinary adapter exceptions. Cancellation and other non-`Exception` failures can still propagate.
 
-- Code before the loop runs when the span starts.
-- Each span event submitted via `.add_event()` resumes the `yield` with a `SpanEvent`,
-  as it happens.
-- Span end resumes the loop with `None`; the code after the loop runs with
-  `span.data` fully populated and the end timestamp set.
+## Durable execution
 
-Return before the first `yield` to skip a span.
+A durable workflow can replay its body. Keep backend delivery in a non-replayed step or activity.
+Collect snapshots inside the workflow and serialize them for that step.
+Use the durable runtime's approved randomness and clock for IDs and timestamps.
 
-`@adapter` can also decorate a class. For a class, the async generator trick should
-be put in `__call__`.
+The following fragment uses `vercel-workflow`. Install and configure that runtime before using the fragment.
+The runtime decorators do not configure the telemetry exporter in the worker.
 
-Telemetry never interferes with the run: an adapter that raises is logged and
-skipped. You can register several adapters at once, and they operate
-independently.
+```python
+# Fragment (not standalone)
+import ai
+import vercel.workflow
+
+workflow = vercel.workflow.Workflows()
+
+
+@workflow.workflow
+@ai.messages.use_random(vercel.workflow.random)
+@ai.telemetry.use_time(vercel.workflow.time_ns)
+async def my_workflow(payload):
+    sink = ai.telemetry.DictSink()
+    async with ai.telemetry.use_sink(sink):
+        async with ai.telemetry.span("workflow"):
+            pass  # Run deterministic instrumented work here.
+    await report_spans(
+        [span.model_dump(mode="json") for span in sink.finished_spans]
+    )
+
+
+@workflow.step
+async def report_spans(spans_data):
+    # Configure and register an adapter in this step's worker process first.
+    await ai.telemetry.push_all(spans_data)
+```
+
+`DictSink` routes records away from adapters while collection is active.
+The reporting worker must configure its own adapter or sink. Registration in another process does not carry across JSON.
+`finished_spans` excludes open parents. Save an open parent separately when work continues in another process.
+Batch pushes are ordered, not atomic or deduplicated. A retried reporting step can export duplicates.
+
+### Continue a serialized parent across workers
+
+Choose a parent-delivery policy. This example exports the parent only after completion.
+No live parent start is sent to the reporting destination. Child IDs alone do not deliver a parent record.
+To show a live parent start instead, push the started parent to the reporting destination at run start.
+Do not send that start to one registry and the end to another registry while expecting shared in-memory lifecycle state.
+
+Each stage below installs a local sink before creating spans. The sink represents worker-local setup.
+Use a registered adapter in a real reporting worker. The example uses only in-memory sinks and JSON.
+The enabled and disabled paths both run without credentials or network access.
+The `enabled` flag is application policy, not a `span()` parameter.
+
+```python test
+import asyncio
+import json
+from ai import telemetry
+
+
+async def begin(enabled: bool) -> dict:
+    payload = {}
+    # No sink and no registered adapter on the disabled path.
+    async with telemetry.use_sink(telemetry.DictSink() if enabled else None):
+        if telemetry.is_enabled():
+            parent = telemetry.create_span("durable_run").stamp_start()
+            payload["run_span"] = parent.model_dump(mode="json")
+    return json.loads(json.dumps(payload))
+
+
+async def worker(payload: dict, enabled: bool) -> list[dict]:
+    # Every worker needs its own sink or registered adapter.
+    sink = telemetry.DictSink()
+    async with telemetry.use_sink(sink if enabled else None):
+        raw_parent = payload.get("run_span")
+        parent = (
+            telemetry.Span.model_validate(raw_parent)
+            if raw_parent is not None else None
+        )
+        # use_span(None) is a no-op, not an instruction to clear context.
+        async with telemetry.use_span(parent):
+            async with telemetry.span("worker_step") as child:
+                child.set_attrs(worker="local")
+                if parent is not None and enabled:
+                    assert child.parent_id == parent.id
+    return [span.model_dump(mode="json") for span in sink.finished_spans]
+
+
+async def finish(payload: dict, enabled: bool, children: list[dict]):
+    # This sink substitutes for an adapter configured in the reporting worker.
+    destination = telemetry.DictSink()
+    async with telemetry.use_sink(destination if enabled else None):
+        await telemetry.push_all(children)
+        raw_parent = payload.get("run_span")
+        if raw_parent is not None:
+            parent = telemetry.Span.model_validate(raw_parent)
+            await parent.stamp_end().push()
+    return destination.finished_spans
+
+
+async def main() -> None:
+    assert not telemetry.is_enabled()  # Standalone example has no adapters.
+    for enabled in (False, True):
+        payload = await begin(enabled)
+        children = await worker(payload, enabled)
+        finished = await finish(payload, enabled, children)
+        if enabled:
+            assert [span.name for span in finished] == ["worker_step", "durable_run"]
+            assert finished[0].parent_id == finished[1].id
+            assert all(span.ended_at is not None for span in finished)
+        else:
+            assert payload == {}
+            assert children == []
+            assert finished == []
+
+
+asyncio.run(main())
+```
+
+All worker-local sink contexts end before the next stage begins.
+The disabled branch has no ambient sink or adapter. `use_sink(None)` does not disable an existing sink or process registry.
+If workers have different enablement policies, handle missing parents with `payload.get(...)` as above.
+Without a sink or adapter in the current worker, restored parent context still produces no-op child spans.
+A span created with an empty ID cannot become reportable by enabling telemetry later.
+
+For OpenTelemetry cross-process parenting, use an SDK `TracerProvider` so the adapter can control span IDs.
+See [parent bridging](/docs/reference/telemetry#parent-bridging-and-provider-ownership) for ambient OTel context and non-live parents.
 
 ## Next steps
 
-The module also has a low-level API, that can be useful for instrumenting complicated
-cases such as durable execution. It provides more control over adapter functionality and
-spans' lifecycles. See the
-[`ai.telemetry` reference](/docs/reference/telemetry) for the
-full API, the span data types, and the durable execution patterns.
+- [Span schemas, lifecycle, and delivery rules](/docs/reference/telemetry)
+- [Durable execution](/docs/basics/durable-execution)
+- [OpenTelemetry exporter configuration](https://opentelemetry.io/docs/languages/python/exporters/#usage)

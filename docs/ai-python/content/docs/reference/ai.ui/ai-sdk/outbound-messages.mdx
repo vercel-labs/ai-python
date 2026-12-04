@@ -1,14 +1,113 @@
 ---
 title: "ai.ui.ai_sdk.to_ui_messages"
-description: Convert runtime messages to AI SDK UI messages.
+description: Convert persisted runtime history to UI messages.
 type: reference
-summary: Reference for ai.ui.ai_sdk.to_ui_messages.
+summary: Turn grouping, conversion losses, tool merging, and wire serialization.
 ---
 
-`to_ui_messages` converts stored runtime messages back to AI SDK UI messages.
+Import `to_ui_messages` from `ai.ui.ai_sdk`. Stability: `stable`.
 
-```python
-ui_messages = ai.ui.ai_sdk.to_ui_messages(messages)
+```python signature=ai.ui.ai_sdk.to_ui_messages
+def to_ui_messages(
+    messages: list[messages_.Message],
+) -> list[ui_messages.UIMessage]: ...
 ```
 
-Use it when loading durable conversation history for a UI client.
+`messages_` denotes `ai.messages`. `ui_messages` denotes `ai.ui.ai_sdk.ui_messages`.
+The function returns new [`UIMessage`](/docs/reference/ai.ui/ai-sdk/ui-message) objects.
+The function does not mutate supplied runtime messages.
+
+## Grouping rules
+
+Require a nonempty `turn_id` when an assistant message has a nonempty ID.
+An empty-string `turn_id` can prevent the grouping loop from advancing.
+Avoid empty-string turn IDs to prevent nontermination.
+
+- Each user or system message becomes one UI message with the same ID and role, even when all parts are omitted.
+- An assistant message starts an assistant bubble. The bubble ID is `message.turn_id or message.id`.
+- The bubble consumes adjacent assistant, tool, and internal messages until a different non-null `turn_id` or another role.
+- A null `turn_id` does not stop a bubble. A new assistant bubble can have empty parts.
+- Standalone tool or internal messages outside an assistant group are skipped.
+- Tool results and approval signals merge only into tool calls already present in the current bubble.
+
+## Conversion and loss matrix
+
+| Runtime part or record | UI output | Information not preserved |
+| --- | --- | --- |
+| Nonempty `TextPart` | `text` with `providerMetadata` | Runtime-only fields except identity metadata |
+| Nonempty `ReasoningPart` | `reasoning` with `providerMetadata` | Runtime-only fields except identity metadata |
+| `FilePart` | `file` with `mediaType`, URL or data URL, `filename`, `providerMetadata` | Runtime-only fields and provider reference |
+| `ToolCallPart` | `tool-{tool_name}`, `input-available`, `toolCallId`, parsed `input`, `callProviderMetadata` | Original JSON formatting when arguments parse |
+| `BuiltinToolCallPart` | `dynamic-tool` with `toolName`, `providerExecuted=True` | Original JSON formatting when arguments parse |
+| `BuiltinToolReturnPart` in assistant content | `dynamic-tool`, `providerExecuted=True`, output or error | Runtime-only fields |
+| Local `ToolResultPart` in grouped tool message | Merged output on matching call | Standalone result without matching call |
+| Built-in return in grouped tool message | Merged provider-executed output on matching call | Standalone result without matching call |
+| Tool result with `is_hook_deferred=True` | Skipped | Deferred placeholder |
+| Tool-approval `HookPart` in grouped internal message | Merged approval state on matching call | Hook without matching call |
+| Other hooks or unsupported runtime parts | Skipped | Entire part |
+| Empty text or reasoning | Skipped | Entire part |
+| Standalone tool or internal record | Skipped | Entire record |
+
+Tool argument JSON parses into an input value. Invalid JSON remains a string.
+Local tool input accepts only strings, dictionaries, or `None`.
+Valid JSON arrays, numbers, and booleans therefore raise UI model validation errors for local calls.
+Dynamic provider-executed tools accept arbitrary input values.
+Files with byte data become data URLs. Conversion does not download URL files.
+
+## Tool merging and special results
+
+Duplicate tool calls merge by `tool_call_id` and keep the first display position.
+Higher-ranked states replace lower-ranked states. Equal-ranked later states also replace earlier states.
+The rank order is `input-streaming`, `input-available`, `approval-requested`,
+`approval-responded`, `output-denied`, `output-error`, `output-available`.
+Missing input is filled from a later candidate. Later non-null metadata, output, approval, and display fields replace earlier values.
+
+Grouped results merge after calls. A result cannot replace an existing `output-denied` state.
+Error results use `output-error` with `errorText`, as a string or JSON-encoded result.
+Ordinary results use `output-available` with the result value.
+`ContentOutput` serializes its content parts as a list.
+`MessageBundle` recursively converts its transcript: one bubble becomes one object, multiple bubbles become a list, and no bubbles become `[]`.
+Approval state mappings are defined in [approvals](/docs/reference/ai.ui/ai-sdk/approvals#state-mapping).
+
+## Identity metadata and wire output
+
+Each bubble carries `metadata.aiPython.sourceMessages` with source `id`, `role`, `turnId`, and `partIds` in source order.
+`metadata.aiPython.toolResultKinds` maps special-result tool call IDs to `content` or `messages`.
+Normal JSON and error results do not require that hint.
+The metadata does not carry the complete source content.
+[Inbound restoration](/docs/reference/ai.ui/ai-sdk/inbound-messages#identity-metadata) matches roles in order and requires equal part counts to restore part IDs.
+
+Before returning JSON to a UI client, dump each message with
+`model_dump(mode="json", exclude_none=True)`.
+Aliases are enabled by the UI model configuration. Framework defaults do not replace this wire contract.
+
+## Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | Generated UI part does not satisfy the UI model | Propagates | No result returned; runtime input unchanged |
+| `TypeError` or `ValueError` | Error result cannot be JSON encoded, or file data cannot be converted | Propagates | No result returned; runtime input unchanged |
+
+## Limits and non-guarantees
+
+- Conversion is not a general lossless round trip. The matrix lists omitted content.
+- Preserve adapter metadata when sending history back. Modified order or part counts can prevent identity restoration.
+- Tool and approval merges are local to one bubble. Conversion does not repair missing calls across turns.
+- Conversion does not authorize approvals or validate client access to the returned content.
+
+## Runnable example
+
+```python test
+import ai
+from ai.ui.ai_sdk import to_messages, to_ui_messages
+
+original = ai.user_message("Hello")
+ui_messages = to_ui_messages([original])
+wire = [message.model_dump(mode="json", exclude_none=True) for message in ui_messages]
+assert wire[0]["parts"][0]["text"] == "Hello"
+assert "metadata" in wire[0]
+restored, approvals = to_messages(ui_messages)
+assert restored[0].id == original.id
+assert restored[0].parts[0].id == original.parts[0].id
+assert approvals == []
+```

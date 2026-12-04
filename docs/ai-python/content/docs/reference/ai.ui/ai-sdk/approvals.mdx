@@ -1,27 +1,136 @@
 ---
-title: "ai.ui.ai_sdk approvals"
-description: Apply AI SDK UI approval responses.
+title: AI SDK UI tool approvals
+description: Extract approval responses and register decisions before agent iteration.
 type: reference
-summary: Reference for ApprovalResponse, extract_approvals, and apply_approvals.
+summary: Approval response fields, extraction criteria, state mapping, and registration order.
 ---
 
-Approval helpers bridge AI SDK UI tool approval responses into the hook
-registry.
+Import `ApprovalResponse`, `extract_approvals`, and `apply_approvals` from `ai.ui.ai_sdk`.
+Stability: `stable`.
 
-## APIs
-
-- `ApprovalResponse`
-- `extract_approvals`
-- `apply_approvals`
-
-```python
-messages, approvals = ai.ui.ai_sdk.to_messages(ui_messages)
-
-async with agent.run(model, messages) as stream:
-    ai.ui.ai_sdk.apply_approvals(approvals)
-    async for event in stream:
-        ...
+```python signature=ai.ui.ai_sdk.ApprovalResponse
+def ApprovalResponse(
+    hook_id: str,
+    granted: bool,
+    reason: str | None,
+    tool_call_id: str,
+): ...
 ```
 
-Call `apply_approvals` inside the `agent.run` context before iteration, or pass
-the registry that the run uses with `registry=`.
+`ApprovalResponse` is an immutable named tuple with four required fields in the displayed order.
+`reason` is nullable but has no default. `tool_call_id` identifies the source call for history repair.
+`apply_approvals` uses only `hook_id`, `granted`, and `reason`.
+
+```python signature=ai.ui.ai_sdk.extract_approvals
+def extract_approvals(
+    ui_messages_list: list[ui_messages.UIMessage],
+) -> list[ApprovalResponse]: ...
+```
+
+```python signature=ai.ui.ai_sdk.apply_approvals
+def apply_approvals(
+    approvals: list[ApprovalResponse],
+    *,
+    registry: HookRegistry | None = None,
+) -> None: ...
+```
+
+`ui_messages` denotes `ai.ui.ai_sdk.ui_messages`.
+`HookRegistry` is exported by `ai`.
+
+## Extraction rules
+
+`extract_approvals` scans messages and parts in order. A response requires all of:
+
+- A `UIToolPart` or `UIDynamicToolPart`, not a legacy `tool-invocation` part.
+- `state == "approval-responded"`.
+- A non-null `approval` object.
+- `approval.approved is not None`. Both `True` and `False` produce responses.
+
+Direct extraction does not collect `output-denied` parts.
+`to_messages` normalizes stale tool states before extraction, so direct extraction can produce a different list.
+For example, a responded part with a non-null output normalizes to an output state and no longer produces an extracted response.
+Neither helper authorizes the supplied decisions.
+
+## Approval-order rule
+
+Accept decisions only from an authorized client for the matching run and hook.
+`apply_approvals` applies the supplied decision without an authorization check.
+
+1. Convert the request with `to_messages`.
+2. Enter the `Agent.run` context so the run's hook registry is current.
+3. Call `apply_approvals(approvals)` before iterating the stream.
+4. Iterate the stream to resume execution.
+
+Alternatively, pass `registry=` explicitly and ensure that the run uses that same registry.
+The default `registry=None` selects the current registry. The default does not create a registry.
+
+```python
+# Fragment (not standalone)
+messages, approvals = ai.ui.ai_sdk.to_messages(request.messages)
+async with chat_agent.run(model, messages) as stream:
+    ai.ui.ai_sdk.apply_approvals(approvals)
+    async for chunk in ai.ui.ai_sdk.to_sse(stream):
+        yield chunk
+```
+
+Registration calls `resolve_hook(hook_id, {"granted": granted, "reason": reason}, registry=registry)` for each response.
+A pending live hook future resolves immediately. A cancelled live future silently ignores the decision.
+With no live future, the registry stores the decision for the next matching hook.
+Repeated pre-registration for a label replaces the stored resolution.
+An unconsumed resolution remains in the registry.
+See [hook resolution](/docs/reference/ai/hooks) for the complete registry contract.
+
+## State mapping
+
+Inbound rows apply after `to_messages` normalizes stale states.
+A non-null output can change the incoming state before extraction and hook reconstruction.
+
+| UI state and decision | Inbound hook or result | Persisted outbound state | Streaming output |
+| --- | --- | --- | --- |
+| `approval-requested`, approval present | Pending tool-approval hook | `approval-requested` | `tool-approval-request` |
+| `approval-responded`, `approved=True` | Resolved granted hook, then removed from returned history; response returned separately | `approval-responded` | `tool-approval-response` |
+| `approval-responded`, `approved=False` | Resolved denied hook, then removed; response returned separately | `output-denied` | `tool-approval-response`, then `tool-output-denied` |
+| `output-denied`, approval present | Resolved denied hook, then removed; error tool result remains; no extracted response | `output-denied` | Denial events when produced from a resolved denied hook |
+| Cancelled runtime approval hook | No corresponding inbound cancellation state | `output-error`, `errorText="Hook cancelled"` | `tool-output-error` |
+
+Scope and omitted paths: Tool-approval hooks with an identified tool call only.
+The table omits ordinary tool results, non-approval hooks, retry resets, and malformed client values.
+Inbound hook metadata can retain `isAutomatic`, `providerExecuted`, and `callProviderMetadata`.
+Outbound history requires a matching tool call in the same bubble.
+
+## Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| None | `extract_approvals` receives validated UI messages | Returns matching responses | Input models unchanged |
+| `LookupError` | `apply_approvals` uses the default registry without an active registry and has at least one response | Propagates | Current response not registered |
+| `asyncio.InvalidStateError` | A live future already completed before another resolution | Propagates | Earlier resolutions remain applied |
+
+## Limits and non-guarantees
+
+- Approval labels must be unique within the shared registry.
+- Registration is sequential, not atomic. A later failure does not undo earlier decisions.
+- `tool_call_id` does not constrain registration. Registry lookup uses `hook_id` only.
+- A decision is not proof that execution occurred. The run must reach the matching hook and continue.
+
+## Runnable example
+
+```python test
+import ai
+from ai.ui.ai_sdk import UIMessage, apply_approvals, extract_approvals
+
+message = UIMessage.model_validate({
+    "role": "assistant",
+    "parts": [{
+        "type": "tool-delete", "toolCallId": "call-1",
+        "state": "approval-responded",
+        "approval": {"id": "approve_call-1", "approved": False},
+    }],
+})
+responses = extract_approvals([message])
+assert len(responses) == 1 and responses[0].granted is False
+apply_approvals(responses, registry=ai.HookRegistry())
+message.parts[0].state = "output-denied"
+assert extract_approvals([message]) == []
+```

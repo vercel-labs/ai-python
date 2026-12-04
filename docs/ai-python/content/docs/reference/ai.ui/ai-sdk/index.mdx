@@ -1,20 +1,41 @@
 ---
 title: "ai.ui.ai_sdk"
-description: Reference for AI SDK UI message and SSE adapters.
+description: Reference for AI SDK UI message, approval, and SSE adapters.
 type: reference
-summary: Reference for ai.ui.ai_sdk.
+summary: Public adapter exports and canonical conversion contracts.
 ---
 
-`ai.ui.ai_sdk` converts between AI SDK UI message streams and the Python
-runtime.
+Import the adapter with `from ai.ui import ai_sdk`. Stability: `stable`.
+`ai.ui.ai_sdk` converts UI messages and agent events. The adapter does not run an HTTP server.
 
-## APIs
+## Public exports
 
-- `UIMessage`
-- `to_messages`
-- `extract_approvals`
-- `apply_approvals`
-- `to_sse`
-- `to_stream`
-- `to_ui_messages`
-- `UI_MESSAGE_STREAM_HEADERS`
+| Export | Canonical contract | Output or role |
+| --- | --- | --- |
+| `UIMessage` | [Message schema](/docs/reference/ai.ui/ai-sdk/ui-message) | Validates UI message and part fields |
+| `to_messages` | [Inbound messages](/docs/reference/ai.ui/ai-sdk/inbound-messages) | Runtime history and extracted approvals |
+| `to_ui_messages` | [Outbound messages](/docs/reference/ai.ui/ai-sdk/outbound-messages) | UI history bubbles |
+| `ApprovalResponse` | [Approvals](/docs/reference/ai.ui/ai-sdk/approvals) | Named tuple with hook ID, decision, reason, and call ID |
+| `extract_approvals` | [Approvals](/docs/reference/ai.ui/ai-sdk/approvals) | Responded approval decisions |
+| `apply_approvals` | [Approval-order rule](/docs/reference/ai.ui/ai-sdk/approvals#approval-order-rule) | Registers supplied decisions in a hook registry |
+| `to_stream` | [Outbound stream](/docs/reference/ai.ui/ai-sdk/outbound-stream) | UI event dataclass instances |
+| `to_sse` | [Outbound stream](/docs/reference/ai.ui/ai-sdk/outbound-stream) | SSE strings and completion marker |
+| `UI_MESSAGE_STREAM_HEADERS` | [Stream headers](/docs/reference/ai.ui/ai-sdk/outbound-stream#sse-framing-and-headers) | Header dictionary for UI message stream v1 |
+
+The linked entries provide exact signatures or field schemas and per-call failure rules.
+This inventory matches `ai.ui.ai_sdk.__all__`.
+
+## Failures and exceptions
+
+None at module import for the adapter's own conversion behavior.
+Validation, conversion, registry, and streaming failures are specified in the linked entries.
+
+## Limits and non-guarantees
+
+- Conversion is not a lossless round trip. See both conversion matrices before persisting history through UI format.
+- Model validation can drop unknown parts. Runtime conversion can drop known parts.
+- Approval helpers do not authorize client decisions. Applications own authorization and history access.
+- Serialize UI messages with `model_dump(mode="json", exclude_none=True)`.
+- Streaming does not redact content or guarantee transport delivery.
+
+See the [integration guide](/docs/basics/ai-sdk-ui) for HTTP usage.
