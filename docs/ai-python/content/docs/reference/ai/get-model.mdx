@@ -1,26 +1,44 @@
 ---
 title: "get_model"
-description: Resolve a model reference from an id.
+description: Resolve a model ID and provider.
 type: reference
-summary: Reference for ai.get_model.
+summary: "Resolve model IDs and provider configuration, including defaults and failures."
 ---
 
-`get_model` resolves a model id to a `Model`.
+`ai.get_model` is stable. Import with `from ai import get_model`.
 
-```python
-model = ai.get_model("anthropic/claude-sonnet-4")
-model = ai.get_model("openai:gpt-5")
-model = ai.get_model()
+```python signature=ai.get_model
+def get_model(
+    model_id: str | None = None,
+    *,
+    protocol: ai.ProviderProtocol[Any] | None = None,
+) -> ai.Model: ...
 ```
 
-Unprefixed ids route through AI Gateway. Calling `get_model()` with no argument
-reads `AI_SDK_DEFAULT_MODEL`.
+## Input and result
 
-## Arguments
+If `model_id` is `None`, the function reads `AI_SDK_DEFAULT_MODEL`. An unset or empty environment value or an explicitly empty `model_id` raises `ai.ConfigurationError`. If the ID contains no colon, the function prefixes `gateway:`. Thus `openai/gpt-5` is a Gateway model ID, while `openai:gpt-5` selects the OpenAI provider. `gateway` and `ai-gateway` are canonicalized to `vercel` before metadata lookup and parsing. Parsing uses `modelsdotdev.parse_model_id`.
 
-- `model_id`: Optional model id. Provider-prefixed ids use `provider:model`.
-  Gateway model ids can use `provider/model`.
+The function looks up model metadata and passes any model-specific provider configuration to `Provider.from_id`. The returned `ai.Model` contains the parsed provider model ID, a new provider, and the optional model-level `protocol` override. Model-level protocol selection takes precedence over the provider protocol. See [models](/docs/reference/ai/models).
 
-## Return value
+## Failures
 
-Returns `ai.Model`.
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `ai.ConfigurationError` | Missing or empty default model, or explicit empty ID | Raised | No model returned |
+| `ai.UnsupportedProviderError` | Parsed ID lacks a provider, or known provider has no registered implementation | Raised | No model returned |
+| `ValueError` | Unknown provider ID or invalid provider metadata, including a missing required API URL | Raised | No model returned |
+| Parser or provider-construction exception | Parsing or provider construction fails for another reason | Propagated | No model returned |
+
+## Limits and non-guarantees
+
+- Resolution does not check remote model availability or credentials. Use `await ai.probe(model)` for a provider-specific availability check.
+- Provider and model metadata come from the installed `modelsdotdev` data. A model need not be present in that data to form a model reference.
+
+```python test
+import ai
+
+model = ai.get_model("openai:gpt-5")
+assert model.id == "gpt-5"
+assert model.provider.name == "openai"
+```
