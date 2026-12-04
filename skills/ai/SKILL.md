@@ -84,6 +84,6 @@ read the listed local notes before writing code.
 | Telemetry and tracing | `basics/telemetry.md` | — |
 | AI SDK UI backends | `basics/ai-sdk-ui.md` | [ui.md](references/ui.md) |
 | Custom providers | `basics/providers.md` | [custom-provider.md](references/custom-provider.md) |
-| External coding-agent CLIs (experimental) | — | [external.md](references/external.md) |
+| External coding-agent CLIs (experimental) | None | [External reference](/docs/reference/external) |
 
 For exact APIs, use `reference.md` and the relevant `reference/*.md` page.
