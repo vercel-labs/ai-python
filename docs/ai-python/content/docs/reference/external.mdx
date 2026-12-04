@@ -1,6 +1,8 @@
 ---
 title: ai.external
 description: Experimental coding-agent CLI harnesses, session control, permissions, transcript conversion, errors, and telemetry.
+type: reference
+summary: "Use experimental external CLI harnesses, sessions, and permissions, and check sandbox and approval boundaries."
 ---
 
 `ai.external` runs Claude Code, Codex, Fx, and Pi as model-shaped external harnesses.
@@ -16,10 +18,10 @@ An [`ai.Agent` approval gate](/docs/reference/ai/agent) does not govern CLI buil
 
 | Harness | Permission and approval behavior | Built-in tool controls | Sandbox boundary |
 | --- | --- | --- | --- |
-| `Codex` | Sends `approvalPolicy="never"`. Unexpected approval requests are accepted. | No allowlist or denylist constructor field. `config` passes Codex `-c` overrides. | `sandbox=None` sends `"danger-full-access"`. Set `"read-only"` or `"workspace-write"` explicitly for Codex's sandbox. |
+| `Codex` | Sends `approvalPolicy="never"`. Recognized approval requests are accepted. Other server requests receive `{"decision": "decline"}`. | No allowlist or denylist constructor field. `config` passes Codex `-c` overrides. | `sandbox=None` sends `"danger-full-access"`. Set `"read-only"` or `"workspace-write"` explicitly for Codex's sandbox. |
 | `Fx` | Launches `fx acp --permission-mode full-access`. Permission requests select an allow option, or cancel if none exists. | Built-in tools cannot be limited through the harness. | No sandbox constructor field. Loads user settings and project `AGENTS.md`. |
 | `ClaudeCode` | Sets `permission_mode="bypassPermissions"`. Allows the `mcp__ai_sdk` bridge. | `allowed_tools=None` keeps CLI defaults. `[]` selects no built-in tools. `disallowed_tools` removes named tools. | No sandbox constructor field. Tool lists are not an operating-system sandbox. |
-| `Pi` | No approval gate. Dialog requests `select`, `confirm`, `input`, and `editor` are cancelled. | `allowed_tools=None` keeps CLI defaults. `[]` passes `--no-builtin-tools`, preserving bridge tools. `disallowed_tools` passes `--exclude-tools`. | No sandbox constructor field. `args` passes CLI arguments unchanged, after SDK arguments. |
+| `Pi` | No approval gate. Dialog requests `select`, `confirm`, `input`, and `editor` are cancelled. | `allowed_tools=None` keeps CLI defaults. A non-empty list passes `--tools a,b`. `[]` passes `--no-builtin-tools`, preserving bridge tools. `disallowed_tools` passes `--exclude-tools`. | No sandbox constructor field. `args` passes CLI arguments unchanged, after SDK arguments. |
 
 Install and authenticate the selected CLI before starting a session.
 `provider.executable=None` selects the usual executable on `PATH`.
@@ -46,13 +48,6 @@ The schemas include inherited fields. `dataclasses.InitVar` fields are construct
 `session` is initialized by the harness, not accepted by the constructor.
 Factory expressions create a separate value for each instance.
 
-Schema annotation aliases match source imports:
-`messages_.Message` is `ai.messages.Message`, `tools_.Tool` is `ai.tools.Tool`,
-and `session_.Session` is `ai.external.Session`.
-`params_.InferenceRequestParams` is `ai.InferenceRequestParams`.
-`events_.Event` is `ai.events.Event`. `usage_.Usage` is `ai.types.usage.Usage`.
-`_harness.ExternalHarness` is `ai.external.ExternalHarness`.
-
 ### ExternalHarness
 
 Import: `ai.external.ExternalHarness`. Stability: `experimental`.
@@ -63,10 +58,10 @@ class ExternalHarness:
     model_name: str | None = None
     cwd: str = dataclasses.field(default_factory=os.getcwd)
     instructions: str | None = None
-    tools: list[tools_.Tool] = dataclasses.field(default_factory=list)
+    tools: list[ai.tools.Tool] = dataclasses.field(default_factory=list)
     resume: dataclasses.InitVar[str | None] = None
-    history: dataclasses.InitVar[list[messages_.Message] | None] = None
-    session: session_.Session = dataclasses.field(init=False, repr=False)
+    history: dataclasses.InitVar[list[ai.messages.Message] | None] = None
+    session: ai.external.Session = dataclasses.field(init=False, repr=False)
 ```
 - `model_name=None` uses the CLI's default model. `harness.id` returns `model_name` or `"default"`, not the session ID.
 - `cwd` defaults to `os.getcwd()` at construction. Each wire resolves `cwd` to a real path.
@@ -78,7 +73,7 @@ class ExternalHarness:
 - At startup, system-message text from tracked history follows `instructions`, separated by blank lines. System messages are excluded from the native seed.
 - With `resume`, `history` initializes SDK tracking only. The SDK does not send that history back to the CLI.
 - Copying or pickling saves settings, session ID, and messages, not the live process. The restored harness is closed.
-- Failures: direct construction raises `TypeError`. Runtime failures follow the shared failure table.
+- Direct construction raises `TypeError`.
 - Limits: one harness owns one conversation and one live CLI. Use separate harnesses for separate conversations.
 
 ### ClaudeCode
@@ -93,10 +88,10 @@ class ClaudeCode(ExternalHarness):
     model_name: str | None = None
     cwd: str = dataclasses.field(default_factory=os.getcwd)
     instructions: str | None = None
-    tools: list[tools_.Tool] = dataclasses.field(default_factory=list)
+    tools: list[ai.tools.Tool] = dataclasses.field(default_factory=list)
     resume: dataclasses.InitVar[str | None] = None
-    history: dataclasses.InitVar[list[messages_.Message] | None] = None
-    session: session_.Session = dataclasses.field(init=False, repr=False)
+    history: dataclasses.InitVar[list[ai.messages.Message] | None] = None
+    session: ai.external.Session = dataclasses.field(init=False, repr=False)
     allowed_tools: list[str] | None = None
     disallowed_tools: list[str] = dataclasses.field(default_factory=list)
     max_turns: int | None = None
@@ -104,7 +99,7 @@ class ClaudeCode(ExternalHarness):
 `max_turns=None` adds no SDK turn cap. Hitting a configured `max_turns` yields `finish_reason="length"`.
 `disallowed_tools=[]` removes no tools. `allowed_tools` limits built-in tools, not the bridge.
 
-- Failures: shared failure table, plus `ai.errors.InstallationError` when `claude-agent-sdk` is absent.
+- Missing `claude-agent-sdk` raises `ai.errors.InstallationError`.
 - Limits: `bypassPermissions` remains enabled when tool lists are set. Tool lists do not provide host isolation.
 
 ### Codex
@@ -117,10 +112,10 @@ class Codex(ExternalHarness):
     model_name: str | None = None
     cwd: str = dataclasses.field(default_factory=os.getcwd)
     instructions: str | None = None
-    tools: list[tools_.Tool] = dataclasses.field(default_factory=list)
+    tools: list[ai.tools.Tool] = dataclasses.field(default_factory=list)
     resume: dataclasses.InitVar[str | None] = None
-    history: dataclasses.InitVar[list[messages_.Message] | None] = None
-    session: session_.Session = dataclasses.field(init=False, repr=False)
+    history: dataclasses.InitVar[list[ai.messages.Message] | None] = None
+    session: ai.external.Session = dataclasses.field(init=False, repr=False)
     sandbox: (
         Literal["read-only", "workspace-write", "danger-full-access"] | None
     ) = None
@@ -129,8 +124,10 @@ class Codex(ExternalHarness):
 `sandbox=None` and `sandbox="danger-full-access"` select the same wire sandbox.
 `config` becomes Codex `-c` overrides. The SDK sets the bridge URL and token variable after user overrides.
 The bridge timeout defaults to 86,400 seconds. User `config` can override that timeout.
+Codex accepts `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `item/permissions/requestApproval`, `execCommandApproval`, and `applyPatchApproval`.
+Other server requests receive `{"decision": "decline"}`.
 
-- Failures: shared failure table. Unknown or wrong-directory resume IDs raise `ExternalHarnessError`.
+- Unknown or wrong-directory resume IDs raise `ExternalHarnessError`.
 - Limits: no approval prompts, including with a restricted `sandbox`. The CLI enforces the sandbox.
 
 ### Fx
@@ -143,10 +140,10 @@ class Fx(ExternalHarness):
     model_name: str | None = None
     cwd: str = dataclasses.field(default_factory=os.getcwd)
     instructions: str | None = None
-    tools: list[tools_.Tool] = dataclasses.field(default_factory=list)
+    tools: list[ai.tools.Tool] = dataclasses.field(default_factory=list)
     resume: dataclasses.InitVar[str | None] = None
-    history: dataclasses.InitVar[list[messages_.Message] | None] = None
-    session: session_.Session = dataclasses.field(init=False, repr=False)
+    history: dataclasses.InitVar[list[ai.messages.Message] | None] = None
+    session: ai.external.Session = dataclasses.field(init=False, repr=False)
     model_provider: str | None = None
     effort: str | None = None
 ```
@@ -154,7 +151,7 @@ class Fx(ExternalHarness):
 `FxProvider(env={"FX_HOME": ...})` selects a separate settings and session store.
 Fx's bridge tool deadline is five minutes. Streamed tool results are short previews, not full results.
 
-- Failures: shared failure table. Incompatible native session formats fail rather than silently dropping seeded history.
+- Incompatible native session formats fail rather than silently dropping seeded history.
 - Limits: instructions stay fixed on resume. Built-in tools cannot be limited. `FX_HOME` does not sandbox the process.
 
 ### Pi
@@ -167,10 +164,10 @@ class Pi(ExternalHarness):
     model_name: str | None = None
     cwd: str = dataclasses.field(default_factory=os.getcwd)
     instructions: str | None = None
-    tools: list[tools_.Tool] = dataclasses.field(default_factory=list)
+    tools: list[ai.tools.Tool] = dataclasses.field(default_factory=list)
     resume: dataclasses.InitVar[str | None] = None
-    history: dataclasses.InitVar[list[messages_.Message] | None] = None
-    session: session_.Session = dataclasses.field(init=False, repr=False)
+    history: dataclasses.InitVar[list[ai.messages.Message] | None] = None
+    session: ai.external.Session = dataclasses.field(init=False, repr=False)
     model_provider: str | None = None
     thinking: (
         Literal["off", "minimal", "low", "medium", "high", "xhigh", "max"]
@@ -184,7 +181,7 @@ class Pi(ExternalHarness):
 `args` is appended unchanged. Conflicting arguments remain the caller's responsibility.
 `disallowed_tools=None` and `[]` add no `--exclude-tools` flag.
 
-- Failures: shared failure table. Missing extension readiness, invalid session IDs, and mismatched session IDs fail startup.
+- Missing extension readiness, invalid session IDs, and mismatched session IDs fail startup.
 - Limits: no approval gate. Built-in tool filtering does not remove `ai` bridge tools unless conflicting `args` disable them.
 
 ## Provider settings and model calls
@@ -232,23 +229,23 @@ class PiProvider(ExternalHarnessProvider):
 async def stream(
     self,
     harness: ExternalHarness,
-    messages: list[messages_.Message],
+    messages: list[ai.messages.Message],
     *,
-    tools: Sequence[tools_.Tool] | None = None,
+    tools: Sequence[ai.tools.Tool] | None = None,
     output_type: type[pydantic.BaseModel] | None = None,
-    params: params_.InferenceRequestParams | None = None,
-) -> AsyncGenerator[events_.Event]: ...
+    params: ai.InferenceRequestParams | None = None,
+) -> AsyncGenerator[ai.events.Event]: ...
 ```
 ```python signature=ai.external.ExternalHarnessProvider.generate
 async def generate(
     self,
     harness: ExternalHarness,
-    messages: list[messages_.Message],
+    messages: list[ai.messages.Message],
     *,
-    tools: Sequence[tools_.Tool] | None = None,
+    tools: Sequence[ai.tools.Tool] | None = None,
     output_type: type[pydantic.BaseModel] | None = None,
-    params: params_.InferenceRequestParams | None = None,
-) -> messages_.Message: ...
+    params: ai.InferenceRequestParams | None = None,
+) -> ai.messages.Message: ...
 ```
 Use [`ai.stream`](/docs/reference/ai/stream), `ai.generate`, or [`ai.Agent.run`](/docs/reference/ai/agent) inside `async with harness`.
 `stream()` yields `ai.events.Event` values. A bridge tool request ends the model message with `finish_reason="tool_call"`.
@@ -261,7 +258,7 @@ The next call supplies the tool results. `ai.Agent` manages that loop.
 - Stopping consumption or cancelling a live model stream interrupts the turn.
 - Non-`None` `tools` replaces `harness.tools` with function tools only. `tools=None` retains existing tools.
 - Tool-list changes can restart an idle CLI. Changes during a turn warn and keep the CLI's old tool list until restart.
-- Failures: invalid provider fields raise `pydantic.ValidationError`. Runtime failures follow the shared failure table.
+- Invalid provider fields raise `pydantic.ValidationError`.
 - Limits: provider configuration does not own a conversation. Each harness owns its `Session`.
 
 ## Session control and lifecycle
@@ -269,18 +266,19 @@ The next call supplies the tool results. `ai.Agent` manages that loop.
 Import: `ai.external.Session`. Stability: `experimental`.
 Use `harness.session`. Do not construct, open, or close a `Session` directly.
 
-```python signature=ai.external.Session
-def Session(
-    harness: _harness.ExternalHarness,
+```python signature=ai.external.Session.__init__
+def __init__(
+    self,
+    harness: ai.external.ExternalHarness,
     session_id: str | None = None,
-    messages: list[messages_.Message] | None = None,
+    messages: list[ai.messages.Message] | None = None,
 ) -> None: ...
 ```
 ```python signature=ai.external.Session.start
 async def start(self) -> None: ...
 ```
 ```python signature=ai.external.Session.send
-async def send(self, message: messages_.Message) -> None: ...
+async def send(self, message: ai.messages.Message) -> None: ...
 ```
 ```python signature=ai.external.Session.events
 async def events(self) -> AsyncGenerator[ExternalHarnessEvent]: ...
@@ -316,7 +314,7 @@ async def interrupt(self) -> None: ...
 Scope and omitted paths: One harness in one Python process. The table omits wire-specific startup handshakes,
 bridge-call batching, telemetry tasks, and failure cleanup substeps. The table is an illustration, not a verified formal statechart.
 
-- Failures: the shared table covers `Session` operations. `events()` raises fatal CLI or pump failures.
+- `events()` raises fatal CLI or pump failures.
   A reported turn error instead appears in the completed message's `provider_metadata["external"]["error"]`.
   Provider `stream()` raises the stored turn error when that message ends.
 - Limits: two open harnesses cannot write the same non-`None` session ID in one Python process. No cross-process lock exists.
@@ -416,9 +414,9 @@ Provider `stream()` filters `MessageEvent`; direct `session.events()` includes `
 Import: `ai.external.MessageEvent`. Stability: `experimental`.
 
 ```python schema=ai.external.MessageEvent
-class MessageEvent(events_.BaseEvent):
+class MessageEvent(ai.events.BaseEvent):
     replay: bool = False
-    message: messages_.Message
+    message: ai.messages.Message
     kind: Literal["external_message"] = "external_message"
 ```
 - Failures: invalid fields raise `pydantic.ValidationError`; no event instance is created.
@@ -441,8 +439,8 @@ class ExternalHarnessMessageSpanData(pydantic.BaseModel):
     harness: str
     model: str | None = None
     session_id: str | None = None
-    message: messages_.Message | None = None
-    usage: usage_.Usage | None = None
+    message: ai.messages.Message | None = None
+    usage: ai.types.usage.Usage | None = None
     finish_reason: str | None = None
 ```
 `ExternalHarnessSessionSpanData` describes one live CLI run from startup to stop.
@@ -469,13 +467,11 @@ class UnsupportedError(ExternalHarnessError): ...
 
 class TranscriptMismatchError(ExternalHarnessError): ...
 ```
-```python signature=ai.external.ExecutableMissingError
-def ExecutableMissingError(
-    kind: str, executable: str, install: str
-) -> None: ...
+```python signature=ai.external.ExecutableMissingError.__init__
+def __init__(self, kind: str, executable: str, install: str) -> None: ...
 ```
-```python signature=ai.external.NotAuthenticatedError
-def NotAuthenticatedError(kind: str, detail: str, hint: str) -> None: ...
+```python signature=ai.external.NotAuthenticatedError.__init__
+def __init__(self, kind: str, detail: str, hint: str) -> None: ...
 ```
 `ExecutableMissingError` stores `kind` and `executable`.
 `NotAuthenticatedError` stores `kind` and `detail`; `hint` appears in the exception message.
@@ -621,7 +617,8 @@ import ai
 
 
 @ai.tool
-def double(value: int) -> int:
+async def double(value: int) -> int:
+    """Double an integer."""
     return value * 2
 
 
@@ -661,5 +658,3 @@ The public namespace exports the following names. All contracts are on this page
 - `ai.external.Session`
 - `ai.external.TranscriptMismatchError`
 - `ai.external.UnsupportedError`
-
-Regenerate the inventory with `uv run --frozen python -c 'import ai.external; print("\n".join(ai.external.__all__))'`.
