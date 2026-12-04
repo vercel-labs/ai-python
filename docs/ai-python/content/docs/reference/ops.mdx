@@ -44,6 +44,16 @@ validation adds the failures in [Decision failures](#decision-failures).
 | `ValueError`, `pydantic.ValidationError`, or provider error | Protocol rejects input, cannot encode media, or fails during request or response handling | Propagates without retry in the operation wrapper | No result returned. A remote request can have completed |
 | Ordinary telemetry sink exception | A sink raises an `Exception` during `Span.push` | Logged and suppressed | Provider operation can continue |
 
+### Dataclass failures
+
+The following table applies to all prompt, parameter, and frame dataclasses
+for the six stable operations. These dataclasses are frozen and keyword-only.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `TypeError` | Positional dataclass fields, unknown keywords, or missing required fields | Python rejects construction | No dataclass created |
+| `dataclasses.FrozenInstanceError` | Assignment to a frozen dataclass field | Propagates | Field unchanged |
+
 ### Limits and non-guarantees
 
 - The wrappers do not add batching, retries, cancellation recovery, or chat fallback.
@@ -55,7 +65,8 @@ validation adds the failures in [Decision failures](#decision-failures).
 - `Item`, `Warning`, `Transcription`, `TranscriptionSegment`, and `RankedDocument` use default Pydantic coercion and ignore unknown fields.
 - Warnings are data on the result, not Python warnings or exceptions.
 - Empty `rerank` bypasses the provider and telemetry. Empty `embed` does not have that shortcut.
-- A frozen parameter dataclass does not validate annotations or freeze nested containers.
+- Dataclass annotations do not enforce ranges, formats, counts, or provider support.
+- Frozen dataclasses do not freeze nested containers.
 
 ## `Item` and `Warning`
 
@@ -148,16 +159,8 @@ class ImageParams:
 
 ### Failures and limits
 
-`generate_image` uses the [shared operation failures](#failures-and-exceptions).
-Prompt and parameter dataclasses are frozen and keyword-only.
+`generate_image` uses the [shared operation contract](#shared-operation-contract).
 
-| Exception | Trigger condition | SDK handling | State after failure |
-| --- | --- | --- | --- |
-| `TypeError` | Positional dataclass fields, unknown keywords, or missing required fields | Python rejects construction | No dataclass created |
-| `dataclasses.FrozenInstanceError` | Assignment to a frozen dataclass field | Propagates | Field unchanged |
-
-- Dataclass annotations do not enforce ranges, formats, counts, or provider support.
-- Frozen dataclasses do not freeze nested containers.
 - A seed does not guarantee identical output across providers or requests.
 
 ## generate_video
@@ -225,16 +228,8 @@ class VideoParams:
 
 ### Failures and limits
 
-`generate_video` uses the [shared operation failures](#failures-and-exceptions).
-Prompt and parameter dataclasses are frozen and keyword-only.
+`generate_video` uses the [shared operation contract](#shared-operation-contract).
 
-| Exception | Trigger condition | SDK handling | State after failure |
-| --- | --- | --- | --- |
-| `TypeError` | Positional dataclass fields, unknown keywords, or missing required fields | Python rejects construction | No dataclass created |
-| `dataclasses.FrozenInstanceError` | Assignment to a frozen dataclass field | Propagates | Field unchanged |
-
-- Dataclass annotations do not enforce ranges, formats, counts, or provider support.
-- Frozen dataclasses do not freeze nested containers.
 - The wrapper does not reject duplicate frame roles or validate frame-role strings.
 
 ## generate_audio
@@ -282,16 +277,7 @@ class AudioParams:
 
 ### Failures and limits
 
-`generate_audio` uses the [shared operation failures](#failures-and-exceptions).
-Prompt and parameter dataclasses are frozen and keyword-only.
-
-| Exception | Trigger condition | SDK handling | State after failure |
-| --- | --- | --- | --- |
-| `TypeError` | Positional dataclass fields, unknown keywords, or missing required fields | Python rejects construction | No dataclass created |
-| `dataclasses.FrozenInstanceError` | Assignment to a frozen dataclass field | Propagates | Field unchanged |
-
-- Dataclass annotations do not enforce ranges, formats, counts, or provider support.
-- Frozen dataclasses do not freeze nested containers.
+`generate_audio` uses the [shared operation contract](#shared-operation-contract).
 
 ## embed
 
@@ -322,16 +308,7 @@ class EmbedParams:
 
 ### Failures and limits
 
-`embed` uses the [shared operation failures](#failures-and-exceptions).
-Parameter dataclasses are frozen and keyword-only.
-
-| Exception | Trigger condition | SDK handling | State after failure |
-| --- | --- | --- | --- |
-| `TypeError` | Positional dataclass fields, unknown keywords, or missing required fields | Python rejects construction | No dataclass created |
-| `dataclasses.FrozenInstanceError` | Assignment to a frozen dataclass field | Propagates | Field unchanged |
-
-- Dataclass annotations do not enforce ranges, formats, counts, or provider support.
-- Frozen dataclasses do not freeze nested containers.
+`embed` uses the [shared operation contract](#shared-operation-contract).
 
 ## transcribe
 
@@ -384,17 +361,12 @@ class TranscriptionSegment(pydantic.BaseModel):
 
 ### Failures and limits
 
-`transcribe` uses the [shared operation failures](#failures-and-exceptions).
-Parameter dataclasses are frozen and keyword-only.
+`transcribe` uses the [shared operation contract](#shared-operation-contract).
 
 | Exception | Trigger condition | SDK handling | State after failure |
 | --- | --- | --- | --- |
-| `TypeError` | Positional dataclass fields, unknown keywords, or missing required fields | Python rejects construction | No dataclass created |
-| `dataclasses.FrozenInstanceError` | Assignment to a frozen dataclass field | Propagates | Field unchanged |
 | `pydantic.ValidationError` | Invalid result-model fields or reassignment of frozen result-model fields | Propagates | No valid new model or assignment |
 
-- Dataclass annotations do not enforce ranges, formats, counts, or provider support.
-- Frozen dataclasses do not freeze nested containers.
 - Result models are frozen. Nested result lists remain mutable where present.
 - Result models do not validate timestamp order, non-negative times, or duration bounds.
 
@@ -441,17 +413,12 @@ class RankedDocument(pydantic.BaseModel):
 
 ### Failures and limits
 
-`rerank` uses the [shared operation failures](#failures-and-exceptions).
-Parameter dataclasses are frozen and keyword-only.
+`rerank` uses the [shared operation contract](#shared-operation-contract).
 
 | Exception | Trigger condition | SDK handling | State after failure |
 | --- | --- | --- | --- |
-| `TypeError` | Positional dataclass fields, unknown keywords, or missing required fields | Python rejects construction | No dataclass created |
-| `dataclasses.FrozenInstanceError` | Assignment to a frozen dataclass field | Propagates | Field unchanged |
 | `pydantic.ValidationError` | Invalid result-model fields or reassignment of frozen result-model fields | Propagates | No valid new model or assignment |
 
-- Dataclass annotations do not enforce ranges, formats, counts, or provider support.
-- Frozen dataclasses do not freeze nested containers.
 - `RankedDocument` does not validate index bounds or relevance-score bounds.
 
 ## Experimental decision inputs
@@ -731,7 +698,7 @@ See [TypeSafe](/docs/reference/ai.providers/typesafe).
 | `TypeError` | Missing or invalid typed `output_type`, mapped questions with `output_type`, invalid questions container, non-string ID, non-question value, populated question extras, mismatched fields, or wrong answer annotation | Propagates before provider work | No request sent |
 | `ValueError` | Empty questions | Propagates before provider work | No request sent |
 | `ValueError` | Provider answer IDs differ from question IDs | Propagates after provider work | No answers returned |
-| `ValueError` | Typed field receives a refusal without the exact corresponding `Answer | RefusalAnswer` annotation | Propagates after provider work | No answers returned |
+| `ValueError` | Typed field receives a refusal without the exact corresponding `Answer \| RefusalAnswer` annotation | Propagates after provider work | No answers returned |
 | `pydantic.ValidationError` | Invalid provider answer or custom `output_type` validation fails | Propagates after provider work | No answers returned |
 | `TypeError` or `dataclasses.FrozenInstanceError` | Invalid `DecideParams` constructor arguments or assignment to a frozen field | Propagates | No new parameter object or assignment |
 | Provider exception | Provider dispatch fails | Uses the shared operation failure contract | No result returned. Provider work can have completed |
