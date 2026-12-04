@@ -382,9 +382,9 @@ asyncio.run(main())
 ## maybe_aclosing
 
 Import `ai.util.maybe_aclosing`. Stability: `stable`.
-The function is decorated with `contextlib.asynccontextmanager`.
 
 ```python signature=ai.util.maybe_aclosing
+@contextlib.asynccontextmanager
 async def maybe_aclosing(
     iter: AsyncIterable[Any],
 ) -> AsyncIterator[AsyncIterable[Any]]: ...

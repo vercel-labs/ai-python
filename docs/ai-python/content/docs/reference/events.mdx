@@ -5,10 +5,12 @@ type: reference
 summary: Reference for ai.events.
 ---
 
-Import event classes and helpers from `ai.events`, an alias of `ai.types.events`.
+Use `import ai` and access event classes and helpers as attributes of `ai.events`.
+`ai.events` is an attribute on `ai`, not an importable submodule.
+Use `from ai import events` or direct imports from `ai.types.events`, not `from ai.events import ...`.
 Stability: `stable`, except `OmitEventMessages`, which is an experimental implementation helper.
 Schemas use `messages` for `ai.messages` and `usage_` for `ai.types.usage`.
-All event classes are Pydantic models. Inherited fields are included through the displayed base classes.
+All event classes are Pydantic models. Every schema explicitly lists all public fields, including inherited fields.
 
 ## Common event fields
 
@@ -19,6 +21,7 @@ class BaseEvent(pydantic.BaseModel):
 
 ```python schema=ai.events.ModelEvent
 class ModelEvent(BaseEvent):
+    replay: bool = False
     message: _EventMessage = _DUMMY_MESSAGE
     usage: usage_.Usage | None = None
     provider_metadata: dict[str, Any] | None = None
@@ -35,7 +38,7 @@ Events are shallowly frozen. Nested parts, messages, and dictionaries can still 
 
 ## Model event schemas
 
-Import each schema from `ai.events`. Stability: `stable`.
+Access each schema through `ai.events` after `import ai`. Stability: `stable`.
 `Event` is the union of all 16 concrete model event classes below.
 Each model event inherits `replay`, `message`, `usage`, and `provider_metadata`.
 
@@ -43,6 +46,10 @@ Each model event inherits `replay`, `message`, `usage`, and `provider_metadata`.
 
 ```python schema=ai.events.StreamStart
 class StreamStart(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
     kind: Literal['stream_start'] = 'stream_start'
 ```
 
@@ -50,6 +57,10 @@ class StreamStart(ModelEvent):
 
 ```python schema=ai.events.StreamEnd
 class StreamEnd(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
     kind: Literal['stream_end'] = 'stream_end'
     finish_reason: str | None = None
     response_id: str | None = None
@@ -60,6 +71,10 @@ class StreamEnd(ModelEvent):
 
 ```python schema=ai.events.TextStart
 class TextStart(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
     block_id: str = ''
     kind: Literal['text_start'] = 'text_start'
 ```
@@ -68,6 +83,10 @@ class TextStart(ModelEvent):
 
 ```python schema=ai.events.TextDelta
 class TextDelta(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
     chunk: str
     block_id: str = ''
     kind: Literal['text_delta'] = 'text_delta'
@@ -77,6 +96,10 @@ class TextDelta(ModelEvent):
 
 ```python schema=ai.events.TextEnd
 class TextEnd(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
     block_id: str = ''
     kind: Literal['text_end'] = 'text_end'
 ```
@@ -85,6 +108,10 @@ class TextEnd(ModelEvent):
 
 ```python schema=ai.events.ReasoningStart
 class ReasoningStart(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
     block_id: str = ''
     kind: Literal['reasoning_start'] = 'reasoning_start'
 ```
@@ -93,6 +120,10 @@ class ReasoningStart(ModelEvent):
 
 ```python schema=ai.events.ReasoningDelta
 class ReasoningDelta(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
     chunk: str
     block_id: str = ''
     kind: Literal['reasoning_delta'] = 'reasoning_delta'
@@ -102,6 +133,10 @@ class ReasoningDelta(ModelEvent):
 
 ```python schema=ai.events.ReasoningEnd
 class ReasoningEnd(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
     block_id: str = ''
     kind: Literal['reasoning_end'] = 'reasoning_end'
 ```
@@ -110,6 +145,10 @@ class ReasoningEnd(ModelEvent):
 
 ```python schema=ai.events.ToolStart
 class ToolStart(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
     tool_call_id: str = ''
     tool_name: str = ''
     kind: Literal['tool_start'] = 'tool_start'
@@ -119,6 +158,10 @@ class ToolStart(ModelEvent):
 
 ```python schema=ai.events.ToolDelta
 class ToolDelta(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
     chunk: str
     tool_call_id: str = ''
     kind: Literal['tool_delta'] = 'tool_delta'
@@ -128,6 +171,10 @@ class ToolDelta(ModelEvent):
 
 ```python schema=ai.events.ToolEnd
 class ToolEnd(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
     tool_call: messages.ToolCallPart
     tool_call_id: str = ''
     kind: Literal['tool_end'] = 'tool_end'
@@ -137,6 +184,10 @@ class ToolEnd(ModelEvent):
 
 ```python schema=ai.events.BuiltinToolStart
 class BuiltinToolStart(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
     tool_call_id: str = ''
     tool_name: str = ''
     kind: Literal['builtin_tool_start'] = 'builtin_tool_start'
@@ -146,6 +197,10 @@ class BuiltinToolStart(ModelEvent):
 
 ```python schema=ai.events.BuiltinToolDelta
 class BuiltinToolDelta(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
     chunk: str
     tool_call_id: str = ''
     kind: Literal['builtin_tool_delta'] = 'builtin_tool_delta'
@@ -155,6 +210,10 @@ class BuiltinToolDelta(ModelEvent):
 
 ```python schema=ai.events.BuiltinToolEnd
 class BuiltinToolEnd(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
     tool_call: messages.BuiltinToolCallPart
     tool_call_id: str = ''
     kind: Literal['builtin_tool_end'] = 'builtin_tool_end'
@@ -164,6 +223,10 @@ class BuiltinToolEnd(ModelEvent):
 
 ```python schema=ai.events.BuiltinToolResult
 class BuiltinToolResult(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
     result: messages.BuiltinToolReturnPart
     tool_call_id: str = ''
     kind: Literal['builtin_tool_result'] = 'builtin_tool_result'
@@ -173,6 +236,10 @@ class BuiltinToolResult(ModelEvent):
 
 ```python schema=ai.events.FileEvent
 class FileEvent(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
     block_id: str = ''
     media_type: str
     data: str | bytes
@@ -198,7 +265,7 @@ The field type remains `str | None`, not a closed enum. Unknown provider reasons
 
 ## Agent event schemas
 
-Import each schema from `ai.events`. Stability: `stable`.
+Access each schema through `ai.events` after `import ai`. Stability: `stable`.
 `AgentEvent` adds the following classes to `Event`, with a Pydantic `kind` discriminator.
 Hook subclasses share `kind="hook"`; validation dispatches further on `hook.status`.
 
@@ -206,6 +273,7 @@ Hook subclasses share `kind="hook"`; validation dispatches further on `hook.stat
 
 ```python schema=ai.events.PartialToolCallResult
 class PartialToolCallResult(BaseEvent):
+    replay: bool = False
     tool_call_id: str | None = None
     tool_name: str | None = None
     label: object = None
@@ -218,6 +286,7 @@ class PartialToolCallResult(BaseEvent):
 
 ```python schema=ai.events.ToolCallResult
 class ToolCallResult(BaseEvent):
+    replay: bool = False
     message: messages.Message
     results: Sequence[messages.ToolResultPart]
     exception: BaseException | None = None
@@ -228,6 +297,7 @@ class ToolCallResult(BaseEvent):
 
 ```python schema=ai.events.HookEvent
 class HookEvent(BaseEvent):
+    replay: bool = False
     message: messages.Message
     hook: messages.HookPart[Any]
     kind: Literal['hook'] = 'hook'
@@ -237,27 +307,37 @@ class HookEvent(BaseEvent):
 
 ```python schema=ai.events.PendingHookEvent
 class PendingHookEvent(HookEvent):
-    pass
+    replay: bool = False
+    message: messages.Message
+    hook: messages.HookPart[Any]
+    kind: Literal['hook'] = 'hook'
 ```
 
 ### `ResolvedHookEvent`
 
 ```python schema=ai.events.ResolvedHookEvent
 class ResolvedHookEvent(HookEvent):
-    pass
+    replay: bool = False
+    message: messages.Message
+    hook: messages.HookPart[Any]
+    kind: Literal['hook'] = 'hook'
 ```
 
 ### `CancelledHookEvent`
 
 ```python schema=ai.events.CancelledHookEvent
 class CancelledHookEvent(HookEvent):
-    pass
+    replay: bool = False
+    message: messages.Message
+    hook: messages.HookPart[Any]
+    kind: Literal['hook'] = 'hook'
 ```
 
 ### `RunBlocked`
 
 ```python schema=ai.events.RunBlocked
 class RunBlocked(BaseEvent):
+    replay: bool = False
     hooks: tuple[messages.HookPart[Any], ...] = ()
     kind: Literal['run_blocked'] = 'run_blocked'
 ```
@@ -266,6 +346,7 @@ class RunBlocked(BaseEvent):
 
 ```python schema=ai.events.Retry
 class Retry(BaseEvent):
+    replay: bool = False
     kind: Literal['retry'] = 'retry'
 ```
 
@@ -294,14 +375,13 @@ def for_hook(message: messages.Message, hook: messages.HookPart[Any]) -> HookEve
 | --- | --- | --- | --- |
 | `TypeError` | Direct `HookEvent(...)` construction | Propagates, use factory or subclass | No hook event created |
 | `pydantic.ValidationError` | Invalid fields, invalid status, or hook subclass and status mismatch | Propagates | No valid event returned |
-| None | `key()` and `for_hook()` with valid typed inputs | No API-specific exception | Inputs unchanged |
 
 - Runtime exceptions and factories do not survive event serialization.
 - Constructing an event does not emit the event or change an agent run.
 
 ## Stream ordering and reconstruction
 
-Import `ai.events.MessageHydrator`. Stability: `stable`.
+Access `ai.events.MessageHydrator`. Stability: `stable`.
 Feed events sequentially in producer order. Do not combine independent responses without a deliberate ordering scheme.
 
 ```python signature=ai.events.MessageHydrator.__init__
@@ -355,6 +435,10 @@ Part-level provider metadata updates on matching block events. Message-level pro
 
 ```python test
 import ai
+from ai import events
+from ai.types.events import StreamStart
+
+assert events is ai.events and StreamStart is ai.events.StreamStart
 
 hydrator = ai.events.MessageHydrator()
 for event in (
@@ -372,7 +456,7 @@ assert hydrator.finish_reason == "stop"
 
 ## Blocked-run tracking
 
-Import `ai.events.RunStateTracker`. Stability: `stable`.
+Access `ai.events.RunStateTracker`. Stability: `stable`.
 
 ```python signature=ai.events.RunStateTracker.__init__
 def __init__(self) -> None:
@@ -406,7 +490,7 @@ Failures and exceptions: None for valid typed events.
 
 ## Discarded tool output
 
-Import `ai.events.drop_discarded`. Stability: `stable`.
+Access `ai.events.drop_discarded`. Stability: `stable`.
 
 ```python signature=ai.events.drop_discarded
 async def drop_discarded[E: BaseEvent](events: AsyncIterable[E]) -> AsyncGenerator[E]:
@@ -425,7 +509,7 @@ Failures and exceptions: source iteration exceptions propagate. The filter does 
 
 ## Aggregators
 
-Import `ai.events.Aggregator[Item, Result, ModelInput]`. Stability: `stable`.
+Access `ai.events.Aggregator[Item, Result, ModelInput]`. Stability: `stable`.
 
 ```python signature=ai.events.Aggregator.feed
 def feed(self, item: Item) -> None:
@@ -459,7 +543,7 @@ Failures and exceptions: subclass exceptions propagate. The base methods do not 
 
 ## Compact event serialization
 
-Import `ai.events.OmitEventMessages[T]`. Stability: `experimental`, internal serialization helper. No independent source caller establishes broader adoption.
+Access `ai.events.OmitEventMessages[T]`. Stability: `experimental` (internal serialization helper).
 The alias wraps `T` with a Pydantic serializer that emits model-event messages as `{"id": message.id}`.
 On validation, an ID-only message becomes an empty assistant shell with that ID.
 

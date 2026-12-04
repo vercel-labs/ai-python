@@ -5,8 +5,9 @@ type: reference
 summary: Reference for ai.messages.
 ---
 
-Import message models from `ai.messages`. Stability: `stable`, except the low-level download helper noted below.
-`ai.messages` aliases `ai.types.messages`. All schemas below use Pydantic models.
+Use `import ai` and access message models as attributes of `ai.messages`. Stability: `stable`, except the low-level download helper noted below.
+`ai.messages` is an attribute on `ai`, not an importable submodule.
+Use `from ai import messages` or direct imports from `ai.types.messages`, not `from ai.messages import ...`. All schemas below use Pydantic models.
 Types in schemas refer to names in `ai.types.messages`. `usage_.Usage` is [`ai.types.usage.Usage`](/docs/reference/types).
 `pydantic.Field(default_factory=...)` runs the factory for each model instance.
 
@@ -31,9 +32,11 @@ class Message(pydantic.BaseModel):
 - `files` returns all `FilePart` values. `images`, `videos`, and `audio` filter `media_type` by `image/`, `video/`, and `audio/` prefixes.
 - `replay=False` is omitted from serialized messages. `replay=True` controls model-call bypass during resume. Preserve the flag deliberately.
 
+See [schema failures and limits](#failures-and-limits-for-schemas) for construction errors and message mutability.
+
 ## Output extraction
 
-Import `ai.messages.Message.get_output`. Stability: `stable`.
+Access `ai.messages.Message.get_output`. Stability: `stable`.
 The message must have `role="assistant"` and contain no `ToolCallPart` values.
 A completed tool result does not remove a tool-call part or satisfy the guard.
 [`Stream.output`](/docs/reference/ai/stream) delegates to the same guard and validation.
@@ -198,7 +201,7 @@ else:
 
 ## Part schemas
 
-Import each class from `ai.messages`. Stability: `stable`.
+Access each class through `ai.messages` after `import ai`. Stability: `stable`.
 `ResultKind = Literal["error", "json", "special"]` and `ModelInputKind = Literal["json", "special"]`.
 Tool arguments are JSON strings, not parsed dictionaries.
 Provider-executed built-in calls are not host-executable tools.
@@ -305,6 +308,9 @@ class HookPart[T](pydantic.BaseModel):
 
 
 `HookPart[T].resolution` carries the typed hook result. See [hooks](/docs/reference/ai/hooks).
+`ai.messages.DUMMY_TOOL_CALL` is an internal mutable placeholder, not a call to execute.
+The placeholder has `id="<invalid>"`, empty `tool_call_id`, `tool_name`, and `tool_args`, and other `ToolCallPart` defaults.
+Do not mutate or persist the shared placeholder as a real tool call.
 `cached_result` persists when non-`None` and supports deferred-hook replay. A missing cache serializes without `cached_result`.
 `ToolResultPart.is_error` means `result_kind == "error"`. Built-in returns instead have an independent `is_error` field.
 
@@ -322,7 +328,7 @@ class HookPart[T](pydantic.BaseModel):
 
 ## File constructors
 
-Import `ai.messages.FilePart.from_url` and `ai.messages.FilePart.from_bytes`. Stability: `stable`.
+Access `ai.messages.FilePart.from_url` and `ai.messages.FilePart.from_bytes`. Stability: `stable`.
 Both constructors are local operations. Neither constructor downloads a URL.
 Provider conversion can trigger the [SDK download policy](#sdk-download-policy).
 
@@ -352,7 +358,7 @@ Low-level import: `ai.models.core.helpers.files`. Stability: `experimental` impl
 `DownloadError` derives directly from `Exception`, not `ai.errors.AIError`.
 
 ```python signature=ai.models.core.helpers.files.download
-async def download(url: str, *, max_bytes: int = DEFAULT_MAX_BYTES) -> tuple[bytes, str | None]: ...
+async def download(url: str, *, max_bytes: int = 104857600) -> tuple[bytes, str | None]: ...
 ```
 
 ```python signature=ai.models.core.helpers.files.DownloadError.__init__
@@ -362,6 +368,8 @@ def __init__(self, url: str, *, status_code: int | None = None, status_text: str
 `DEFAULT_MAX_BYTES = 100 * 1024 * 1024` (100 MiB). The size limit applies to declared content length and streamed decoded bytes.
 A successful download returns `(bytes, content_type_or_None)`. The content type excludes parameters after `;`.
 `DownloadError` stores `url`, `status_code`, and an optional `__cause__`. `status_text` contributes to the message, not a separate field.
+
+Limits and non-guarantees:
 
 - Only public HTTP and HTTPS destinations are allowed. URL credentials, localhost names, `.local` names, and non-public addresses are rejected.
 - Every redirect and every DNS answer is checked. Connections use checked IP addresses and retain the original hostname for TLS and `Host`.
@@ -376,7 +384,7 @@ A successful download returns `(bytes, content_type_or_None)`. The content type 
 
 ## Bundles and multipart outputs
 
-Import `ai.messages.ContentOutput`, `MessageBundle`, `ContentPart`, and `SpecialToolResult`. Stability: `stable`.
+Access `ai.messages.ContentOutput`, `MessageBundle`, `ContentPart`, and `SpecialToolResult`. Stability: `stable`.
 `MessageBundle` is a model containing a tuple, not a tuple alias.
 `ContentPart` is `TextPart | FilePart`, discriminated by `kind`.
 `SpecialToolResult` is `ContentOutput | MessageBundle`, discriminated by `type` when persisted as a special result.
@@ -402,7 +410,7 @@ class MessageBundle(pydantic.BaseModel):
 
 ## Tool-result persistence
 
-Import the following helpers from `ai.messages`. Stability: `stable`.
+Access the following helpers through `ai.messages` after `import ai`. Stability: `stable`.
 `ToolResultValidatorTool` is a structural protocol with `name: str` and `return_type: Any` properties.
 
 ```python signature=ai.messages.tool_context
@@ -441,7 +449,6 @@ def set_model_input(self, value: Any) -> None:
 | Exception | Trigger condition | SDK handling | State after failure |
 | --- | --- | --- | --- |
 | `pydantic.ValidationError` | Invalid special result or tool return type during restoration | Propagates | Restored model not returned |
-| None | `kind_for`, `get_model_input`, `set_model_input`, or `tool_context` with valid typed inputs | No API-specific exception | Getter has no mutation, setter changes model-facing fields |
 
 - Serialization is not byte-for-byte Python object restoration. Recreate live runtime objects separately.
 - Pydantic dumps are snapshots of data, not immutable views of the original models.
@@ -449,6 +456,10 @@ def set_model_input(self, value: Any) -> None:
 ```python test
 import ai
 import pydantic
+from ai import messages
+from ai.types.messages import Message
+
+assert messages is ai.messages and Message is ai.messages.Message
 
 
 class Result(pydantic.BaseModel):
@@ -487,8 +498,9 @@ assert ai.messages.FilePart.model_validate_json(file.model_dump_json()).data == 
 
 ## Message IDs
 
-Import `ai.messages.generate_id`, `use_random`, and `RandomSource`. Stability: `stable`.
+Access `ai.messages.generate_id`, `use_random`, and `RandomSource`. Stability: `stable`.
 `RandomSource` is `random.Random | Callable[[], random.Random]`.
+`use_random` is decorated with `contextlib.asynccontextmanager`. Use `async with`, not `await` or `async for`.
 
 ```python signature=ai.messages.generate_id
 def generate_id(prefix: str | None=None) -> str:
@@ -496,6 +508,7 @@ def generate_id(prefix: str | None=None) -> str:
 ```
 
 ```python signature=ai.messages.use_random
+@contextlib.asynccontextmanager
 async def use_random(source: RandomSource) -> AsyncIterator[None]:
     ...
 ```
