@@ -7,6 +7,7 @@
     "testing",
     "ai.providers",
     "ai.agents",
+    "external",
     "ai.ui",
     "tools",
     "messages",
