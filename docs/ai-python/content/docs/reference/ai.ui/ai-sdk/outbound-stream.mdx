@@ -5,60 +5,149 @@ type: reference
 summary: Reference for to_sse, to_stream, and UI_MESSAGE_STREAM_HEADERS.
 ---
 
-Use outbound stream helpers to send an agent run to an AI SDK UI client.
+`to_stream`, `to_sse`, and `UI_MESSAGE_STREAM_HEADERS` are stable exports from `ai.ui.ai_sdk`. Both functions consume an asynchronous iterable of `AgentEvent` values once. They return async generators.
 
-```python
-async for chunk in ai.ui.ai_sdk.to_sse(agent_stream):
-    yield chunk
+```python signature=ai.ui.ai_sdk.to_stream
+async def to_stream(
+    events: AsyncIterable[events_.AgentEvent],
+) -> AsyncGenerator[ui_events.UIMessageStreamEvent]: ...
 ```
 
-```python
-async for part in ai.ui.ai_sdk.to_stream(agent_stream):
-    yield part
+```python signature=ai.ui.ai_sdk.to_sse
+async def to_sse(
+    events: AsyncIterable[events_.AgentEvent],
+) -> AsyncGenerator[str]: ...
 ```
 
-## Errors
+`to_stream` yields UI event dataclass instances, not dictionaries or SSE strings. `to_sse` converts those events to server-sent event (SSE) strings. See [events](/docs/reference/events) for input events and [AI SDK UI](/docs/basics/ai-sdk-ui) for integration.
 
-If the agent stream raises, `to_sse` sends an `error` event with the text
-`An error occurred.` and the `[DONE]` marker, then raises the same exception.
-The client can show the failure, and no server detail reaches it.
+## Event mapping
 
-Catch the exception around the loop to log it and end the response normally:
+The table lists fields set by this adapter. Every event also has `type`. Field names are Python dataclass names. Optional fields not listed are `None`. On the wire, top-level field names use camelCase and `None` fields are omitted.
 
-```python
-try:
-    async for chunk in ai.ui.ai_sdk.to_sse(agent_stream):
-        yield chunk
-except Exception:
-    logger.exception("Agent stream failed")
+| Input or condition | UI event | Fields and conditions |
+| --- | --- | --- |
+| First handled model event | `start`, `start-step` | `start.message_id` is the assistant message `turn_id`, or its set `id` if `turn_id` is `None`. Other roles give `None`. `start-step` has no other fields. |
+| First `ToolCallResult` or `HookEvent` | `start`, `start-step` | `start.message_id` is the input message `turn_id`. |
+| First eligible `PartialToolCallResult` | `start`, `start-step` | `start.message_id` is `None`. An eligible partial has both a tool call ID and aggregator factory. |
+| `TextStart`, `TextDelta`, `TextEnd` | `text-start`, `text-delta`, `text-end` | `id` is `block_id`; `provider_metadata` comes from the input. Delta also has `delta=chunk`. A delta without an open block first emits a start. An end for a closed block is skipped. |
+| `ReasoningStart`, `ReasoningDelta`, `ReasoningEnd` | `reasoning-start`, `reasoning-delta`, `reasoning-end` | Same rules as text, including `id`, `delta`, and `provider_metadata`. |
+| `FileEvent` | `file` | `url` is a data URL made from `data` and `media_type`; `media_type` and `provider_metadata` come from the input. |
+| `ToolStart`, `BuiltinToolStart` | `tool-input-start` | `tool_call_id`, `tool_name`, `provider_metadata`. Built-in tools also set `provider_executed=True` and `dynamic=True`. A repeated start for the same ID is skipped. |
+| `ToolDelta`, `BuiltinToolDelta` | `tool-input-delta` | `tool_call_id`, `input_text_delta=chunk`. If no input started for the ID, emit `tool-input-start` first, using the known name or an empty string and the event `provider_metadata`. Built-in starts set `provider_executed=True` and `dynamic=True`. |
+| `BuiltinToolEnd` | `tool-input-available` | `tool_call_id`, `tool_name`, `input`, `provider_executed=True`, `dynamic=True`, and `provider_metadata` from the tool call or, if falsy, the event. Emit once per ID. |
+| `ToolCallResult` assistant message tool call parts | `tool-input-start`, `tool-input-available` | For each unseen call, emit a start if needed, then available with `tool_call_id`, `tool_name`, `input`, and the part's `provider_metadata`. |
+| `BuiltinToolResult` | `tool-output-available` or `tool-output-error` | `tool_call_id`, `provider_executed=True`, `dynamic=True`, and result `provider_metadata` or, if falsy, event metadata. Success sets `output=result.result`; error sets `error_text=str(result.result)`. Emit once per ID. |
+| `ToolCallResult` result parts | `tool-output-available` or `tool-output-error` | `tool_call_id`, part `provider_metadata`, and either `output` or `error_text`. Skip deferred hook placeholders and repeated IDs. Skip a successful output whose converted value is `None`. |
+| Eligible `PartialToolCallResult` | `tool-output-available` | `tool_call_id`, `output` from the per-call aggregator snapshot, `preliminary=True`. Skip a snapshot whose converted value is `None`. |
+| Approval `HookEvent` with `pending` status | `tool-approval-request` | `approval_id=hook_id`, `tool_call_id`, and `is_automatic` only when metadata `isAutomatic` is a bool. Emit once per tool call ID. |
+| Approval `HookEvent` with `resolved` status | `tool-approval-response`, optionally `tool-output-denied` | Response has `approval_id`, `approved=bool(resolution.granted)`, `reason`, bool metadata `providerExecuted`, and dict metadata `callProviderMetadata`. If `granted` is falsy, also emit denied with `tool_call_id`. |
+| Approval `HookEvent` with `cancelled` status | `tool-output-error` | `tool_call_id`, `error_text="Hook cancelled"`. |
+| `Retry` in a started step | `reset-step` | No other fields. |
+| `StreamStart` after `StreamEnd` | `finish-step`, `start-step` | No other fields. |
+| Normal input exhaustion after a start | Open `reasoning-end` and `text-end` events, `finish-step`, `finish` | End events have `id` and no provider metadata. `finish` has `finish_reason` and latest assistant `message_metadata` when available. |
+| `to_sse` catches an `Exception` | `error` | `error_text="An error occurred."`; then emit `[DONE]` and re-raise. `to_stream` does not emit this event. |
+
+Tool input parses as JSON when possible; otherwise the original value passes through. For ordinary tool errors, `error_text` is the nonempty string result, or the first nonempty string under `error`, `message`, or `detail` in a result dict. Otherwise the text is `Tool execution failed`. Successful `ContentOutput` becomes a list of JSON-mode model dumps. A `MessageBundle` becomes its UI message wire representation. Empty bundle snapshots with no UI message are skipped. Partial aggregators are created once per tool call ID, then fed each partial value before taking a snapshot.
+
+A hook must map to a tool call ID for approval events. Other hooks can still start the message and step, but emit no approval event. `RunBlocked` is ignored. `ToolEnd` emits no tool event. Other handled model events can start a message even when they have no mapped output. The event union defines other event types that this adapter does not emit.
+
+## Lifecycle and retry
+
+- Start is lazy. An empty stream, or a stream containing only ignored events, emits no start, step, or finish events. `to_sse` still emits `[DONE]` on normal exhaustion.
+- `StreamEnd` records a finish reason and marks the current model stream ended. The next `StreamStart` emits `finish-step` and `start-step`. Tool results and hooks between those events stay in the existing step.
+- `Retry` in a step emits `reset-step` and clears tracked tool IDs, approval requests, open block IDs, partial aggregators, and the ended-step flag. The same UI step continues. A retry before a step emits nothing. The recorded finish reason and source messages are not cleared by retry.
+- The retry filter suppresses late partial results and hooks for discarded tool call IDs. It suppresses a `ToolCallResult` only when its nonempty results are all discarded. A mixed result event passes as a whole. A reused call ID becomes live again when seen in tool input events or `StreamEnd`.
+- Normal exhaustion closes open reasoning blocks and text blocks, finishes an active step, and emits `finish` if a start was emitted. Order among multiple open IDs is not guaranteed.
+- Finish reasons `stop`, `length`, `error`, and `other` pass through. `content_filter` becomes `content-filter`; `tool_call` becomes `tool-calls`; `None` becomes `stop`; unknown values become `other`.
+
+## SSE framing and headers
+
+Each UI event is one string in the form `data: JSON\n\n`, where `JSON` is the serialized event. Serialization converts top-level keys to camelCase and omits top-level `None` values. Pydantic values use JSON-mode dumps with aliases. Nested arbitrary values are not generally transformed to camelCase. Normal exhaustion adds `data: [DONE]\n\n`, even when no UI events were emitted.
+
+`UI_MESSAGE_STREAM_HEADERS` is a plain dictionary:
+
+| Header | Value |
+| --- | --- |
+| `Content-Type` | `text/event-stream` |
+| `Cache-Control` | `no-cache` |
+| `Connection` | `keep-alive` |
+| `x-vercel-ai-ui-message-stream` | `v1` |
+| `x-accel-buffering` | `no` |
+
+## Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `Exception` from input, conversion, or serialization | Processing fails during `to_sse` iteration. | Emit a fixed generic error event and `[DONE]`, then re-raise the same exception when iteration resumes. | Prior chunks remain delivered. Normal finish events are not guaranteed. |
+| `Exception` from input or conversion | Processing fails during `to_stream` iteration. | Propagate without adding an error event. | Prior events remain delivered. Normal finish events are not emitted by the failed iteration. |
+| `TypeError` | An SSE value cannot be JSON serialized and is not a Pydantic model. | `to_sse` follows the generic `Exception` path. | Prior chunks remain delivered; consuming past `[DONE]` raises the error. |
+| `asyncio.CancelledError` or `GeneratorExit` | Iteration is cancelled or the generator is closed. | Neither is caught by the `Exception` handler. No error event or `[DONE]` is added. | Prior chunks remain delivered. |
+
+The generic error text excludes exception details. Earlier text, metadata, file, and tool events can contain sensitive data. Applications must decide what to send and how to log the re-raised exception.
+
+## Limits and non-guarantees
+
+- SSE completion does not mean the agent succeeded: the error path also emits `[DONE]` before raising.
+- The adapter does not emit every type in `UIMessageStreamEvent`. In particular, source, custom, data, abort, and standalone message-metadata events are not generated here.
+- Deduplication uses tool call IDs. Reusing an ID without a retry can suppress later starts or results. A successful result that converts to `None` still marks its ID as emitted.
+- The retry filter does not remove discarded individual results from a mixed `ToolCallResult`.
+- A consumer that stops early does not receive later finish, error, or `[DONE]` chunks. The adapter does not guarantee delivery through an HTTP server or proxy.
+
+## Deterministic example
+
+```python test
+import asyncio
+import json
+
+from ai.ui.ai_sdk import to_sse, to_stream
+
+
+async def empty():
+    if False:
+        yield
+
+
+async def fails():
+    if False:
+        yield
+    raise ValueError("private detail")
+
+
+async def cancelled():
+    if False:
+        yield
+    raise asyncio.CancelledError()
+
+
+async def main():
+    assert [event async for event in to_stream(empty())] == []
+    assert [chunk async for chunk in to_sse(empty())] == ["data: [DONE]\n\n"]
+
+    chunks = []
+    try:
+        async for chunk in to_sse(fails()):
+            chunks.append(chunk)
+    except ValueError as exc:
+        assert str(exc) == "private detail"
+    else:
+        raise AssertionError("Expected ValueError")
+    assert json.loads(chunks[0][len("data: "):]) == {
+        "type": "error",
+        "errorText": "An error occurred.",
+    }
+    assert chunks[1] == "data: [DONE]\n\n"
+
+    chunks = []
+    try:
+        async for chunk in to_sse(cancelled()):
+            chunks.append(chunk)
+    except asyncio.CancelledError:
+        pass
+    else:
+        raise AssertionError("Expected cancellation")
+    assert chunks == []
+
+
+asyncio.run(main())
 ```
-
-`to_stream` adds no event. It raises the exception as it is.
-
-Set `UI_MESSAGE_STREAM_HEADERS` as the HTTP response headers when serving the
-stream. It is a plain `dict` with the headers the AI SDK UI client expects:
-
-- `x-vercel-ai-ui-message-stream: v1` tells the client the response is a UI
-message stream;
-- `Content-Type: text/event-stream` marks the response as
-server-sent events; 
-- `Cache-Control: no-cache`, `Connection: keep-alive`, `x-accel-buffering: no`
-keep proxies from buffering or caching the response so chunks reach the client
-as they are produced.
-
-```python
-return fastapi.responses.StreamingResponse(
-    stream_response(),
-    headers=ai.ui.ai_sdk.UI_MESSAGE_STREAM_HEADERS,
-)
-```
-
-## Step boundaries
-
-The adapter starts a UI step with the first model event. When a new
-`StreamStart` follows a completed model stream, it finishes the previous step
-and starts another. Tool results and approval events emitted between the two
-model streams stay in the step that requested them.
-
-The adapter finishes the active step and message when the input event stream
-ends.
