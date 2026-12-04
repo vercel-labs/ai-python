@@ -1,81 +1,522 @@
 ---
 title: "ai.providers"
-description: Reference for provider APIs.
+description: Provider configuration, protocol extension, and message-history integrity contracts.
 type: reference
-summary: Reference for ai.providers.
+summary: Provider fields, dispatch, serialization, extension methods, and history repair.
 ---
 
-`ai.get_provider` is the usual entry point for application code. Use
-`ai.providers` when you need provider classes, provider protocols, or
-provider-specific namespaces.
+## Imports and stability
 
-## Public APIs
+Import `Provider`, `ProviderProtocol`, and `get_provider` from `ai` or `ai.providers`. Stability: `stable`.
+Import `history_utils` from `ai.providers`. Stability: `stable`.
 
-- `get_provider`
-- `Provider`
-- `ProviderProtocol`
-- `OpenAICompatibleProvider`
-- `AnthropicCompatibleProvider`
-- `GatewayProvider`
-- `history_utils`
+Provider implementations:
 
-## Provider operations
+- `GatewayProvider`: [AI Gateway](/docs/reference/ai.providers/ai-gateway)
+- `OpenAICompatibleProvider`: [OpenAI-compatible](/docs/reference/ai.providers/openai)
+- `AnthropicCompatibleProvider`: [Anthropic-compatible](/docs/reference/ai.providers/anthropic)
+- `TypeSafeProvider`: [TypeSafe](/docs/reference/ai.providers/typesafe)
 
-`Provider` and `ProviderProtocol` define these model operations:
+Use [get_provider](/docs/reference/ai/get-provider) for application configuration.
+Use [model operations](/docs/reference/ops) instead of direct adapter calls unless implementing an adapter.
 
-- `stream`: Stream a language-model response.
-- `generate`: Generate a buffered language-model response.
-- `generate_image`: Generate images.
-- `generate_video`: Generate videos.
-- `generate_audio`: Generate speech.
-- `embed`: Embed text values.
-- `transcribe`: Transcribe audio.
-- `rerank`: Rerank documents against a query.
-- `decide`: Decide typed questions about shared state.
+## Configuration schemas
 
-Application code normally uses `ai.stream`, `ai.generate`, or
-[`ai.ops`](/docs/reference/ops) instead of calling provider methods directly.
-A protocol only needs to implement the operations that it supports.
+`Provider` and `ProviderProtocol` are frozen Pydantic models. Both base classes reject direct instantiation.
+Subclasses must supply required fields. `handles` is a class variable, not a serialized field.
+`Provider` accepts extra fields. Unknown factory-style names on a direct constructor do not configure the corresponding base fields.
 
-## ai.providers.history_utils
+```python schema=ai.providers.Provider
+class Provider(pydantic.BaseModel, Generic[ClientT]):
+    provider_class_id: str
+    name: str
+    default_base_url: str
+    protocol_override: ProviderProtocol[Any] | None = None
+    api_key_value: str | None = None
+    api_key_env: str | None = None
+    base_url_env: str | None = None
+    config_envs: tuple[str, ...] = ()
+    headers: Mapping[str, str] = pydantic.Field(default_factory=dict)
+    env: Mapping[str, str] = pydantic.Field(default_factory=dict)
+```
 
-Message-history repair utilities. `ai.stream` passes history to the
-provider as-is; provider implementations call these before converting
-messages to their wire format.
+```python schema=ai.providers.ProviderProtocol
+class ProviderProtocol(pydantic.BaseModel, Generic[ClientT]):
+    protocol_class_id: str
+```
 
-```python
+- `headers` and `env` become immutable mappings. `None` normalizes to `{}`. `config_envs=None` normalizes to `()`.
+- `api_key_value` wins whenever non-`None`, including `""`. Otherwise `api_key_env` checks `env`, then process environment.
+- `base_url_env` checks `env`, then process environment, then `default_base_url`. Empty environment values fall through.
+- Each `config_envs` value replaces `${NAME}` and `$NAME` in the resolved URL.
+- `env` overlays process environment. `env` does not isolate credentials or modify `os.environ`.
+- Base `is_configured()` checks a truthy required API key and every required configuration variable. No remote check runs.
+- `protocol_override=None` calls `default_protocol()`. Every operation selects `model.protocol` before the provider protocol.
+- Base `aclose()` does nothing. Concrete providers define resource ownership.
+- Provider and protocol hashes use JSON model dumps. Non-JSON-serializable extension fields can make hashing fail.
+- `protocol_override=None` and `api_key_value=None` are omitted from provider dumps. Clients are private and are not serialized.
+
+## Registration and restoration
+
+Declare a unique string default for `provider_class_id` or `protocol_class_id` in the subclass body.
+A `Literal` annotation fixes the discriminator for validation.
+Import the subclass module before restoring serialized data.
+Provider dumps can include `api_key_value`, `headers`, and `env`, including credentials. Do not publish provider dumps.
+Class creation registers concrete classes in process-global registries. Parameterized generic aliases do not register again.
+
+`Provider.model_validate(data)` selects the registered class using `provider_class_id`.
+`ProviderProtocol.model_validate(data)` uses `protocol_class_id`.
+Existing provider or protocol instances pass through validation unchanged.
+Missing, non-string, or unknown discriminators fail validation.
+Duplicate class IDs or provider handles raise `RuntimeError` during class creation.
+
+`handles: ClassVar[tuple[str, ...]]` registers models.dev provider IDs or npm adapter names.
+`Provider.from_id` requires a known models.dev ID, then checks the provider ID before the npm adapter name.
+Implement `from_modelsdev_provider` to support factory construction. A handle alone does not add a models.dev entry.
+A custom provider without a models.dev entry can be passed directly to `ai.Model`.
+
+## Provider methods
+
+The signatures below define dispatch and configuration hooks. `client` must be initialized by the concrete provider.
+`default_protocol`, `list_models`, `probe`, and `from_modelsdev_provider` require concrete implementations when used.
+`probe` must use metadata or listing endpoints without generating tokens or consuming credits.
+Return `None` on success. Raise provider errors on failure, including `ProviderModelNotFoundError` for a missing model.
+
+```python signature=ai.providers.Provider.is_configured
+def is_configured(self) -> bool: ...
+```
+
+```python signature=ai.providers.Provider.aclose
+async def aclose(self) -> None: ...
+```
+
+```python signature=ai.providers.Provider.default_protocol
+def default_protocol(self) -> ProviderProtocol[ClientT]: ...
+```
+
+```python signature=ai.providers.Provider.list_models
+async def list_models(self) -> list[str]: ...
+```
+
+```python signature=ai.providers.Provider.stream
+def stream(
+    self,
+    model: model_.Model,
+    messages: list[messages_.Message],
+    *,
+    tools: Sequence[tools_.Tool] | None = None,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: params_.InferenceRequestParams | None = None,
+) -> AsyncGenerator[events.Event]: ...
+```
+
+```python signature=ai.providers.Provider.generate
+async def generate(
+    self,
+    model: model_.Model,
+    messages: list[messages_.Message],
+    *,
+    tools: Sequence[tools_.Tool] | None = None,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: params_.InferenceRequestParams | None = None,
+) -> messages_.Message: ...
+```
+
+```python signature=ai.providers.Provider.decide
+async def decide(
+    self,
+    model: model_.Model,
+    state: decisions.DecisionInput,
+    questions: Mapping[
+        str,
+        decisions.ChoiceQuestion
+        | decisions.ScoreQuestion
+        | decisions.PredicateQuestion,
+    ],
+    *,
+    params: decisions.DecideParams,
+) -> items.Item[dict[str, Any]]: ...
+```
+
+```python signature=ai.providers.Provider.generate_image
+async def generate_image(
+    self,
+    model: model_.Model,
+    prompt: images.ImagePrompt,
+    *,
+    params: images.ImageParams,
+) -> items.Item[list[messages_.FilePart]]: ...
+```
+
+```python signature=ai.providers.Provider.generate_video
+async def generate_video(
+    self,
+    model: model_.Model,
+    prompt: videos.VideoPrompt,
+    *,
+    params: videos.VideoParams,
+) -> items.Item[list[messages_.FilePart]]: ...
+```
+
+```python signature=ai.providers.Provider.generate_audio
+async def generate_audio(
+    self,
+    model: model_.Model,
+    prompt: audio.AudioPrompt,
+    *,
+    params: audio.AudioParams,
+) -> items.Item[list[messages_.FilePart]]: ...
+```
+
+```python signature=ai.providers.Provider.embed
+async def embed(
+    self,
+    model: model_.Model,
+    values: list[str],
+    *,
+    params: embeddings.EmbedParams,
+) -> items.Item[list[list[float]]]: ...
+```
+
+```python signature=ai.providers.Provider.transcribe
+async def transcribe(
+    self,
+    model: model_.Model,
+    audio: messages_.FilePart | bytes,
+    *,
+    params: transcriptions.TranscribeParams,
+) -> items.Item[transcriptions.Transcription]: ...
+```
+
+```python signature=ai.providers.Provider.rerank
+async def rerank(
+    self,
+    model: model_.Model,
+    documents: list[str] | list[dict[str, Any]],
+    query: str,
+    *,
+    params: reranking.RerankParams,
+) -> items.Item[list[reranking.RankedDocument]]: ...
+```
+
+```python signature=ai.providers.Provider.probe
+async def probe(self, model: model_.Model) -> None: ...
+```
+
+```python signature=ai.providers.Provider.from_id
+@classmethod
+def from_id(
+    cls,
+    known_id: str,
+    *,
+    model_provider_config: modelsdotdev.ModelProviderConfig | None = None,
+    base_url: str | None = None,
+    api_key: str | None = None,
+    headers: Mapping[str, str] | None = None,
+    env: Mapping[str, str] | None = None,
+    client: Any | None = None,
+    protocol: ProviderProtocol[Any] | None = None,
+) -> Provider[Any]: ...
+```
+
+```python signature=ai.providers.Provider.from_modelsdev_provider
+@classmethod
+def from_modelsdev_provider(
+    cls,
+    provider: modelsdotdev.Provider,
+    *,
+    model_provider_config: modelsdotdev.ModelProviderConfig | None = None,
+    base_url: str | None = None,
+    api_key: str | None = None,
+    headers: Mapping[str, str] | None = None,
+    env: Mapping[str, str] | None = None,
+    client: Any | None = None,
+    protocol: ProviderProtocol[Any] | None = None,
+) -> Provider[Any]: ...
+```
+
+## Protocol methods
+
+Implement only supported operations. Every base operation below raises `NotImplementedError`.
+Direct `Provider.generate()` does not fall back. `ai.generate` can use the streaming path when buffered generation is unsupported.
+Providers emit events. Providers do not execute Python tools. `ai.Agent` resolves and executes Python tool calls.
+
+```python signature=ai.providers.ProviderProtocol.stream
+def stream(
+    self,
+    client: ClientT,
+    model: model_.Model,
+    messages: list[messages_.Message],
+    *,
+    tools: Sequence[tools_.Tool] | None = None,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: params_.InferenceRequestParams | None = None,
+    provider: str,
+) -> AsyncGenerator[events.Event]: ...
+```
+
+```python signature=ai.providers.ProviderProtocol.generate
+async def generate(
+    self,
+    client: ClientT,
+    model: model_.Model,
+    messages: list[messages_.Message],
+    *,
+    tools: Sequence[tools_.Tool] | None = None,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: params_.InferenceRequestParams | None = None,
+    provider: str,
+) -> messages_.Message: ...
+```
+
+```python signature=ai.providers.ProviderProtocol.decide
+async def decide(
+    self,
+    client: ClientT,
+    model: model_.Model,
+    state: decisions.DecisionInput,
+    questions: Mapping[
+        str,
+        decisions.ChoiceQuestion
+        | decisions.ScoreQuestion
+        | decisions.PredicateQuestion,
+    ],
+    *,
+    params: decisions.DecideParams,
+    provider: str,
+) -> items.Item[dict[str, Any]]: ...
+```
+
+```python signature=ai.providers.ProviderProtocol.generate_image
+async def generate_image(
+    self,
+    client: ClientT,
+    model: model_.Model,
+    prompt: images.ImagePrompt,
+    *,
+    params: images.ImageParams,
+    provider: str,
+) -> items.Item[list[messages_.FilePart]]: ...
+```
+
+```python signature=ai.providers.ProviderProtocol.generate_video
+async def generate_video(
+    self,
+    client: ClientT,
+    model: model_.Model,
+    prompt: videos.VideoPrompt,
+    *,
+    params: videos.VideoParams,
+    provider: str,
+) -> items.Item[list[messages_.FilePart]]: ...
+```
+
+```python signature=ai.providers.ProviderProtocol.generate_audio
+async def generate_audio(
+    self,
+    client: ClientT,
+    model: model_.Model,
+    prompt: audio.AudioPrompt,
+    *,
+    params: audio.AudioParams,
+    provider: str,
+) -> items.Item[list[messages_.FilePart]]: ...
+```
+
+```python signature=ai.providers.ProviderProtocol.embed
+async def embed(
+    self,
+    client: ClientT,
+    model: model_.Model,
+    values: list[str],
+    *,
+    params: embeddings.EmbedParams,
+    provider: str,
+) -> items.Item[list[list[float]]]: ...
+```
+
+```python signature=ai.providers.ProviderProtocol.transcribe
+async def transcribe(
+    self,
+    client: ClientT,
+    model: model_.Model,
+    audio: messages_.FilePart | bytes,
+    *,
+    params: transcriptions.TranscribeParams,
+    provider: str,
+) -> items.Item[transcriptions.Transcription]: ...
+```
+
+```python signature=ai.providers.ProviderProtocol.rerank
+async def rerank(
+    self,
+    client: ClientT,
+    model: model_.Model,
+    documents: list[str] | list[dict[str, Any]],
+    query: str,
+    *,
+    params: reranking.RerankParams,
+    provider: str,
+) -> items.Item[list[reranking.RankedDocument]]: ...
+```
+
+Normalize `StreamEnd.finish_reason` to `stop`, `length`, `content_filter`, `tool_call`, `error`, or `other`.
+Keep native values in `provider_metadata`. Set `response_id` and `response_model` when available.
+Emit `ToolStart`, `ToolDelta`, and `ToolEnd` for Python tool requests.
+The stream collector fills the aggregated `ToolEnd.tool_call`.
+Emit `BuiltinToolStart`, `BuiltinToolDelta`, `BuiltinToolEnd`, and `BuiltinToolResult` for upstream-executed tools.
+See [events](/docs/reference/events) for exact event schemas.
+
+### Minimal custom adapter
+
+The example makes no HTTP requests. The protocol emits one text block and has no tool support.
+The example ignores message content and `params`. The provider does not implement listing, probing, or factory construction.
+A production adapter must translate supported inputs and options, or reject unsupported values explicitly.
+
+```python test
+import asyncio
+from typing import Any, Literal
+
+import ai
+
+
+class ReferenceProtocol(ai.ProviderProtocol[Any]):
+    protocol_class_id: Literal["docs_reference_protocol"] = "docs_reference_protocol"
+
+    async def stream(self, client, model, messages, *, tools=None,
+                     output_type=None, params=None, provider):
+        if tools or output_type is not None:
+            raise NotImplementedError("Tools and structured output are unsupported")
+        yield ai.events.StreamStart()
+        yield ai.events.TextStart(block_id="text")
+        yield ai.events.TextDelta(block_id="text", chunk="Hello")
+        yield ai.events.TextEnd(block_id="text")
+        yield ai.events.StreamEnd(finish_reason="stop")
+
+
+class ReferenceProvider(ai.Provider[Any]):
+    provider_class_id: Literal["docs_reference_provider"] = "docs_reference_provider"
+    name: str = "reference"
+    default_base_url: str = "https://example.invalid"
+
+    def default_protocol(self):
+        return ReferenceProtocol()
+
+
+async def main():
+    provider = ReferenceProvider()
+    provider._set_client(object())
+    model = ai.Model(id="reference", provider=provider)
+    events = [event async for event in provider.stream(model, [])]
+    assert any(isinstance(event, ai.events.TextDelta) for event in events)
+    restored = ai.Provider.model_validate(provider.model_dump(mode="json"))
+    assert isinstance(restored, ReferenceProvider)
+
+
+asyncio.run(main())
+```
+
+## History integrity
+
+`ai.stream` and `ai.generate` pass history through without repair.
+Provider implementations choose whether to call `history_utils` before wire conversion.
+Each fix returns a new list and issues. Unchanged message objects can be shared with the input.
+No utility mutates the input history.
+
+```python schema=ai.providers.history_utils.Issue
+class Issue(pydantic.BaseModel):
+    kind: IssueKind
+    message_id: str
+```
+
+`IssueKind` accepts `internal-message`, `internal-part`, `invalid-tool-args`, `orphaned-tool-call`,
+`orphaned-tool-result`, `duplicate-tool-call`, and `duplicate-tool-result`.
+`IntegrityError` subclasses `ValueError` and stores `issues: list[Issue]` on the exception.
+
+```python signature=ai.providers.history_utils.drop_internal
+def drop_internal(
+    messages: list[messages_.Message],
+) -> tuple[list[messages_.Message], list[Issue]]: ...
+```
+
+```python signature=ai.providers.history_utils.fix_tool_args
+def fix_tool_args(
+    messages: list[messages_.Message],
+) -> tuple[list[messages_.Message], list[Issue]]: ...
+```
+
+```python signature=ai.providers.history_utils.check_tool_ids
+def check_tool_ids(messages: list[messages_.Message]) -> list[Issue]: ...
+```
+
+```python signature=ai.providers.history_utils.close_orphaned_tool_calls
+def close_orphaned_tool_calls(
+    messages: list[messages_.Message],
+) -> tuple[list[messages_.Message], list[Issue]]: ...
+```
+
+```python signature=ai.providers.history_utils.inspect
+def inspect(messages: list[messages_.Message]) -> list[Issue]: ...
+```
+
+```python signature=ai.providers.history_utils.validate
+def validate(messages: list[messages_.Message]) -> None: ...
+```
+
+```python signature=ai.providers.history_utils.repair
+def repair(messages: list[messages_.Message]) -> list[messages_.Message]: ...
+```
+
+```python signature=ai.providers.history_utils.IntegrityError.__init__
+def __init__(self, issues: list[Issue]) -> None: ...
+```
+
+| Function | Input handling | Observable result |
+| --- | --- | --- |
+| `drop_internal` | Drops internal-role messages and non-model parts, including hooks | Drops messages left without parts |
+| `fix_tool_args` | Parses tool arguments with `json.loads` | Replaces invalid JSON or invalid input types with `"{}"`; valid JSON need not be an object |
+| `check_tool_ids` | Checks duplicate call IDs, duplicate result IDs, and orphaned results | Returns fatal issues without repairing |
+| `close_orphaned_tool_calls` | Finds calls without results | Inserts a tool message before an interrupting user/assistant message, or at history end |
+| `inspect` | Applies repair analysis without mutation | Returns issues; skips orphan-call analysis when tool IDs are invalid |
+| `validate` | Calls `inspect` | Returns `None` or raises `IntegrityError` for any issue |
+| `repair` | Drops internal data, fixes arguments, checks IDs, closes orphan calls | Returns a new list; logs one warning containing all repair issues |
+
+Synthetic results preserve the call ID and tool name. The result is `"Tool result not available"` with `result_kind="error"`.
+Fatal ID issues stop `repair` before orphan closure and before the repair warning.
+The exception contains fatal ID issues, not preceding repair issues.
+
+```python test
+import ai
 from ai.providers import history_utils
 
-
+messages = [ai.user_message("Hello")]
 repaired = history_utils.repair(messages)
+assert repaired == messages and repaired is not messages
+assert history_utils.inspect(messages) == []
+assert history_utils.validate(messages) is None
+issue = history_utils.Issue(kind="internal-message", message_id="message-1")
+error = history_utils.IntegrityError([issue])
+assert error.issues == [issue]
 ```
 
-`repair` strips internal messages, removes non-model parts, replaces
-invalid tool args with `{}`, and inserts error results for missing tool
-calls, logging a warning for every fix. It raises `IntegrityError` on
-duplicate tool ids and orphaned tool results — those have no safe
-automatic fix. The individual fix functions (`drop_internal`,
-`fix_tool_args`, `close_orphaned_tool_calls`) each return a new message
-list plus the issues they fixed — use them when a provider needs
-different choices or the issues themselves — and `check_tool_ids`
-detects the unfixable issues without raising.
+## Failures and exceptions
 
-Validate a history yourself when you want issues to raise instead of
-being repaired.
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `TypeError` | Direct construction of `Provider` or `ProviderProtocol` | Propagates | No instance created |
+| `pydantic.ValidationError` | Invalid fields or missing/unknown restoration discriminator | Propagates | No restored instance returned |
+| `RuntimeError` | Duplicate provider handle or class ID at class creation | Propagates | Class definition fails; earlier registrations can remain |
+| `ValueError` | Unknown models.dev provider ID in `from_id` | Propagates | No provider returned |
+| `UnsupportedProviderError` | Known models.dev ID has no registered adapter | Propagates | No provider returned |
+| `RuntimeError` | Base `client` read before initialization, or missing default protocol | Propagates | No request sent |
+| `NotImplementedError` | Unimplemented provider hook or protocol operation | Propagates from direct calls | No result returned |
+| `IntegrityError` | `validate` finds any issue, or `repair` finds fatal ID issues | Propagates | Input unchanged; no repaired history returned |
 
-```python
-history_utils.validate(messages)  # raises IntegrityError on any issue
-issues = history_utils.inspect(messages)  # or just report them
-```
+## Limits and non-guarantees
 
-APIs:
-
-- `repair`
-- `drop_internal`
-- `fix_tool_args`
-- `close_orphaned_tool_calls`
-- `check_tool_ids`
-- `inspect`
-- `validate`
-- `Issue`
-- `IntegrityError`
+- Registries are process-local. Serialized configuration does not import extension classes or restore clients.
+- Frozen configuration does not freeze the underlying upstream client or prevent client-side state changes.
+- Provider availability, model capability, and remote authentication are not guaranteed by class registration or `is_configured()`.
+- A protocol supporting `stream` need not support dedicated image, video, audio, embedding, transcription, reranking, or decision operations.
+- History repair can discard internal content and replace invalid arguments. Use `validate` first when silent repair is unacceptable.
+- History integrity checks do not validate tool argument schemas or verify upstream acceptance.

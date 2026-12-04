@@ -1,53 +1,91 @@
 ---
 title: "ai.providers.anthropic"
-description: Reference for Anthropic-compatible provider APIs.
+description: Reference for Anthropic-compatible providers and protocols.
 type: reference
-summary: Reference for ai.providers.anthropic.
+summary: Anthropic-compatible configuration, parameters, files, beta headers, and failures.
 ---
 
-`ai.providers.anthropic` contains the Anthropic-compatible provider, protocol,
-and provider-executed tools.
+Import path: `ai.providers.anthropic`. Stability: stable. Install `ai[anthropic]`; the upstream SDK loads lazily.
 
-```python
-provider = ai.get_provider("anthropic")
-model = ai.Model(id="claude-sonnet-4-6", provider=provider)
+## `AnthropicCompatibleProvider`
+
+```python schema=ai.providers.anthropic.AnthropicCompatibleProvider
+class AnthropicCompatibleProvider:
+    provider_class_id: Literal["anthropic-compatible"] = "anthropic-compatible"
+    name: str
+    default_base_url: str
+    protocol_override: ProviderProtocol[Any] | None = None
+    api_key_value: str | None = None
+    api_key_env: str | None = None
+    base_url_env: str | None = None
+    config_envs: tuple[str, ...] = ()
+    headers: Mapping[str, str] = Field(default_factory=dict)
+    env: Mapping[str, str] = Field(default_factory=dict)
+    anthropic_version: str = "2023-06-01"
 ```
 
-The optional upstream Anthropic SDK loads lazily when the provider creates or
-uses an SDK client.
+- The canonical provider defaults to `https://api.anthropic.com`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, and API version `2023-06-01`.
+- An explicit `base_url` passed to `get_provider` disables the canonical base URL environment override. Compatible provider IDs use their models.dev configuration.
+- A supplied SDK client counts as configured. Otherwise `is_configured()` requires an API key and the configured environment values.
+- `list_models()` returns sorted IDs. `probe(model)` checks configuration, then retrieves the model.
 
-## AnthropicCompatibleProvider
+See [base configuration rules](/docs/reference/ai.providers#configuration-schemas) for credential, environment, and URL resolution.
 
-`AnthropicCompatibleProvider` implements `Provider` for Anthropic-compatible
-APIs.
+`aclose()` closes a provider-created client only when the provider also owns the HTTP client. A supplied SDK client or HTTP client remains caller-owned. Close caller-owned clients yourself.
 
-Default configuration for the `anthropic` provider uses:
+## `AnthropicMessagesProtocol`
 
-- `ANTHROPIC_API_KEY`
-- `ANTHROPIC_BASE_URL`
+Import path: `ai.providers.anthropic.AnthropicMessagesProtocol`. Stability: stable.
 
-Pass `base_url`, `api_key`, or a custom client through `get_provider` when you
-need explicit configuration.
-
-```python
-provider = ai.get_provider(
-    "anthropic",
-    base_url="https://anthropic.example.com",
-)
-model = ai.Model(id="claude-sonnet-4-6", provider=provider)
+```python schema=ai.providers.anthropic.AnthropicMessagesProtocol
+class AnthropicMessagesProtocol:
+    protocol_class_id: Literal["anthropic_messages"] = "anthropic_messages"
 ```
 
-The provider supports model listing, probing, streaming, provider-executed
-tools, and custom Anthropic-compatible clients.
+The default protocol supports these operations:
 
-## AnthropicMessagesProtocol
+| Operation | Anthropic Messages |
+| --- | --- |
+| `stream` | Implemented |
+| `decide` | Unsupported |
+| Direct protocol `generate` and other inherited operations | Unsupported |
 
-`AnthropicMessagesProtocol` translates SDK messages and params to the
-Anthropic Messages API wire format.
+Unsupported protocol methods raise `NotImplementedError`. `ai.generate` can fall back to streaming; direct protocol `generate` does not. [Provider tools](/docs/reference/ai.providers/anthropic/tools) use Anthropic IDs.
 
-The provider uses this protocol by default. Use it directly only when you need
-a protocol override.
+### Request parameters
 
-## Tools
+- `params` must be `InferenceRequestParams` or `None`, not a raw dictionary.
+- `seed` values `DEFAULT`, `None`, `RANDOM`, and `-1` are omitted. Other integer values raise `ValueError`.
+- `min_p`, `repetition_penalty`, `frequency_penalty`, `presence_penalty`, and `consideration_window` raise `ValueError` when the value is neither `DEFAULT` nor `None`.
+- `top_k=None` raises `ValueError`. A non-default integer `top_k` is forwarded.
+- A tool selection subset must contain one named tool with mode `auto` or `required`. Other subsets raise `ValueError`.
+- `tool_calling.max_tool_calls` raises when the value is neither `DEFAULT` nor `None`. A parallel-tool setting with tool choice `none` raises.
+- Non-null `output.include` or `cache.key` raises. `output.text_verbosity` raises when the value is neither `DEFAULT` nor `None`.
+- `output.max_tokens` defaults to 8192 when not supplied.
+- `reasoning.effort=None` disables thinking. `output.reasoning_summary=None` omits display without disabling thinking, unless thinking is already disabled.
+- Context compaction adds beta headers. Direct `extra_body` is forwarded to the SDK; the adapter does not unpack nested gateway `providerOptions`.
 
-Provider-executed Anthropic tools are documented on the child `tools` page.
+The adapter collects beta values for configured provider tools and joins distinct values in sorted order. If request `extra_headers` already has `anthropic-beta`, ignoring case, the adapter preserves that value and does not merge automatic values.
+
+Compaction adds its beta header first, so automatic tool beta values are not merged into that header either. The [tool reference](/docs/reference/ai.providers/anthropic/tools) lists `BETA_HEADERS`.
+
+### Files and history
+
+`FilePart` supports images, PDF, and `text/plain`; other media raise `ValueError`. A text URL becomes a URL document block. The adapter combines system text and merges consecutive equal roles. Reasoning history is preserved only with an Anthropic signature. See [history repair](/docs/reference/ai.providers).
+
+## Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `InstallationError` | Optional upstream SDK is missing | SDK reports the install extra | No SDK client or request is created. |
+| `ProviderNotConfiguredError` | `probe` has no required configuration | Raised by provider | No probe request is sent. |
+| Provider errors | Upstream SDK timeout, connection, validation, or HTTP error | Mapped to SDK provider errors | Operation fails; remote side effects are not rolled back. |
+| `ValueError`, `TypeError`, `NotImplementedError` | Local conversion or unsupported operation | Propagated without SDK error mapping | Operation fails; a request may not have been sent. |
+
+See [errors](/docs/reference/errors) for the error hierarchy. HTTP 404 maps to model-not-found when a model ID is available.
+
+## Limits and non-guarantees
+
+- API compatibility, model features, and remote tool execution depend on the upstream service.
+- Usage input tokens include cache-read tokens; cache-write tokens are reported separately.
+- Unmapped stop reasons become finish reason `other` and are retained in `provider_metadata["anthropic"]["stop_reason"]`.

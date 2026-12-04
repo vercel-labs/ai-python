@@ -2,23 +2,155 @@
 title: "tools"
 description: Reference for Anthropic provider-executed tools.
 type: reference
-summary: Reference for Anthropic provider tool helpers.
+summary: Signatures, option schemas, and beta headers for Anthropic provider tools.
 ---
 
-Anthropic tool helpers create provider-executed `ai.Tool` declarations.
+Import path: `ai.providers.anthropic.tools`. Stability: stable. Each factory returns a `Tool` with `kind="provider"`; no local Python handler executes the tool. The protocol and upstream service must support the tool.
 
-## Tools
+For beta header selection and overrides, see the [Anthropic provider reference](/docs/reference/ai.providers/anthropic).
 
-- `web_search`
-- `web_fetch`
-- `code_execution`
-- `computer_use`
-- `text_editor`
-- `bash`
-- `memory`
+## Failures and exceptions
 
-## Option models and constants
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `ValueError` | Both domain lists are nonempty in `web_search` or `web_fetch` | Raised by the factory | No tool is returned. |
+| `ValidationError` | An option model has invalid fields | Pydantic raises | No option model is returned. |
 
-- `UserLocation`
-- `Citations`
-- `BETA_HEADERS`
+## Limits and non-guarantees
+
+- Factory construction does not check upstream model support or execute a request.
+- `None` options are omitted from tool arguments. Option models are frozen and accept field names and camel-case aliases.
+- `web_fetch` converts a boolean `citations` to `Citations(enabled=...)`. Empty domain lists do not trigger the domain conflict check.
+- `computer_use` returns the name `computer`; `text_editor` returns `str_replace_based_edit_tool`.
+
+Factory IDs are `anthropic.web_search_20260209`, `anthropic.web_fetch_20260209`, `anthropic.code_execution_20260120`, `anthropic.computer_20251124`, `anthropic.text_editor_20250728`, `anthropic.bash_20250124`, and `anthropic.memory_20250818`, in the order below.
+
+## Factories
+
+### `web_search`
+
+```python signature=ai.providers.anthropic.tools.web_search
+def web_search(
+    *,
+    max_uses: int | None = None,
+    allowed_domains: list[str] | None = None,
+    blocked_domains: list[str] | None = None,
+    user_location: UserLocation | None = None,
+) -> types.tools.Tool:
+    ...
+```
+
+### `web_fetch`
+
+```python signature=ai.providers.anthropic.tools.web_fetch
+def web_fetch(
+    *,
+    max_uses: int | None = None,
+    allowed_domains: list[str] | None = None,
+    blocked_domains: list[str] | None = None,
+    citations: Citations | bool | None = None,
+    max_content_tokens: int | None = None,
+) -> types.tools.Tool:
+    ...
+```
+
+### `code_execution`
+
+```python signature=ai.providers.anthropic.tools.code_execution
+def code_execution() -> types.tools.Tool:
+    ...
+```
+
+### `computer_use`
+
+```python signature=ai.providers.anthropic.tools.computer_use
+def computer_use(
+    *,
+    display_width_px: int,
+    display_height_px: int,
+    display_number: int | None = None,
+    enable_zoom: bool | None = None,
+) -> types.tools.Tool:
+    ...
+```
+
+### `text_editor`
+
+```python signature=ai.providers.anthropic.tools.text_editor
+def text_editor(*, max_characters: int | None = None) -> types.tools.Tool:
+    ...
+```
+
+### `bash`
+
+```python signature=ai.providers.anthropic.tools.bash
+def bash() -> types.tools.Tool:
+    ...
+```
+
+### `memory`
+
+```python signature=ai.providers.anthropic.tools.memory
+def memory() -> types.tools.Tool:
+    ...
+```
+
+## Option models
+
+### `UserLocation`
+
+```python schema=ai.providers.anthropic.tools.UserLocation
+class UserLocation:
+    type: Literal['approximate'] = 'approximate'
+    city: str | None = None
+    region: str | None = None
+    country: str | None = None
+    timezone: str | None = None
+```
+
+### `Citations`
+
+```python schema=ai.providers.anthropic.tools.Citations
+class Citations:
+    enabled: bool
+```
+
+## `BETA_HEADERS`
+
+`ai.providers.anthropic.tools.BETA_HEADERS` is a stable `dict[str, str]`:
+
+| Tool ID | Header value |
+| --- | --- |
+| `anthropic.web_search_20260209` | `code-execution-web-tools-2026-02-09` |
+| `anthropic.web_fetch_20260209` | `code-execution-web-tools-2026-02-09` |
+| `anthropic.computer_20251124` | `computer-use-2025-11-24` |
+| `anthropic.bash_20250124` | `computer-use-2025-01-24` |
+| `anthropic.memory_20250818` | `context-management-2025-06-27` |
+
+Failures and exceptions: None for reading the dictionary.
+
+Limits and non-guarantees:
+
+- The dictionary is mutable. An explicit `anthropic-beta` header or the earlier compaction beta header prevents automatic tool beta values from being added.
+
+## Example
+
+```python test
+from ai.providers.anthropic import tools
+
+search = tools.web_search(max_uses=5, allowed_domains=["example.com"])
+fetch = tools.web_fetch(citations=True, max_content_tokens=1000)
+assert search.kind == "provider"
+assert fetch.tool_config.args["citations"] == {"enabled": True}
+```
+
+```python
+# Illustrative (requires credentials)
+import ai
+from ai.providers.anthropic import tools
+
+model = ai.get_model("anthropic:claude-sonnet-4-6")
+async with ai.stream(model, [ai.user_message("Search for example.com")], tools=[tools.web_search(max_uses=5)]) as stream:
+    async for event in stream:
+        print(event)
+```
