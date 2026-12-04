@@ -1,6 +1,8 @@
 ---
 title: "Durable agents"
 description: Agent loop primitives for durable execution.
+type: reference
+summary: "Use durable agent and streamer primitives with a caller-supplied execution environment."
 ---
 
 `ai.durable.DurableAgent` and `ai.durable.Streamer` are stable. Import them
@@ -11,7 +13,11 @@ caller supplies a streamer and a durable execution environment. See the
 ## Streamer
 
 ```python signature=ai.durable.Streamer.__call__
-def __call__(self, *, context: agents.Context) -> contextlib.AbstractAsyncContextManager[AsyncGenerator[events.AgentEvent]]: ...
+def __call__(
+    self, *, context: ai.agents.Context
+) -> contextlib.AbstractAsyncContextManager[
+    AsyncGenerator[ai.events.AgentEvent]
+]: ...
 ```
 
 A `Streamer` accepts the live `Context` by keyword and returns an async
@@ -22,11 +28,19 @@ history updates. The streamer must supply a coherent event sequence.
 ## DurableAgent
 
 ```python signature=ai.durable.DurableAgent.__init__
-def __init__(self, *, tools: Sequence[agents.AgentTool | agents.Tool] | None = None, streamer: Streamer, eager_tools: Collection[str] = ()) -> None: ...
+def __init__(
+    self,
+    *,
+    tools: Sequence[ai.agents.AgentTool | ai.agents.Tool] | None = None,
+    streamer: ai.durable.Streamer,
+    eager_tools: Collection[str] = (),
+) -> None: ...
 ```
 
 ```python signature=ai.durable.DurableAgent.loop
-async def loop(self, context: agents.Context) -> AsyncGenerator[events.AgentEvent]: ...
+async def loop(
+    self, context: ai.agents.Context
+) -> AsyncGenerator[ai.events.AgentEvent]: ...
 ```
 
 `DurableAgent` inherits `Agent.run`, tool registration, and replay processing.
@@ -47,8 +61,8 @@ streamer events.
 
 Eager calls can begin before the final message identifies which calls survive.
 Discard cannot reverse side effects. A consumer must not assume that a discarded
-call never executed. The final message's calls are resolved at `StreamEnd` but
-are not scheduled there; scheduling depends on `ToolEnd` events.
+call never executed. The loop does not schedule calls at `StreamEnd`; scheduling
+requires `ToolEnd` events.
 
 ## Failures and exceptions
 

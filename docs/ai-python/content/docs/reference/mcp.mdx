@@ -5,7 +5,7 @@ type: reference
 summary: Reference for ai.mcp.
 ---
 
-Import `get_stdio_tools`, `get_http_tools`, and `close_connections` from `ai.mcp`. Stability: `stable`. Install the MCP extra before use:
+After `import ai`, access `get_stdio_tools`, `get_http_tools`, and `close_connections` as attributes of `ai.mcp`. Alternatively, import the helpers from `ai.agents.mcp`. `ai.mcp` is an attribute of `ai`, not an importable submodule; `import ai.mcp` and `from ai.mcp import ...` raise `ModuleNotFoundError`. Stability: `stable`. Install the MCP extra before use:
 
 ```bash
 uv add "ai[mcp]"
@@ -22,7 +22,7 @@ async def get_stdio_tools(
     env: dict[str, str] | None = None,
     cwd: str | None = None,
     tool_prefix: str | None = None,
-) -> list[AgentTool]: ...
+) -> list[ai.AgentTool]: ...
 ```
 
 The helper discovers tools from a subprocess. `env` and `cwd` configure the subprocess. A nonempty `tool_prefix` changes each exposed name to `{tool_prefix}_{server_name}`. Calls still use the original server name.
@@ -35,7 +35,7 @@ async def get_http_tools(
     *,
     headers: dict[str, str] | None = None,
     tool_prefix: str | None = None,
-) -> list[AgentTool]: ...
+) -> list[ai.AgentTool]: ...
 ```
 
 The helper discovers tools over Streamable HTTP. `headers` configures the HTTP client. Prefixing follows the same rule as `get_stdio_tools`.

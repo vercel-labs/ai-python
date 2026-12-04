@@ -1,6 +1,8 @@
 ---
 title: "get_model"
 description: Resolve a model ID and provider.
+type: reference
+summary: "Resolve model IDs and provider configuration, including defaults and failures."
 ---
 
 `ai.get_model` is stable. Import with `from ai import get_model`.
@@ -9,13 +11,13 @@ description: Resolve a model ID and provider.
 def get_model(
     model_id: str | None = None,
     *,
-    protocol: base.ProviderProtocol[Any] | None = None,
-) -> Model: ...
+    protocol: ai.ProviderProtocol[Any] | None = None,
+) -> ai.Model: ...
 ```
 
 ## Input and result
 
-If `model_id` is `None`, the function reads `AI_SDK_DEFAULT_MODEL`. An unset or empty value fails. An explicitly empty string also fails. If the ID contains no colon, the function prefixes `gateway:`. Thus `openai/gpt-5` is a Gateway model ID, while `openai:gpt-5` selects the OpenAI provider. `gateway` and `ai-gateway` are canonicalized to `vercel` before metadata lookup and parsing. Parsing uses `modelsdotdev.parse_model_id`.
+If `model_id` is `None`, the function reads `AI_SDK_DEFAULT_MODEL`. An unset or empty environment value or an explicitly empty `model_id` raises `ai.ConfigurationError`. If the ID contains no colon, the function prefixes `gateway:`. Thus `openai/gpt-5` is a Gateway model ID, while `openai:gpt-5` selects the OpenAI provider. `gateway` and `ai-gateway` are canonicalized to `vercel` before metadata lookup and parsing. Parsing uses `modelsdotdev.parse_model_id`.
 
 The function looks up model metadata and passes any model-specific provider configuration to `Provider.from_id`. The returned `ai.Model` contains the parsed provider model ID, a new provider, and the optional model-level `protocol` override. Model-level protocol selection takes precedence over the provider protocol. See [models](/docs/reference/ai/models).
 

@@ -5,7 +5,7 @@ type: reference
 summary: Reference for ai.tools.
 ---
 
-Import `Tool`, `ToolSpec`, `ToolConfig`, and `ToolApproval` from `ai.tools`. `Tool` is also exported as `ai.Tool`. Stability: `stable`. These Pydantic models describe tools and approvals. They do not themselves execute a function.
+Access `Tool`, `ToolSpec`, `ToolConfig`, and `ToolApproval` through `ai.tools` after `import ai`, or import from `ai.types.tools`. `ai.tools` is a namespace attribute, not an importable submodule. `Tool` is also exported as `ai.Tool`. Stability: `stable`. These Pydantic models describe tools and approvals. They do not themselves execute a function.
 
 ## Tool
 
@@ -13,8 +13,8 @@ Import `Tool`, `ToolSpec`, `ToolConfig`, and `ToolApproval` from `ai.tools`. `To
 class Tool(pydantic.BaseModel):
     kind: Literal["function", "provider"]
     name: str
-    spec: ai.types.tools.ToolSpec | None = None
-    tool_config: ai.types.tools.ToolConfig | None = None
+    spec: ai.tools.ToolSpec | None = None
+    tool_config: ai.tools.ToolConfig | None = None
     require_approval: bool = False
 ```
 
@@ -35,7 +35,7 @@ class ToolSpec(pydantic.BaseModel):
 ```python schema=ai.tools.ToolConfig
 class ToolConfig(pydantic.BaseModel):
     id: str | None = None
-    args: dict[str, Any] = Field(default_factory=dict)
+    args: dict[str, Any] = pydantic.Field(default_factory=dict)
 ```
 
 `id` defaults to `None`, but `Tool(kind="provider", ...)` requires a non-`None` ID. `args` defaults to a new empty dictionary and holds provider wire arguments as snake_case data. Provider-specific factories live under `ai.providers.openai.tools`, `ai.providers.anthropic.tools`, and `ai.providers.ai_gateway.tools`.

@@ -1,20 +1,42 @@
 ---
 title: "generate"
 description: Generate a buffered language-model response.
+type: reference
+summary: "Generate buffered model responses with ai.generate and note its deprecated alias."
 ---
 
 `ai.generate` is stable. Import with `from ai import generate`. `ai.experimental_generate` is a deprecated alias; use `ai.generate`. Accessing the alias emits `DeprecationWarning`.
 
 ```python signature=ai.generate
+@overload
 async def generate(
-    model: model_.ModelLike | None = None,
-    messages: list[types.messages.Message] | None = None,
     *,
-    context: StreamContext | None = None,
-    tools: Sequence[types.tools.Tool] | None = None,
+    context: ai.models.core.api.StreamContext,
     output_type: type[pydantic.BaseModel] | None = None,
-    params: params_.InferenceRequestParams | None = None,
-) -> types.messages.Message: ...
+    params: ai.InferenceRequestParams | None = None,
+) -> ai.messages.Message: ...
+
+
+@overload
+async def generate(
+    model: ai.models.ModelLike,
+    messages: list[ai.messages.Message],
+    *,
+    tools: Sequence[ai.Tool] | None = None,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: ai.InferenceRequestParams | None = None,
+) -> ai.messages.Message: ...
+
+
+async def generate(
+    model: ai.models.ModelLike | None = None,
+    messages: list[ai.messages.Message] | None = None,
+    *,
+    context: ai.models.core.api.StreamContext | None = None,
+    tools: Sequence[ai.Tool] | None = None,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: ai.InferenceRequestParams | None = None,
+) -> ai.messages.Message: ...
 ```
 
 ## Input and result

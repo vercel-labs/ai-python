@@ -10,15 +10,53 @@ Import `stream` and `Stream` from `ai`. Stability: `stable`.
 ## Function
 
 ```python signature=ai.stream
+@overload
 def stream(
-    model: model_.ModelLike | None = None,
-    messages: list[types.messages.Message] | None = None,
     *,
-    context: StreamContext | None = None,
-    tools: Sequence[types.tools.Tool] | None = None,
+    context: ai.models.core.api.StreamContext,
+    params: ai.InferenceRequestParams | None = None,
+) -> AbstractAsyncContextManager[ai.Stream[str]]: ...
+
+
+@overload
+def stream[T: pydantic.BaseModel](
+    *,
+    context: ai.models.core.api.StreamContext,
+    output_type: type[T],
+    params: ai.InferenceRequestParams | None = None,
+) -> AbstractAsyncContextManager[ai.Stream[T]]: ...
+
+
+@overload
+def stream(
+    model: ai.models.ModelLike,
+    messages: list[ai.messages.Message],
+    *,
+    tools: Sequence[ai.Tool] | None = None,
+    params: ai.InferenceRequestParams | None = None,
+) -> AbstractAsyncContextManager[ai.Stream[str]]: ...
+
+
+@overload
+def stream[T: pydantic.BaseModel](
+    model: ai.models.ModelLike,
+    messages: list[ai.messages.Message],
+    *,
+    tools: Sequence[ai.Tool] | None = None,
+    output_type: type[T],
+    params: ai.InferenceRequestParams | None = None,
+) -> AbstractAsyncContextManager[ai.Stream[T]]: ...
+
+
+def stream(
+    model: ai.models.ModelLike | None = None,
+    messages: list[ai.messages.Message] | None = None,
+    *,
+    context: ai.models.core.api.StreamContext | None = None,
+    tools: Sequence[ai.Tool] | None = None,
     output_type: type[pydantic.BaseModel] | None = None,
-    params: params_.InferenceRequestParams | None = None,
-) -> AbstractAsyncContextManager[Stream[Any]]: ...
+    params: ai.InferenceRequestParams | None = None,
+) -> AbstractAsyncContextManager[ai.Stream[Any]]: ...
 ```
 
 Pass `model` and `messages`, or pass `context`. `model` supports the `ModelLike` protocol, not only `ai.Model`; see [models](/docs/reference/ai/models). With `context`, non-`None` `model`, `messages`, or `tools` raise `TypeError`. `output_type` and `params` override the context values when non-`None`. `None` inherits each context value; it does not clear a context default.
@@ -32,9 +70,9 @@ The context manager yields a `Stream`. On exit, `ai.stream` closes the stream an
 ```python signature=ai.Stream.__init__
 def __init__(
     self,
-    gen: AsyncGenerator[types.events.Event],
+    gen: AsyncGenerator[ai.events.Event],
     *,
-    seed_message: types.messages.Message | None = None,
+    seed_message: ai.messages.Message | None = None,
     output_type: type[StreamOutputT] | None = None,
 ) -> None: ...
 ```
@@ -55,10 +93,10 @@ If the last input message has `replay=True`, `ai.stream` skips the provider and 
 
 ```python signature=ai.Stream.replay_message
 def replay_message(
-    message: types.messages.Message,
+    message: ai.messages.Message,
     *,
     output_type: type[StreamOutputT] | None = None,
-) -> Stream[StreamOutputT]: ...
+) -> ai.Stream[StreamOutputT]: ...
 ```
 
 `Stream.replay_message` instead synthesizes model events from a complete message. It preserves the message ID and role and rebuilds supported parts in order. It emits text, reasoning, tool calls, built-in calls and results, and files. It carries provider metadata on end events. It silently skips `ToolResultPart` and `HookPart`. Each nonempty text, reasoning, or tool-argument body becomes one delta; original chunk boundaries cannot be recovered. `output_type` controls `output` validation.

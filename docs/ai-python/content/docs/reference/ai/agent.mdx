@@ -1,13 +1,17 @@
 ---
 title: "Agent"
 description: Run and customize the agent loop.
+type: reference
+summary: "Run and customize the agent loop, tools, execution context, and state."
 ---
 
 `ai.Agent` and the APIs on this page are stable. Import `Agent`, `Context`,
 `current_agent`, and `current_tool_call` from `ai`.
 
 ```python signature=ai.Agent.__init__
-def __init__(self, *, tools: Sequence[AgentTool | Tool] | None = None) -> None: ...
+def __init__(
+    self, *, tools: Sequence[ai.AgentTool | ai.Tool] | None = None
+) -> None: ...
 ```
 
 `Agent.TOOLS` defaults to an empty list. The constructor appends `tools` after
@@ -19,11 +23,44 @@ executable tools, including duplicates.
 ## Run and loop
 
 ```python signature=ai.Agent.run
-def run(self, model: models.ModelLike, messages: list[types.messages.Message], *, output_type: type[pydantic.BaseModel] | None = None, params: models.InferenceRequestParams | None = None, hook_registry: hooks_.HookRegistry | None = None) -> AbstractAsyncContextManager[AgentStream[Any]]: ...
+@overload
+def run(
+    self,
+    model: ai.models.ModelLike,
+    messages: list[ai.messages.Message],
+    *,
+    params: ai.InferenceRequestParams | None = None,
+    hook_registry: ai.HookRegistry | None = None,
+) -> AbstractAsyncContextManager[ai.agents.agent.AgentStream[str]]: ...
+
+
+@overload
+def run[T: pydantic.BaseModel](
+    self,
+    model: ai.models.ModelLike,
+    messages: list[ai.messages.Message],
+    *,
+    output_type: type[T],
+    params: ai.InferenceRequestParams | None = None,
+    hook_registry: ai.HookRegistry | None = None,
+) -> AbstractAsyncContextManager[ai.agents.agent.AgentStream[T]]: ...
+
+
+def run(
+    self,
+    model: ai.models.ModelLike,
+    messages: list[ai.messages.Message],
+    *,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: ai.InferenceRequestParams | None = None,
+    hook_registry: ai.HookRegistry | None = None,
+) -> AbstractAsyncContextManager[ai.agents.agent.AgentStream[Any]]: ...
 ```
 
 ```python signature=ai.Agent.loop
-async def loop(self, context: Context) -> AsyncGenerator[events_.AgentEvent]: ...
+async def loop(
+    self, context: ai.Context
+) -> AsyncGenerator[ai.events.AgentEvent]: ...
 ```
 
 `run` returns an async context manager containing an `AgentStream`. Iterate the
@@ -63,11 +100,11 @@ consumer; the default loop merges runner events with the model stream using
 
 ```python schema=ai.Context
 class Context:
-    model: ai.models.core.model.Model | ai.models.core.model.ModelLike
-    messages: list[ai.types.messages.Message]
-    tools: list[ai.types.tools.Tool]
-    output_type: type[pydantic.main.BaseModel] | None = None
-    params: ai.models.core.params.InferenceRequestParams | None = None
+    model: ai.Model | ai.models.ModelLike
+    messages: list[ai.messages.Message]
+    tools: list[ai.Tool]
+    output_type: type[pydantic.BaseModel] | None = None
+    params: ai.InferenceRequestParams | None = None
 ```
 
 `Agent.run` copies the input message list, not every message object. Run setup
@@ -91,12 +128,14 @@ The first matching row determines the result:
 | Last message role is `assistant` or `internal` | `False` |
 | Any other last message | `True` |
 
-There is no default turn limit. A deferred result takes precedence over replay.
+There is no default turn limit.
 
 ### Replay and history
 
 ```python signature=ai.Context.add
-def add(self, message: types.messages.Message | Sequence[types.messages.Message] | None) -> None: ...
+def add(
+    self, message: ai.messages.Message | Sequence[ai.messages.Message] | None
+) -> None: ...
 ```
 
 At run setup, a trailing assistant message with tool calls is copied with
@@ -111,14 +150,29 @@ filters replay events from the consumer but the loop still sees them.
 ## Resolve and execute tools
 
 ```python signature=ai.Agent.resolve
-def resolve(self, tool_part: types.messages.ToolCallPart | Sequence[types.messages.ToolCallPart]) -> ToolCall | list[ToolCall]: ...
+@overload
+def resolve(self, tool_part: ai.messages.ToolCallPart) -> ai.ToolCall: ...
+
+
+@overload
+def resolve(
+    self, tool_part: Sequence[ai.messages.ToolCallPart]
+) -> list[ai.ToolCall]: ...
+
+
+def resolve(
+    self,
+    tool_part: ai.messages.ToolCallPart | Sequence[ai.messages.ToolCallPart],
+) -> ai.ToolCall | list[ai.ToolCall]: ...
 ```
 
 1. Resolve: look up the name and return a `BoundToolCall`, or a `GatedToolCall`
    when `require_approval` is true. A sequence returns a list.
-2. Validate: `kwargs` parses JSON and validates lazily. Normal execution
-   converts parse and validation errors into error tool results. Explicit
-   `BoundToolCall` overrides are validated separately and errors escape.
+2. Validate: `kwargs` parses JSON and validates lazily, raising errors on
+   direct access. Normal execution converts parse and validation errors into
+   error tool results. Non-empty `BoundToolCall` overrides replace failed model
+   arguments with an empty dict before validation; valid overrides can rescue
+   the call, while override validation errors escape.
 3. Gate: a gated call validates first, then awaits hook `approve_<call id>`
    with `ToolApproval` and metadata containing the tool name and kwargs.
    Invalid arguments produce an error without asking for approval. A granted
@@ -129,24 +183,24 @@ def resolve(self, tool_part: types.messages.ToolCallPart | Sequence[types.messag
    Tool exceptions and cancellation become error results. The original exception
    is attached to `ToolCallResult.exception` and is not serialized.
 
-For an ungated `BoundToolCall`, execution checks the cache before parsing or
-validating model arguments. Without a cache, it parses and validates, applies
-and validates any overrides, then calls the tool. Direct `kwargs` access raises
-parse or validation errors; an awaited call normally converts them to an error
-result. Invalid overrides still raise. `GatedToolCall` accepts no keyword
-overrides. The gate validates before the bound call, including its cache check.
+An ungated call checks the cache before parsing arguments; a gated call validates
+before the cache check. `GatedToolCall` accepts no keyword overrides.
 See [tool calls and aggregators](/docs/reference/ai.agents) and
 [hooks](/docs/reference/ai/hooks).
 
 ## Current execution context
 
 ```python signature=ai.current_agent
-def current_agent() -> Agent: ...
-def current_agent[T: Agent](*, type: type[T]) -> T: ...
+@overload
+def current_agent() -> ai.Agent: ...
+
+
+@overload
+def current_agent[T: ai.Agent](*, type: type[T]) -> T: ...
 ```
 
 ```python signature=ai.current_tool_call
-def current_tool_call() -> ToolCall: ...
+def current_tool_call() -> ai.ToolCall: ...
 ```
 
 `current_agent` returns the task-local agent during stream execution. `type`
@@ -160,7 +214,7 @@ to have the agent execution context.
 | Exception | Trigger condition | SDK handling | State after failure |
 | --- | --- | --- | --- |
 | `KeyError` | Resolve an unknown executable tool name | Propagates | No call for that name |
-| `JSONDecodeError`, `ValidationError` | Invalid model arguments | `kwargs` raises; normal call returns an error result | Tool function is not called |
+| `JSONDecodeError`, `ValidationError` | Invalid model arguments with no rescuing overrides | `kwargs` raises; normal call returns an error result | Tool function is not called |
 | `ValidationError` | Invalid explicit overrides | Propagates | Tool function is not called |
 | `LookupError` | Current agent or tool call absent, or agent type mismatch | Propagates | Context unchanged |
 | `IndexError`, output validation error | Read `output` with empty history, or invalid structured output | Propagates | History remains available |
@@ -170,6 +224,9 @@ to have the agent execution context.
 
 - A completed run is not guaranteed to end in an assistant message. Do not read
   `output` as a substitute for checking `blocked` and the history.
+- Do not call `AgentTool.fn` directly unless you handle argument validation,
+  approvals, cached replay results, and current tool-call context yourself.
+  Direct calls bypass those mechanisms.
 - `LOOP_BUFFER` does not make external side effects durable or reversible.
 - A custom loop must arrange tool results, event forwarding, history updates,
   and any turn limit. Runtime objects and hook futures are not message history.

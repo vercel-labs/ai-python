@@ -1,6 +1,8 @@
 ---
 title: "get_provider"
 description: Resolve and configure a provider.
+type: reference
+summary: "Resolve and configure providers, including overrides and failures."
 ---
 
 `ai.get_provider` is stable. Import with `from ai import get_provider`.
@@ -14,8 +16,8 @@ def get_provider(
     headers: Mapping[str, str] | None = None,
     env: Mapping[str, str] | None = None,
     client: ClientT | None = None,
-    protocol: ProviderProtocol[ClientT] | None = None,
-) -> Provider[ClientT]: ...
+    protocol: ai.ProviderProtocol[ClientT] | None = None,
+) -> ai.Provider[ClientT]: ...
 ```
 
 ## Input and result
@@ -26,7 +28,7 @@ def get_provider(
 - `api_key` supplies the key directly. Otherwise the provider checks the named key in `env`, then the process environment.
 - `headers` supplies provider headers. `env` supplies provider-specific environment values without changing the process environment. The provider copies these mappings into immutable configuration.
 - `client` supplies a provider-compatible client or transport. Accepted client types and ownership depend on the provider implementation.
-- `protocol` overrides the provider's default wire protocol. An individual `ai.Model.protocol` takes precedence for that model.
+- `protocol` overrides the provider's default wire protocol. The model's `protocol` field takes precedence for that model.
 
 For `base_url`, provider configuration checks the provider-specific base URL environment variable in `env`, then the process environment, then `default_base_url`. Configured environment variables also replace matching `$NAME` and `${NAME}` placeholders in the URL. An explicit `base_url` normally becomes `default_base_url`, but provider-specific construction controls the exact precedence.
 
