@@ -2,80 +2,216 @@
 title: "ai.testing"
 description: Reference for scripted model and agent testing.
 type: reference
-summary: Reference for FakeModel, tool_call, and fingerprint.
+summary: Script validation, replay matching, fixture lifetime, and test helpers.
 ---
 
-`ai.testing` provides a model that replays scripted conversations without
-calling a provider.
+`ai.testing` replays message fixtures without network requests or provider
+credentials. Public exports are `FakeModel`, `tool_call`, and `fingerprint`.
+
+In signatures, `messages_.Message` means `ai.messages.Message`,
+`messages_.ToolCallPart` means `ai.messages.ToolCallPart`, and
+`agents.AgentTool` means `ai.AgentTool`. `Sequence` comes from `collections.abc`.
 
 ## FakeModel
 
-```python
-model = ai.testing.FakeModel(
-    script,
-    another_script,
-    id="fake-model",
-)
+Import: `ai.testing.FakeModel`. Stability: `stable`.
+
+```python signature=ai.testing.FakeModel.__init__
+def __init__(
+    self,
+    *scripts: Sequence[messages_.Message],
+    id: str = "fake-model",
+) -> None:
+    ...
 ```
 
-Each script is a sequence of `ai.messages.Message` values. A model call matches
-the script that continues the supplied conversation and returns its next
-assistant message.
+`FakeModel` is an `ai.Model` backed by a local replay provider. Each positional
+script is a sequence of `Message` objects. `id` identifies the model and does
+not affect matching. Zero scripts are accepted, but every model call then fails
+to find a continuation.
 
-Matching behavior:
+### Script validation
 
-- Unscripted system messages are ignored.
-- Tool messages may be omitted. When included, they assert the exact tool
-  results.
-- Every scripted tool call must receive a result before the next assistant
-  message can play.
-- Tool call IDs must be unique across all scripts on one model.
-- A completed assistant response can only be followed by new user input. Two
-  consecutive scripted assistant messages require tool calls on the first.
+Construction validates every supplied script before replay can start.
 
-The model raises `AssertionError` when no script continues the conversation.
-The error includes the received message and the closest matching script.
+- Each script must be nonempty and contain at least one assistant message.
+- Every host tool-call ID must be unique across all messages and scripts on the model.
+- Consecutive assistant messages are invalid when the first assistant message has no host tool calls.
+- A final assistant message ends the model turn. Put user input before the next assistant turn.
+- Construction does not verify every possible history path or all tool-result dependencies. Matching checks dependencies at call time.
 
-Properties:
+### Matching and replay
 
-- `calls`: Copies of the input messages from every model call, in call order.
-- `unused`: Scripted assistant messages that have not played.
+Each call scans scripts in constructor order. The first script with a valid
+continuation wins, not the longest or most specific script. Matching starts
+from the beginning of each script on every call.
 
-`FakeModel` works with both `ai.stream` and `Agent.run`.
+1. Compare each input message with the next scripted message using `fingerprint`.
+2. On an exact match, advance the script position and track host tool calls awaiting results.
+3. Ignore an unmatched system message without advancing the script.
+4. Accept an unmatched tool message only when all result IDs answer pending calls from that script. Remove those IDs from the pending set.
+5. Reject any other unmatched message, exhausted script, non-assistant continuation, or assistant continuation with pending tool results.
+6. Return a deep copy of the next assistant message and mark the scripted position as played.
 
-Responses are deep copies of scripted messages. Scripted `usage` is preserved in
-both generated messages and completed streams.
+A scripted system message must still match before the script can advance past
+that position. A scripted tool message asserts exact normalized tool results.
+Omit scripted tool messages to check only the tool-result IDs and dependencies.
+Tool result ordering within one tool message does not affect matching.
 
-### Limits
+Played status records coverage, not consumption. The same input history can
+replay the same response repeatedly. A played response stays eligible, so an
+earlier ambiguous script can keep a later script unused.
 
-- `FakeModel` does not implement `ai.ops.*` or `ai.probe`.
-- Each nonempty text part produces one text delta, not token-sized chunks.
-- Usage comes from the scripted message; the fake does not count tokens.
-- Matching requires a result for every tool call. It does not repair incomplete
-  tool histories.
-- The fake does not validate provider capabilities or inference parameters.
-  Structured output is parsed when `Message.get_output` is called, not when the
-  script is played.
+No-match diagnostics show the received last message and the closest script.
+The closest script has the most exact scripted-message matches. Ties select
+the first script in constructor order.
+
+### Properties and fixture lifetime
+
+- `calls: list[list[Message]]` is the live stored call-history list, not a detached copy.
+- Each call appends a deep copy of the input messages before checking for empty input or a matching script. Failed calls remain in `calls`.
+- Mutating a message passed to a completed call does not change that saved call. Mutating `model.calls` does change the stored history.
+- `unused: list[Message]` is a new list of original scripted assistant objects whose positions have never played.
+- Mutating the returned `unused` list does not change coverage. Mutating an object in that list changes the fixture object.
+- Construction copies each script sequence into a list but retains the original message objects. Construction caches their fingerprints once.
+- Do not mutate fixture messages after construction. Mutation changes future response copies without updating cached fingerprints.
+- The fake returns deep copies in generation. Streaming reconstructs a message from replay events and preserves scripted usage on `StreamEnd`.
+- Provider `stream(...)` selects and marks a response before iteration. Opening a provider stream without consuming events still records the call and coverage.
+
+### Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `ValueError` | Empty supplied script, script without an assistant message, duplicate host tool-call ID, or unreachable consecutive assistant message | Propagates during construction | No usable new model |
+| `AssertionError` | Empty call history or no script continues the supplied history | Propagates from the fake provider | Failed call retained in `calls`. No new position marked played |
+| Pydantic or JSON serialization error | Script or incoming message cannot be fingerprinted | Propagates | Construction fails, or incoming call remains recorded without new coverage |
+
+`Agent.run` can expose replay errors inside an exception group from its task
+groups. See [Agent](/docs/reference/ai/agent).
+
+### Limits and non-guarantees
+
+- `FakeModel` implements chat generation and streaming, not `ai.ops.*` or `ai.probe`.
+- Scripts must contain `Message` objects, not raw dictionaries. No script-dictionary coercion is provided.
+- Matching requires a result for every pending host tool call. The fake does not repair incomplete histories.
+- The fake does not execute tools. `Agent.run` executes registered tools. `ai.stream` only replays one assistant response.
+- The fake does not validate provider capabilities, registered tool availability, or inference parameters.
+- Structured output validation occurs when output is extracted, not when the fake selects a response. See [Message.get_output](/docs/reference/messages).
+- Streaming emits one delta per nonempty text or reasoning part, not token-sized chunks. Tool arguments also replay as a single chunk.
+- Streaming replays text, reasoning, host and builtin tool calls, builtin tool results, and files. Other part kinds are not replayed.
+- Usage comes from the script. The fake does not count tokens.
+- The fake has no public reset method. Create a new model for independent call history and coverage.
+- Tests can inspect full prompt and result content through `calls`, diagnostics, and original fixtures. The fake does not redact sensitive data.
+
+### Runnable replay example
+
+```python test
+import asyncio
+
+import ai
+
+
+async def main():
+    first = ai.assistant_message("first")
+    second = ai.assistant_message("second")
+    model = ai.testing.FakeModel(
+        [ai.user_message("hello"), first],
+        [ai.user_message("hello"), second],
+    )
+    for _ in range(2):
+        result = await ai.generate(model, [ai.user_message("hello")])
+        assert result.text == "first"
+        assert result is not first
+    assert len(model.calls) == 2
+    assert model.unused == [second]
+    assert model.unused[0] is second
+
+
+asyncio.run(main())
+```
 
 ## tool_call
 
-```python
-part = ai.testing.tool_call(tool, city="San Francisco")
-part = ai.testing.tool_call("get_weather", city="San Francisco")
+Import: `ai.testing.tool_call`. Stability: `stable`.
+
+```python signature=ai.testing.tool_call
+def tool_call(
+    tool: agents.AgentTool | str, /, **kwargs: Any
+) -> messages_.ToolCallPart:
+    ...
 ```
 
-`tool_call(tool, **kwargs)` builds a `ToolCallPart` with a new tool call ID. If
-`tool` is an `AgentTool`, the helper validates the arguments against its
-signature. A string supplies only the tool name.
+The positional-only `tool` accepts an `AgentTool` or a tool name string.
+For an `AgentTool`, the helper uses `tool.name` and calls the tool's validator
+when the validator is present. A string supplies only the name.
+
+The helper JSON-encodes the original `kwargs`, generates a fresh tool-call ID,
+and returns a `ToolCallPart`. Validator coercions and defaults do not replace
+the original arguments. The helper does not execute the tool.
+
+### Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | An `AgentTool` validator rejects `kwargs` | Propagates | No tool-call part returned |
+| `TypeError` or `ValueError` | Original `kwargs` cannot be encoded by `json.dumps`, including circular containers | Propagates | No tool-call part returned |
+| `TypeError` | `tool` is passed by keyword instead of position | Python rejects the call | No part created |
+
+### Limits and non-guarantees
+
+- A string name does not validate arguments or verify that a tool exists.
+- An `AgentTool` without a validator does not validate arguments.
+- JSON encoding follows `json.dumps` defaults. The helper does not enforce provider JSON restrictions.
+- A new tool-call ID is not a deterministic fixture identifier. Build each scripted call separately to avoid duplicate IDs.
+- Tool-call IDs remain significant during fingerprint comparison.
+
+```python test
+import json
+
+import ai
+
+part = ai.testing.tool_call("get_weather", city="San Francisco")
+assert part.tool_name == "get_weather"
+assert json.loads(part.tool_args) == {"city": "San Francisco"}
+assert part.tool_call_id
+```
 
 ## fingerprint
 
-```python
-value = ai.testing.fingerprint(message)
+Import: `ai.testing.fingerprint`. Stability: `stable`.
+
+```python signature=ai.testing.fingerprint
+def fingerprint(message: messages_.Message) -> str:
+    ...
 ```
 
-`fingerprint` returns the normalized JSON string that `FakeModel` uses for
-comparison. It omits volatile runtime data such as generated IDs, usage,
-provider metadata, cached results, and stored model-input state. Tool results
-are sorted by tool call ID so concurrently completed tools compare
-deterministically.
+`fingerprint` calls `message.model_dump(mode="json")`, removes the fields below,
+and returns `json.dumps(data, sort_keys=True, indent=2)`.
+The function does not mutate the message.
+
+- Removed message fields are `id`, `turn_id`, `usage`, and `provider_metadata`.
+- Removed fields on each top-level part are `id`, `provider_metadata`, `model_input`, `model_input_kind`, and `cached_result`.
+- For a tool-role message, parts sort by `tool_call_id`, with `""` as the fallback.
+- Other fields remain significant, including `tool_call_id`, role, content, and tool argument strings.
+
+### Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| Pydantic or JSON serialization error | Message content cannot be dumped in JSON mode or encoded by `json.dumps` | Propagates | Input message unchanged. No fingerprint returned |
+
+### Limits and non-guarantees
+
+- The return value is normalized JSON, not a hash or a privacy filter.
+- Field removal applies at the message level and to top-level parts, not arbitrary nested data.
+- Tool argument JSON remains a string. Different spacing or key order inside that string can change matching.
+- Only tool-role part order is normalized. Other part order remains significant.
+
+```python test
+import ai
+
+left = ai.user_message("hello")
+right = ai.user_message("hello")
+assert left.id != right.id
+assert ai.testing.fingerprint(left) == ai.testing.fingerprint(right)
+```
