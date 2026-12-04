@@ -35,7 +35,7 @@ Use the [approval-order rule](/docs/reference/ai.ui/ai-sdk/approvals#approval-or
 | Empty text or reasoning, `input-streaming` tool | Skipped | Entire part |
 | `step-start`, `source-url`, `source-document`, `reasoning-file`, `custom`, `data-*` | Skipped | Entire part |
 | Unknown part `type` | Dropped by `UIMessage` validation before conversion | Entire part |
-| User or system with no converted assistant-content parts | `ValueError` | No returned result |
+| User or system with no converted content parts | `ValueError` | No returned result |
 | Assistant with no converted content or hooks | No runtime message | Original empty bubble |
 
 File conversion stores the supplied URL or data URL. Conversion does not fetch the file.
