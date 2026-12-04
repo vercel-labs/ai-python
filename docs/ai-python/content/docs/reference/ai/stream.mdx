@@ -5,93 +5,93 @@ type: reference
 summary: Reference for ai.stream, Stream, stream events, aggregation, and replay.
 ---
 
-`ai.stream` calls a model and returns an async context manager whose value is a
-`Stream`.
-
-```python
-async with ai.stream(model, messages, tools=tools) as stream:
-    async for event in stream:
-        ...
-```
+Import `stream` and `Stream` from `ai`. Stability: `stable`.
 
 ## Function
 
-```python
-ai.stream(
-    model,
-    messages,
+```python signature=ai.stream
+def stream(
+    model: model_.ModelLike | None = None,
+    messages: list[types.messages.Message] | None = None,
     *,
-    tools=None,
-    output_type=None,
-    params=None,
-)
+    context: StreamContext | None = None,
+    tools: Sequence[types.tools.Tool] | None = None,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: params_.InferenceRequestParams | None = None,
+) -> AbstractAsyncContextManager[Stream[Any]]: ...
 ```
 
-You can also pass `context=` from an agent loop:
+Pass `model` and `messages`, or pass `context`. `model` supports the `ModelLike` protocol, not only `ai.Model`; see [models](/docs/reference/ai/models). With `context`, non-`None` `model`, `messages`, or `tools` raise `TypeError`. `output_type` and `params` override the context values when non-`None`. `None` inherits each context value; it does not clear a context default.
 
-```python
-async with ai.stream(context=context) as stream:
-    ...
-```
-
-Pass either `model` and `messages`, or `context=`, not both.
-
-## Arguments
-
-- `model`: `ai.Model`.
-- `messages`: list of `ai.messages.Message`.
-- `tools`: optional model-facing `ai.Tool` declarations.
-- `output_type`: optional Pydantic model for JSON output validation.
-- `params`: optional `ai.InferenceRequestParams`.
+The context manager yields a `Stream`. On exit, `ai.stream` closes the stream and records the current message and usage in its telemetry span, including on early exit. See [telemetry](/docs/reference/telemetry).
 
 ## Stream
 
-`Stream` is an async iterator of `ai.events.Event` values. It aggregates events
-into an assistant message while you iterate.
+`ai.Stream` wraps an async generator of model events. Direct construction is an advanced API:
 
-```python
-message = stream.message
-text = stream.text
-tool_calls = stream.tool_calls
-usage = stream.usage
-output = stream.output
+```python signature=ai.Stream.__init__
+def __init__(
+    self,
+    gen: AsyncGenerator[types.events.Event],
+    *,
+    seed_message: types.messages.Message | None = None,
+    output_type: type[StreamOutputT] | None = None,
+) -> None: ...
 ```
 
-`stream.output` returns text by default. When `output_type` is set, it validates
-the final text as JSON and returns the parsed Pydantic model.
+The stream hydrates each event into `event.message`. `message`, `text`, `tool_calls`, and `usage` expose the current aggregate. `output` returns text when `output_type` is `None`; otherwise it validates the text as JSON against `output_type`. `output` requires an assistant message without tool calls. Access before completion can validate partial text.
 
-## Event Aggregation
+`telemetry_span` is the span for streams created by `ai.stream`, including replay. Directly constructed streams and `Stream.replay_message` have `None`. `experimental_span` is deprecated; use `telemetry_span`.
 
-Text and reasoning blocks are built from start, delta, and end events. Tool
-calls are built from `ToolStart`, `ToolDelta`, and `ToolEnd`. Provider-executed
-tools use built-in tool events. Generated files arrive as `FileEvent`.
+```python signature=ai.Stream.aclose
+async def aclose(self) -> None: ...
+```
 
-Each yielded event has the current aggregated `event.message`.
-
-`stream.telemetry_span` is the [telemetry span](/docs/reference/telemetry)
-for this model call, including replay. It is `None` on streams not created
-by `ai.stream`.
+`aclose()` closes the wrapped generator. Use `async with` or explicitly call `aclose()` when stopping early; breaking out of iteration alone does not call `aclose()`.
 
 ## Replay
 
-If the last input message has `replay=True`, `ai.stream` does not call the
-provider. It emits replay tool-end events from the existing assistant message
-so resumable agent flows can dispatch the same tool calls again.
+If the last input message has `replay=True`, `ai.stream` skips the provider and emits replay-flagged `ToolEnd` events for its tool calls. The stream starts with a deep copy of the original message. It does not re-emit the original text or reasoning.
 
-`Stream.replay_message` synthesizes stream events from a complete `Message`.
-
-```python
-async with ai.Stream.replay_message(message) as stream:
-    async for event in stream:
-        ...
+```python signature=ai.Stream.replay_message
+def replay_message(
+    message: types.messages.Message,
+    *,
+    output_type: type[StreamOutputT] | None = None,
+) -> Stream[StreamOutputT]: ...
 ```
 
-## Errors
+`Stream.replay_message` instead synthesizes model events from a complete message. It preserves the message ID and role and rebuilds supported parts in order. It emits text, reasoning, tool calls, built-in calls and results, and files. It carries provider metadata on end events. It silently skips `ToolResultPart` and `HookPart`. Each nonempty text, reasoning, or tool-argument body becomes one delta; original chunk boundaries cannot be recovered. `output_type` controls `output` validation.
 
-If the provider stream ends before a finish event, iteration raises
-`ai.errors.ProviderIncompleteResponseError`. The partial message is still on
-`stream.message`.
+```python test
+import asyncio
 
-Use
-[`ai.generate`](/docs/reference/ai/experimental-generate) when
-you need the complete message without consuming streamed events.
+import ai
+
+
+async def main():
+    message = ai.assistant_message("hello")
+    async with ai.Stream.replay_message(message) as stream:
+        events = [event async for event in stream]
+        assert stream.text == "hello"
+        assert stream.message.id == message.id
+        assert events
+
+
+asyncio.run(main())
+```
+
+## Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `TypeError` | Missing model or messages without context, or non-`None` model, messages, or tools with context | Raised by `ai.stream` | No stream created |
+| `ai.errors.ProviderIncompleteResponseError` | Generator ends without a finish event | Raised during iteration | Partial aggregate remains on `stream.message` |
+| `ValueError` or `pydantic.ValidationError` | `output` has an invalid message shape or fails output validation | Propagates on `output` access | Aggregate remains available |
+| Provider or generator exception | Provider or wrapped generator fails | Propagates during iteration | Aggregate contains events already consumed; context exit closes generator |
+
+## Limits and non-guarantees
+
+- A stream is consumed once. The stream wrapper does not retry provider errors; a provider can have its own retry behavior.
+- Replay from a complete message does not preserve original chunk boundaries or agent-layer parts.
+- `output_type` does not make a partial response complete. See [`ai.generate`](/docs/reference/ai/experimental-generate) for a complete-message API.

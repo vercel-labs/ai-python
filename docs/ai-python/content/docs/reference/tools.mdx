@@ -5,63 +5,69 @@ type: reference
 summary: Reference for ai.tools.
 ---
 
-`ai.tools` defines model-facing tool declarations and tool approval payloads.
-
-Schema-only tools and provider-executed tools are both represented as `ai.Tool`
-values. Pass them to `ai.stream(..., tools=[...])` or to an agent when the
-provider should receive the declaration.
-
-Provider-specific built-in tool factories live under provider namespaces such
-as `ai.providers.openai.tools`, `ai.providers.anthropic.tools`, and
-`ai.providers.ai_gateway.tools`.
+Import `Tool`, `ToolSpec`, `ToolConfig`, and `ToolApproval` from `ai.tools`. `Tool` is also exported as `ai.Tool`. Stability: `stable`. These Pydantic models describe tools and approvals. They do not themselves execute a function.
 
 ## Tool
 
-`Tool` is the model-facing declaration used by providers.
+```python schema=ai.tools.Tool
+class Tool(pydantic.BaseModel):
+    kind: Literal["function", "provider"]
+    name: str
+    spec: ai.types.tools.ToolSpec | None = None
+    tool_config: ai.types.tools.ToolConfig | None = None
+    require_approval: bool = False
+```
 
-Fields:
-
-- `kind`: `function` or `provider`.
-- `name`: Tool name exposed to the model.
-- `spec`: Function tool schema.
-- `tool_config`: Provider-executed tool configuration.
-- `require_approval`: Whether the tool call needs approval before execution.
-
-Function tools require `spec`. Provider tools require `tool_config.id` and do
-not accept `spec`.
+`kind` and `name` are required. A `function` tool requires `spec`; the validator does not prohibit `tool_config`. A `provider` tool requires `tool_config` with a non-`None` `id` and rejects `spec`. `require_approval` defaults to `False`.
 
 ## ToolSpec
 
-`ToolSpec` contains the provider-facing schema for a host-executed function
-tool.
+```python schema=ai.tools.ToolSpec
+class ToolSpec(pydantic.BaseModel):
+    description: str | None = None
+    params: dict[str, Any]
+```
 
-Fields:
-
-- `description`
-- `params`
+`params` is the required model-facing parameter schema. `description` defaults to `None`.
 
 ## ToolConfig
 
-`ToolConfig` stores provider-facing tool options.
+```python schema=ai.tools.ToolConfig
+class ToolConfig(pydantic.BaseModel):
+    id: str | None = None
+    args: dict[str, Any] = Field(default_factory=dict)
+```
 
-Fields:
-
-- `id`: Canonical provider tool id.
-- `args`: Provider wire arguments as plain snake_case data.
-
-Use it with `ai.Tool` when a provider-executed tool needs provider-specific
-configuration.
+`id` defaults to `None`, but `Tool(kind="provider", ...)` requires a non-`None` ID. `args` defaults to a new empty dictionary and holds provider wire arguments as snake_case data. Provider-specific factories live under `ai.providers.openai.tools`, `ai.providers.anthropic.tools`, and `ai.providers.ai_gateway.tools`.
 
 ## ToolApproval
 
-`ToolApproval` is a Pydantic model used with hooks and UI adapters when a tool
-call needs external approval.
-
-```python
-approval = await ai.hook("approve_tool", payload=ai.tools.ToolApproval)
+```python schema=ai.tools.ToolApproval
+class ToolApproval(pydantic.BaseModel):
+    granted: bool
+    reason: str | None = None
 ```
 
-Fields:
+`granted` is required. `reason` defaults to `None`. Approval hooks and UI adapters use this payload.
 
-- `granted`
-- `reason`
+```python test
+import ai
+
+spec = ai.tools.ToolSpec(params={"type": "object", "properties": {}})
+tool = ai.Tool(kind="function", name="lookup", spec=spec)
+assert tool.require_approval is False
+assert ai.tools.ToolConfig().args == {}
+assert ai.tools.ToolApproval(granted=True).reason is None
+```
+
+## Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | Required fields or field types fail Pydantic validation | Propagates to caller | No validated model returned |
+| `pydantic.ValidationError` | Function tool lacks `spec`, or provider tool has `spec` or lacks a config ID | Shape validator raises `ValueError`, wrapped by Pydantic | No validated `Tool` returned |
+
+## Limits and non-guarantees
+
+- Successful schema validation does not register a local executor or guarantee that a provider supports the declaration. Use [`ai.tool`](/docs/reference/ai/tool-decorator) for executable agent tools.
+- A non-`None` provider ID is required, but the shape validator does not check that the ID exists or that `args` are supported by the provider.

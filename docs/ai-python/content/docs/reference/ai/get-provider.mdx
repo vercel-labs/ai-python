@@ -1,20 +1,54 @@
 ---
 title: "get_provider"
-description: Resolve and configure providers.
-type: reference
-summary: Reference for ai.get_provider.
+description: Resolve and configure a provider.
 ---
 
-`get_provider` resolves a provider by id.
+`ai.get_provider` is stable. Import with `from ai import get_provider`.
 
-```python
-provider = ai.get_provider("openai")
-provider = ai.get_provider(
-    "openai",
-    base_url="http://localhost:1234/v1",
-    api_key="your_access_token_here",
-)
+```python signature=ai.get_provider
+def get_provider(
+    id: str,
+    *,
+    base_url: str | None = None,
+    api_key: str | None = None,
+    headers: Mapping[str, str] | None = None,
+    env: Mapping[str, str] | None = None,
+    client: ClientT | None = None,
+    protocol: ProviderProtocol[ClientT] | None = None,
+) -> Provider[ClientT]: ...
 ```
 
-Known providers include AI Gateway, OpenAI-compatible providers, and
-Anthropic-compatible providers.
+## Input and result
+
+`id` is a models.dev provider ID. The aliases `gateway` and `ai-gateway` resolve to `vercel`. The SDK selects a registered provider implementation by provider ID or metadata package name. The result is a new `ai.Provider` instance.
+
+- `base_url` overrides the metadata endpoint when supplied. The provider may also use its configured base URL environment variable.
+- `api_key` supplies the key directly. Otherwise the provider checks the named key in `env`, then the process environment.
+- `headers` supplies provider headers. `env` supplies provider-specific environment values without changing the process environment. The provider copies these mappings into immutable configuration.
+- `client` supplies a provider-compatible client or transport. Accepted client types and ownership depend on the provider implementation.
+- `protocol` overrides the provider's default wire protocol. An individual `ai.Model.protocol` takes precedence for that model.
+
+For `base_url`, provider configuration checks the provider-specific base URL environment variable in `env`, then the process environment, then `default_base_url`. Configured environment variables also replace matching `$NAME` and `${NAME}` placeholders in the URL. An explicit `base_url` normally becomes `default_base_url`, but provider-specific construction controls the exact precedence.
+
+## Failures
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `ValueError` | Unknown provider ID or missing required metadata such as an API URL | Raised | No provider returned |
+| `ai.UnsupportedProviderError` | Known provider has no registered implementation | Raised | No provider returned |
+| Provider construction exception | Invalid configuration or client for the selected implementation | Propagated | No provider returned |
+
+## Limits and non-guarantees
+
+- Provider construction does not prove that credentials work or that a model exists.
+- Client creation, authentication, header use, closing and supported protocols vary by provider. See [providers](/docs/reference/ai.providers).
+- The generic client type is a static type relationship, not a runtime compatibility check for every protocol and client combination.
+
+```python test
+import ai
+
+provider = ai.get_provider("openai", api_key="test-key", headers={"x-example": "value"})
+assert provider.name == "openai"
+assert provider.api_key == "test-key"
+assert provider.headers["x-example"] == "value"
+```
