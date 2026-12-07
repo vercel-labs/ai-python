@@ -15,8 +15,8 @@ _CONFIG_MODEL = pydantic.ConfigDict(
     alias_generator=to_camel,
 )
 
-# Beta request headers per provider tool id, merged into the
-# ``anthropic-beta`` header by the adapter.
+# Beta values per provider tool id. The adapter sets the ``anthropic-beta``
+# header only when the caller did not supply that header.
 BETA_HEADERS: dict[str, str] = {
     "anthropic.web_search_20260209": "code-execution-web-tools-2026-02-09",
     "anthropic.web_fetch_20260209": "code-execution-web-tools-2026-02-09",

@@ -194,9 +194,7 @@ async def _messages_to_openai(
                             raise NotImplementedError(
                                 "OpenAI chat-completions protocol does not "
                                 "support BuiltinToolCallPart or "
-                                "BuiltinToolReturnPart in the message history. "
-                                "Route via the AI Gateway provider until a "
-                                "native Responses protocol ships."
+                                "BuiltinToolReturnPart in the message history."
                             )
 
                 entry: dict[str, Any] = {"role": "assistant"}
@@ -566,8 +564,7 @@ async def stream(
         raise NotImplementedError(
             "OpenAI built-in tools require the Responses API. "
             "The chat-completions protocol does not support them. "
-            "Route via the AI Gateway provider until a native Responses "
-            "protocol ships."
+            "Use OpenAIResponsesProtocol with a compatible provider instead."
         )
 
     stream_params = _coerce_params(params)
