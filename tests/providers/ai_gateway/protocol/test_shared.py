@@ -11,6 +11,7 @@ Focus areas:
 from __future__ import annotations
 
 import base64
+import copy
 import json
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -47,6 +48,56 @@ def test_response_format_with_output_type() -> None:
 
 def test_response_format_without_output_type() -> None:
     assert _shared.response_format(None) is None
+
+
+# ---------------------------------------------------------------------------
+# parse_finish_reason
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("metadata", [None, {}, {"google": {"safety": "ok"}}])
+def test_finish_reason_preserves_wire_metadata_without_raw(
+    metadata: dict[str, Any] | None,
+) -> None:
+    assert _shared.parse_finish_reason(
+        {"unified": "tool-calls"}, wire_metadata=metadata
+    ) == ("tool_call", metadata or None)
+
+
+def test_finish_reason_merges_metadata_without_mutating_wire() -> None:
+    wire_metadata = {
+        "gateway": {"cost": "0.001183"},
+        "google": {"safety": "ok"},
+    }
+    original = copy.deepcopy(wire_metadata)
+    assert _shared.parse_finish_reason(
+        {"unified": "stop", "raw": "STOP"}, wire_metadata=wire_metadata
+    ) == (
+        "stop",
+        {
+            "gateway": {"cost": "0.001183", "finish_reason": "STOP"},
+            "google": {"safety": "ok"},
+        },
+    )
+    assert wire_metadata == original
+
+
+@pytest.mark.parametrize("wire_reason", ["wire-stop", None])
+def test_finish_reason_wire_value_wins(wire_reason: str | None) -> None:
+    wire_metadata = {"gateway": {"finish_reason": wire_reason}}
+    assert _shared.parse_finish_reason(
+        {"unified": "stop", "raw": "STOP"}, wire_metadata=wire_metadata
+    ) == ("stop", wire_metadata)
+
+
+@pytest.mark.parametrize("gateway", [None, "bad"])
+def test_finish_reason_preserves_non_mapping_gateway(
+    gateway: str | None,
+) -> None:
+    wire_metadata = {"gateway": gateway}
+    assert _shared.parse_finish_reason(
+        {"unified": "stop", "raw": "STOP"}, wire_metadata=wire_metadata
+    ) == ("stop", wire_metadata)
 
 
 # ---------------------------------------------------------------------------

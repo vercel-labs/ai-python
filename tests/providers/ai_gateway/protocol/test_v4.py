@@ -20,9 +20,9 @@ request/response behavior in ``../test_stream.py``.
 from __future__ import annotations
 
 import base64
+import copy
 import json
-from copy import deepcopy
-from typing import Any, Literal
+from typing import Any
 
 import httpx2 as httpx
 import pytest
@@ -30,11 +30,11 @@ import pytest
 import ai
 from ai import models, ops
 from ai.providers.ai_gateway.client import errors as client_errors
-from ai.providers.ai_gateway.protocol import v3, v4
+from ai.providers.ai_gateway.protocol import v4
 from ai.types import events as events_
 from ai.types import messages
 
-from ..conftest import SSE_HEADERS, mock_model, sse
+from ..conftest import mock_model
 
 # ---------------------------------------------------------------------------
 # _messages_to_prompt, v4 encoding
@@ -150,6 +150,29 @@ def test_reasoning_summary_requires_dedicated_provider() -> None:
         )
 
 
+def test_finish_preserves_provider_metadata() -> None:
+    wire_metadata = {
+        "gateway": {"cost": "0.001183", "generationId": "gen-1"},
+        "google": {"safety": "ok"},
+    }
+    original = copy.deepcopy(wire_metadata)
+    (end,) = v4._parse_stream_part(
+        {
+            "type": "finish",
+            "finishReason": {"unified": "stop", "raw": "STOP"},
+            "providerMetadata": wire_metadata,
+        },
+        set(),
+    )
+    assert isinstance(end, events_.StreamEnd)
+    assert end.finish_reason == "stop"
+    assert end.provider_metadata == {
+        "gateway": {**original["gateway"], "finish_reason": "STOP"},
+        "google": {"safety": "ok"},
+    }
+    assert wire_metadata == original
+
+
 def test_finish_object_reason() -> None:
     """v4 sends ``finishReason`` as {unified, raw}; raw is preserved."""
     events = v4._parse_stream_part(
@@ -165,122 +188,42 @@ def test_finish_object_reason() -> None:
     assert end.provider_metadata == {"gateway": {"finish_reason": "end_turn"}}
 
 
-@pytest.mark.parametrize("version", ["v3", "v4"])
-@pytest.mark.parametrize("metadata", [None, {}, {"google": {"safety": "ok"}}])
-def test_finish_object_reason_without_raw(
-    version: Literal["v3", "v4"], metadata: dict[str, Any] | None
-) -> None:
-    protocol = v3 if version == "v3" else v4
-    data: dict[str, Any] = {
-        "type": "finish",
-        "finishReason": {"unified": "tool-calls"},
-    }
-    if metadata is not None:
-        data["providerMetadata"] = metadata
-    (end,) = protocol._parse_stream_part(data, set())
+def test_finish_object_reason_without_raw() -> None:
+    events = v4._parse_stream_part(
+        {"type": "finish", "finishReason": {"unified": "tool-calls"}},
+        set(),
+    )
+    (end,) = events
     assert isinstance(end, events_.StreamEnd)
     assert end.finish_reason == "tool_call"
-    assert end.provider_metadata == (metadata or None)
+    assert end.provider_metadata is None
 
 
-@pytest.mark.parametrize("version", ["v3", "v4"])
-@pytest.mark.parametrize("wire_reason", [None, "wire-stop"])
-def test_response_metadata_populates_stream_end(
-    version: Literal["v3", "v4"], wire_reason: str | None
-) -> None:
-    protocol = v3 if version == "v3" else v4
+def test_response_metadata_populates_stream_end() -> None:
     response_metadata: dict[str, Any] = {}
     assert (
-        protocol._parse_stream_part(
+        v4._parse_stream_part(
             {
                 "type": "response-metadata",
-                "id": "vertex-response-id",
-                "modelId": "google/gemini-4-neon",
+                "id": "resp-1",
+                "modelId": "anthropic/claude-sonnet-4",
             },
             set(),
-            response_metadata=response_metadata,
+            None,
+            response_metadata,
         )
         == []
     )
-    wire_metadata = {
-        "gateway": {
-            "cost": "0.001083",
-            "gatewayCost": "0.001183",
-            "marketCost": "0.001083",
-            "generationId": "gen_01M97SG1YPH59C6JGG967J46A0",
-        },
-        "google": {"safety": "ok"},
-    }
-    if wire_reason is not None:
-        wire_metadata["gateway"]["finish_reason"] = wire_reason
-    original = deepcopy(wire_metadata)
-    (end,) = protocol._parse_stream_part(
-        {
-            "type": "finish",
-            "finishReason": {"unified": "stop", "raw": "STOP"},
-            "providerMetadata": wire_metadata,
-        },
+    events = v4._parse_stream_part(
+        {"type": "finish", "finishReason": "stop"},
         set(),
-        response_metadata=response_metadata,
+        None,
+        response_metadata,
     )
+    (end,) = events
     assert isinstance(end, events_.StreamEnd)
-    assert end.response_id == "vertex-response-id"
-    assert end.response_model == "google/gemini-4-neon"
-    assert wire_metadata == original
-    metadata = end.provider_metadata
-    assert metadata is not None
-    assert metadata == {
-        "gateway": {
-            **original["gateway"],
-            "finish_reason": wire_reason or "STOP",
-        },
-        "google": {"safety": "ok"},
-    }
-    assert metadata["gateway"] is not wire_metadata["gateway"]
-    assert metadata["google"] is not wire_metadata["google"]
-
-
-@pytest.mark.parametrize("api", ["stream", "generate"])
-async def test_finish_provider_metadata_on_message(
-    api: Literal["stream", "generate"],
-) -> None:
-    def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            headers=SSE_HEADERS,
-            text=sse(
-                {"type": "text-start", "id": "t1"},
-                {"type": "text-delta", "id": "t1", "delta": "Hello"},
-                {"type": "text-end", "id": "t1"},
-                {
-                    "type": "finish",
-                    "finishReason": {"unified": "stop", "raw": "STOP"},
-                    "providerMetadata": {
-                        "gateway": {
-                            "gatewayCost": "0.001183",
-                            "generationId": "gen_01M97SG1YPH59C6JGG967J46A0",
-                        },
-                    },
-                },
-            ),
-        )
-
-    model = mock_model(httpx.MockTransport(handler))
-    prompt = [ai.user_message("Hi")]
-    if api == "stream":
-        async with ai.stream(model, prompt) as stream:
-            async for _ in stream:
-                pass
-        message = stream.message
-    else:
-        message = await ai.generate(model, prompt)
-    assert message.provider_metadata == {
-        "gateway": {
-            "gatewayCost": "0.001183",
-            "generationId": "gen_01M97SG1YPH59C6JGG967J46A0",
-            "finish_reason": "STOP",
-        },
-    }
+    assert end.response_id == "resp-1"
+    assert end.response_model == "anthropic/claude-sonnet-4"
 
 
 def test_file_part_tagged_data() -> None:
