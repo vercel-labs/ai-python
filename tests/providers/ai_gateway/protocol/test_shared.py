@@ -146,7 +146,11 @@ async def test_image_usage_parsing() -> None:
             200,
             json={
                 "images": [_PNG_B64],
-                "usage": {"inputTokens": 50, "outputTokens": 100},
+                "usage": {
+                    "inputTokens": 50,
+                    "outputTokens": 100,
+                    "gatewayCost": "0.001183",
+                },
             },
         )
 
@@ -158,6 +162,11 @@ async def test_image_usage_parsing() -> None:
     assert result.usage is not None
     assert result.usage.input_tokens == 50
     assert result.usage.output_tokens == 100
+    assert result.usage.raw == {
+        "inputTokens": 50,
+        "outputTokens": 100,
+        "gatewayCost": "0.001183",
+    }
 
 
 async def test_image_provider_metadata_passthrough() -> None:

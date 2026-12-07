@@ -583,6 +583,26 @@ def parse_finish_reason(
     return finish_reason, None
 
 
+def merge_finish_provider_metadata(
+    wire_metadata: Any, finish_metadata: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    merged: dict[str, Any] = {}
+    if isinstance(wire_metadata, Mapping):
+        merged = {
+            namespace: dict(value) if isinstance(value, Mapping) else value
+            for namespace, value in wire_metadata.items()
+        }
+    for namespace, value in (finish_metadata or {}).items():
+        if namespace not in merged:
+            merged[namespace] = (
+                dict(value) if isinstance(value, Mapping) else value
+            )
+        elif isinstance(merged[namespace], dict) and isinstance(value, Mapping):
+            for key, entry in value.items():
+                merged[namespace].setdefault(key, entry)
+    return merged or None
+
+
 def parse_usage(data: Any) -> types.usage.Usage:
     """Parse wire usage data into an internal ``Usage``."""
     if not isinstance(data, dict):
@@ -673,6 +693,7 @@ async def generate_image(
         usage = types.usage.Usage(
             input_tokens=usage_data.get("inputTokens") or 0,
             output_tokens=usage_data.get("outputTokens") or 0,
+            raw=usage_data,
         )
 
     files: list[types.messages.FilePart] = []

@@ -452,7 +452,9 @@ def _parse_stream_part(
                 types.events.StreamEnd(
                     usage=usage,
                     finish_reason=finish_reason,
-                    provider_metadata=finish_metadata,
+                    provider_metadata=_shared.merge_finish_provider_metadata(
+                        data.get("providerMetadata"), finish_metadata
+                    ),
                     response_id=response_metadata.get("id"),
                     response_model=response_metadata.get("modelId"),
                 )
