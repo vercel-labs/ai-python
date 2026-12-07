@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import httpx2 as httpx
 import pytest
@@ -77,6 +77,51 @@ async def _final(
 # ---------------------------------------------------------------------------
 # Streaming: text, reasoning, tool calls
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("protocol", [GatewayV3Protocol, GatewayV4Protocol])
+@pytest.mark.parametrize("api", ["stream", "generate"])
+async def test_finish_provider_metadata_on_message(
+    api: Literal["stream", "generate"],
+    protocol: type[GatewayV3Protocol | GatewayV4Protocol],
+) -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers=SSE_HEADERS,
+            text=sse(
+                {"type": "text-start", "id": "t1"},
+                {"type": "text-delta", "id": "t1", "delta": "Hello"},
+                {"type": "text-end", "id": "t1"},
+                {
+                    "type": "finish",
+                    "finishReason": {"unified": "stop", "raw": "STOP"},
+                    "providerMetadata": {
+                        "gateway": {
+                            "gatewayCost": "0.001183",
+                            "generationId": "gen_01M97SG1YPH59C6JGG967J46A0",
+                        },
+                    },
+                },
+            ),
+        )
+
+    model = mock_model(httpx.MockTransport(handler)).with_protocol(protocol())
+    prompt = [ai.user_message("Hi")]
+    if api == "stream":
+        async with ai.stream(model, prompt) as stream:
+            async for _ in stream:
+                pass
+        message = stream.message
+    else:
+        message = await ai.generate(model, prompt)
+    assert message.provider_metadata == {
+        "gateway": {
+            "gatewayCost": "0.001183",
+            "generationId": "gen_01M97SG1YPH59C6JGG967J46A0",
+            "finish_reason": "STOP",
+        },
+    }
 
 
 class TestStreaming:

@@ -558,15 +558,16 @@ FINISH_REASONS: dict[str, str] = {
 
 
 def parse_finish_reason(
-    value: Any,
+    value: Any, wire_metadata: Any = None
 ) -> tuple[str | None, dict[str, Any] | None]:
     """Normalize a wire finish reason.
 
     Accepts both shapes the gateway has used: a bare string (early v3) and
     the ``{unified, raw}`` object (late v3 and v4).  Returns the normalized
-    finish reason plus provider metadata carrying the raw provider reason
-    when it adds information.  ``"unknown"`` means the provider didn't
-    report a reason.
+    finish reason plus preserved wire ``providerMetadata``, merged with
+    ``gateway.finish_reason`` when the raw reason adds information. Wire
+    values win on conflicts; non-mapping ``gateway`` values are preserved
+    as-is. ``"unknown"`` means the provider didn't report a reason.
     """
     raw_reason: str | None = None
     if isinstance(value, dict):
@@ -578,9 +579,16 @@ def parse_finish_reason(
         finish_reason = FINISH_REASONS.get(value, "other")
         if value not in FINISH_REASONS:
             raw_reason = raw_reason or value
+    metadata = dict(wire_metadata) if isinstance(wire_metadata, Mapping) else {}
     if raw_reason is not None and raw_reason != finish_reason:
-        return finish_reason, {"gateway": {"finish_reason": raw_reason}}
-    return finish_reason, None
+        if "gateway" not in metadata:
+            metadata["gateway"] = {"finish_reason": raw_reason}
+        elif isinstance(metadata["gateway"], Mapping):
+            metadata["gateway"] = {
+                "finish_reason": raw_reason,
+                **metadata["gateway"],
+            }
+    return finish_reason, metadata or None
 
 
 def parse_usage(data: Any) -> types.usage.Usage:
@@ -673,6 +681,7 @@ async def generate_image(
         usage = types.usage.Usage(
             input_tokens=usage_data.get("inputTokens") or 0,
             output_tokens=usage_data.get("outputTokens") or 0,
+            raw=usage_data,
         )
 
     files: list[types.messages.FilePart] = []
