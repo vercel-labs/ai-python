@@ -1,70 +1,317 @@
 ---
 title: "ai.errors"
-description: Reference for SDK error types.
+description: Reference for framework errors, provider errors, and HTTP status mapping.
 type: reference
-summary: Reference for ai.errors.
+summary: Complete error inheritance, constructor fields, and retry metadata.
 ---
 
-`ai.errors` contains the framework and provider error hierarchy.
+Import the following symbols from `ai.errors`. Stability: `stable`.
+The hierarchy describes SDK error categories. Provider-specific adapters decide
+which category a concrete upstream failure uses.
 
-## Base Errors
+## Inheritance
 
-Base errors are not tied to a provider HTTP response.
+```text
+Exception
+└── AIError
+    ├── ConfigurationError
+    │   └── InstallationError
+    ├── UnsupportedProviderError
+    └── ProviderError
+        ├── ProviderNotConfiguredError
+        └── ProviderAPIError
+            ├── ProviderConnectionError
+            │   └── ProviderTimeoutError
+            ├── ProviderResponseError
+            │   └── ProviderIncompleteResponseError
+            └── ProviderStatusError
+                ├── ProviderBadRequestError
+                ├── ProviderAuthenticationError
+                ├── ProviderPermissionDeniedError
+                ├── ProviderNotFoundError
+                │   └── ProviderModelNotFoundError
+                ├── ProviderConflictError
+                ├── ProviderRequestTooLargeError
+                ├── ProviderUnprocessableEntityError
+                ├── ProviderRateLimitError
+                ├── ProviderInternalServerError
+                │   └── ProviderOverloadedError
+                ├── ProviderServiceUnavailableError
+                └── ProviderDeadlineExceededError
+```
 
-- `AIError`
-- `ConfigurationError`
-- `InstallationError`
-- `UnsupportedProviderError`
+The tree lists every exception exported by `ai.errors`. `HTTPErrorContext` is a
+separate dataclass, not an exception.
 
-## Provider Errors
+## Base errors
 
-Provider errors represent failures raised by model providers.
+`AIError`, `ConfigurationError`, and `InstallationError` inherit the standard
+`Exception` constructor without extra fields. `ConfigurationError` means SDK
+configuration is missing or invalid. `InstallationError` means a required
+optional dependency is absent.
 
-- `ProviderError`
-- `ProviderNotConfiguredError`
-- `ProviderAPIError`
-- `ProviderConnectionError`
-- `ProviderTimeoutError`
-- `ProviderResponseError`
-- `ProviderIncompleteResponseError`
+Construct these exceptions as `AIError(*args)`, `ConfigurationError(*args)`, or
+`InstallationError(*args)`. Instances retain standard exception `args`.
+These constructors do not accept keyword arguments.
 
-`ProviderAPIError` includes `request_id`, `http_context`, `body`, `code`,
-`param`, `type`, and `is_retryable`.
+### UnsupportedProviderError
 
-## Provider Status Errors
+```python signature=ai.errors.UnsupportedProviderError.__init__
+def __init__(self, provider_id: str) -> None: ...
+```
 
-Status errors represent provider responses with non-success HTTP status codes.
+`UnsupportedProviderError` stores `provider_id`. The exception message is
+`f"unsupported provider {provider_id!r}"`. Copy and pickle reconstruction retain
+the provider ID instead of formatting the message a second time.
 
-- `ProviderStatusError`
-- `ProviderBadRequestError`
-- `ProviderAuthenticationError`
-- `ProviderPermissionDeniedError`
-- `ProviderNotFoundError`
-- `ProviderModelNotFoundError`
-- `ProviderConflictError`
-- `ProviderRequestTooLargeError`
-- `ProviderUnprocessableEntityError`
-- `ProviderRateLimitError`
-- `ProviderInternalServerError`
-- `ProviderServiceUnavailableError`
-- `ProviderDeadlineExceededError`
-- `ProviderOverloadedError`
+### Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `ConfigurationError` | Required configuration is missing or invalid | Raised by the responsible configuration path | No configured operation result |
+| `InstallationError` | An operation needs an absent optional dependency | Raised by dependency loading | Dependency not loaded |
+| `UnsupportedProviderError` | Provider resolution does not recognize the provider ID | Raised to the caller | No provider resolved |
+| `TypeError` | Caller supplies unsupported constructor arguments | Propagates | Exception object not created |
+
+### Limits and non-guarantees
+
+- `AIError` is not a universal wrapper. Validation errors, user exceptions, and
+  standard Python errors can propagate outside this hierarchy.
+- These constructors do not configure providers, install packages, or retry operations.
+
+## ProviderError
+
+```python signature=ai.errors.ProviderError.__init__
+def __init__(
+    self,
+    message: str = "Provider request failed",
+    *,
+    provider: str | None = None,
+) -> None: ...
+```
+
+`ProviderError` stores `message` and `provider`. The standard exception `args`
+contains the message. `ProviderNotConfiguredError` inherits this exact constructor
+and these fields. `provider=None` means no provider name or ID was supplied.
+
+### Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `ProviderNotConfiguredError` | Provider lacks required configuration | Propagates from provider setup or access | Provider operation cannot proceed |
+| `ProviderError` | A provider failure has no narrower category | Propagates to caller | No successful provider result |
+
+### Limits and non-guarantees
+
+- Constructors store values without runtime type validation.
+- `ProviderError` alone has no HTTP context, request ID, or retry flag.
+- Missing provider configuration is a `ProviderError`, not a `ConfigurationError` subclass.
+
+## ProviderAPIError
+
+```python signature=ai.errors.ProviderAPIError.__init__
+def __init__(
+    self,
+    message: str = "Provider request failed",
+    *,
+    provider: str | None = None,
+    request_id: str | None = None,
+    http_context: HTTPErrorContext | None = None,
+    body: object | None = None,
+    code: str | None = None,
+    param: str | None = None,
+    error_type: str | None = None,
+    is_retryable: bool | None = None,
+) -> None: ...
+```
+
+All descendants in the inheritance tree inherit this constructor except
+`ProviderModelNotFoundError`, whose constructor is below. Every API error has
+all the following fields:
+
+| Field | Type | Meaning and default |
+| --- | --- | --- |
+| `message` | `str` | Human-readable message, default `"Provider request failed"` |
+| `provider` | `str \| None` | Provider name or ID, default `None` |
+| `request_id` | `str \| None` | Provider-assigned request identifier, default `None` |
+| `http_context` | `HTTPErrorContext \| None` | Status and optional concrete request and response, default `None` |
+| `body` | `object \| None` | Upstream decoded or exposed response body, default `None` |
+| `code` | `str \| None` | Provider-specific machine code, default `None` |
+| `param` | `str \| None` | Associated request parameter, default `None` |
+| `type` | `str \| None` | Constructor argument `error_type`, default `None` |
+| `is_retryable` | `bool` | Explicit override or status-derived value |
+
+`is_retryable=None` selects the default. The default is `True` for HTTP 408, 409,
+429, and every status greater than or equal to 500. Every other status gives
+`False`. No HTTP context gives `False`. An explicit `True` or `False` overrides
+the default. Error subclasses do not independently change the default.
+For example, direct `ProviderTimeoutError()` construction defaults to `False`.
+OpenAI, Anthropic, and TypeSafe transport mappers explicitly set retryable
+connection and timeout errors to `True`.
+
+### Non-status categories
+
+| Class | Trigger category | Additional fields |
+| --- | --- | --- |
+| `ProviderConnectionError` | Client cannot connect | None |
+| `ProviderTimeoutError` | Request times out | None |
+| `ProviderResponseError` | Malformed or unexpected response | None |
+| `ProviderIncompleteResponseError` | Stream ends without the provider's finish event | None |
+
+`ProviderStatusError` represents a non-success HTTP response. The complete
+status-subclass map appears under [HTTP status mapping](#http-status-mapping).
+`ProviderServiceUnavailableError` and `ProviderDeadlineExceededError` inherit
+directly from `ProviderStatusError`, not `ProviderInternalServerError`.
+
+### ProviderModelNotFoundError
+
+```python signature=ai.errors.ProviderModelNotFoundError.__init__
+def __init__(
+    self,
+    message: str = "Model not found",
+    *,
+    model_id: str | None = None,
+    provider: str | None = None,
+    request_id: str | None = None,
+    http_context: HTTPErrorContext | None = None,
+    body: object | None = None,
+    code: str | None = None,
+    param: str | None = None,
+    error_type: str | None = None,
+    is_retryable: bool | None = None,
+) -> None: ...
+```
+
+The class adds `model_id: str | None`, default `None`, to every API-error field.
+OpenAI, Anthropic, and TypeSafe mappers select the model-specific class for HTTP
+404 when the mapper receives a model ID. The status-only helper cannot make
+that distinction.
+
+### Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `ProviderAPIError` or a descendant | Provider adapter maps an upstream API, connection, timeout, response, or status failure | Exposes normalized fields and the selected category | No successful result from that failed attempt |
+| `ProviderIncompleteResponseError` | Model stream exhausts normally without a finish event | Core streaming code raises with `is_retryable=True` | Partial message can already exist |
+| `TypeError` or `AttributeError` | Direct construction supplies invalid arguments or an invalid HTTP-context object | Propagates without validation or normalization | Exception construction can fail |
+
+### Limits and non-guarantees
+
+- `is_retryable` is metadata, not an instruction that this constructor runs a retry.
+  See [stream retry behavior](/docs/reference/ai/stream).
+- Retryability does not guarantee success or make an operation idempotent.
+- Constructors do not infer HTTP context, request IDs, codes, or a model ID from the message.
+- `error_type=` stores `.type`. There is no separate `.error_type` field.
+- Upstream SDKs differ in `body` shape and request-ID headers. The SDK does not
+  normalize provider-specific body schemas into one schema.
+- Transport failures usually have `http_context=None`. A retryable transport
+  error need not have an HTTP response.
+- Partial streaming output does not become complete merely because an exception is retryable.
+
+```python test
+from ai import errors
+
+assert not errors.ProviderTimeoutError().is_retryable
+assert not errors.ProviderAPIError().is_retryable
+assert errors.ProviderAPIError(
+    http_context=errors.HTTPErrorContext(status_code=408)
+).is_retryable
+error = errors.ProviderModelNotFoundError(
+    model_id="missing-model",
+    provider="example",
+    error_type="invalid_request_error",
+    http_context=errors.HTTPErrorContext(status_code=404),
+)
+assert isinstance(error, errors.ProviderNotFoundError)
+assert error.message == "Model not found"
+assert error.model_id == "missing-model"
+assert error.type == "invalid_request_error"
+assert not error.is_retryable
+assert errors.ProviderAPIError(
+    http_context=errors.HTTPErrorContext(status_code=503), is_retryable=False
+).is_retryable is False
+```
 
 ## HTTPErrorContext
 
-`HTTPErrorContext` exposes normalized HTTP context from provider errors.
+Import `HTTPErrorContext` from `ai.errors`. Stability: `stable`.
 
-```python
-context.status_code
-context.request
-context.response
+```python schema=ai.errors.HTTPErrorContext
+@dataclasses.dataclass(frozen=True)
+class HTTPErrorContext:
+    status_code: int
+    request: httpx.Request | None = None
+    response: httpx.Response | None = None
 ```
 
-## http_status_to_provider_status_error_class
+`httpx` in the source annotations aliases `httpx2`, not the `httpx` package.
+`status_code` is required. `request` and `response` retain concrete upstream
+objects when available. AI Gateway and TypeSafe set only `status_code` when
+constructing HTTP context. Both providers leave `request=None` and `response=None`.
 
-`http_status_to_provider_status_error_class` returns the provider status error
-class for an HTTP status code.
+### Failures and exceptions
 
-```python
-error_cls = ai.errors.http_status_to_provider_status_error_class(429)
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `TypeError` | Required `status_code` is omitted or constructor arguments do not match | Dataclass constructor raises | Context not created |
+| `dataclasses.FrozenInstanceError` | Caller assigns a field | Propagates | Field unchanged |
+
+### Limits and non-guarantees
+
+- The dataclass does not validate HTTP status ranges or runtime field types.
+- Frozen fields do not freeze referenced request and response objects.
+- Context does not fetch a body, close resources, or make another request.
+- Request and response objects can contain sensitive headers or payloads. Review before logging.
+
+## HTTP status mapping
+
+Import `http_status_to_provider_status_error_class` from `ai.errors`.
+Stability: `stable`.
+
+```python signature=ai.errors.http_status_to_provider_status_error_class
+def http_status_to_provider_status_error_class(
+    status_code: int,
+) -> type[ProviderStatusError]: ...
+```
+
+The function returns a class, not an exception instance. Explicit rows take
+precedence over the fallback rows.
+
+| Status | Returned class | Default retryable with that HTTP context |
+| --- | --- | --- |
+| 400 | `ProviderBadRequestError` | `False` |
+| 401 | `ProviderAuthenticationError` | `False` |
+| 403 | `ProviderPermissionDeniedError` | `False` |
+| 404 | `ProviderNotFoundError` | `False` |
+| 409 | `ProviderConflictError` | `True` |
+| 413 | `ProviderRequestTooLargeError` | `False` |
+| 422 | `ProviderUnprocessableEntityError` | `False` |
+| 429 | `ProviderRateLimitError` | `True` |
+| 503 | `ProviderServiceUnavailableError` | `True` |
+| 504 | `ProviderDeadlineExceededError` | `True` |
+| 529 | `ProviderOverloadedError` | `True` |
+| Other values greater than or equal to 500 | `ProviderInternalServerError` | `True` |
+| All other values, including 408 | `ProviderStatusError` | `True` for 408, otherwise `False` |
+
+Failures and exceptions: None for integer inputs.
+
+Limits and non-guarantees:
+
+- The function does not validate status ranges. Even 200 returns `ProviderStatusError`.
+- The function does not instantiate, raise, or retry an error.
+- The function does not return `ProviderModelNotFoundError` because no model ID is an input.
+- Provider adapters can select a category using upstream exception types before
+  falling back to this function. The helper alone does not describe every adapter mapping.
+
+```python test
+from ai import errors
+
+cls = errors.http_status_to_provider_status_error_class(429)
+assert cls is errors.ProviderRateLimitError
+error = cls(http_context=errors.HTTPErrorContext(status_code=429))
+assert error.is_retryable
+assert errors.http_status_to_provider_status_error_class(408) is errors.ProviderStatusError
+assert errors.http_status_to_provider_status_error_class(200) is errors.ProviderStatusError
+assert errors.http_status_to_provider_status_error_class(599) is errors.ProviderInternalServerError
+assert not issubclass(errors.ProviderServiceUnavailableError, errors.ProviderInternalServerError)
 ```

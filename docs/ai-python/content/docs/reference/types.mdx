@@ -1,49 +1,266 @@
 ---
 title: "ai.types"
-description: "Reference for lower-level public type helper modules."
+description: Reference for normalized token usage and local media helpers.
 type: reference
-summary: "Reference for public type helpers that are not top-level imports."
+summary: Schemas, defaults, encoding rules, and media-detection limits.
 ---
 
-Most message, event, and tool APIs are documented under the root aliases
-`ai.messages`, `ai.events`, and `ai.tools`. Use `ai.types` for lower-level
-helper modules that do not have a shorter public alias.
+`ai.types` exports the `events`, `media`, `messages`, `tools`, and `usage` modules.
+The root aliases have separate references for [messages](/docs/reference/messages),
+[events](/docs/reference/events), and [tools](/docs/reference/tools).
 
-## ai.types.media
+## Usage
 
-`ai.types.media` contains URL, data URL, media type inference, and magic-byte
-detection helpers.
+Import `Usage` from `ai.types.usage`. Stability: `stable`.
+`Usage` is a frozen Pydantic model for normalized token counts.
 
-URL helpers:
-
-- `is_url`
-- `is_downloadable_url`
-- `split_data_url`
-
-Encoding helpers:
-
-- `data_to_base64`
-- `data_to_data_url`
-
-Media type helpers:
-
-- `infer_media_type`
-- `detect_media_type`
-- `detect_image_media_type`
-- `detect_audio_media_type`
-
-## ai.types.usage
-
-`Usage` is normalized token usage from a single model call.
-
-```python
-usage.input_tokens
-usage.output_tokens
-usage.reasoning_tokens
-usage.cache_read_tokens
-usage.cache_write_tokens
-usage.raw
-usage.total_tokens
+```python schema=ai.types.usage.Usage
+class Usage(pydantic.BaseModel):
+    input_tokens: int = 0
+    output_tokens: int = 0
+    reasoning_tokens: int | None = None
+    cache_read_tokens: int | None = None
+    cache_write_tokens: int | None = None
+    raw: dict[str, Any] | None = None
 ```
 
-Use `usage_a + usage_b` to accumulate usage across calls.
+- `input_tokens` includes cached and uncached input tokens.
+- `output_tokens` counts output tokens.
+- `reasoning_tokens`, `cache_read_tokens`, and `cache_write_tokens` are optional
+  breakdowns. `None` means not reported. `0` means reported as zero.
+- `raw` retains a provider-specific usage dictionary for one call.
+- The read-only `total_tokens` property returns `input_tokens + output_tokens`.
+  Optional breakdowns do not add extra tokens to that total.
+
+```python signature=ai.types.usage.Usage.__add__
+def __add__(self, other: Usage) -> Usage: ...
+```
+
+`usage_a + usage_b` returns a new `Usage`. Addition sums input and output counts.
+For each optional breakdown, addition returns `None` only when both operands
+contain `None`. Otherwise, addition treats `None` as zero. Addition always drops
+both `raw` dictionaries. The result has `raw=None`. Neither operand changes.
+
+### Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | Construction receives an invalid field value | Propagates | Model not created |
+| `pydantic.ValidationError` | A caller assigns a field on the frozen model | Propagates | Field unchanged |
+| `AttributeError` | Addition receives an operand without usage attributes | Propagates | Original usage unchanged |
+
+### Limits and non-guarantees
+
+- Omitted input and output counts default to `0`, not `None`.
+- The model does not enforce nonnegative counts or consistency between breakdowns and totals.
+- Pydantic's normal coercion applies. The model does not enable strict validation.
+- Frozen fields do not make the nested `raw` dictionary immutable.
+- Addition does not preserve provider-specific metadata. Save per-call `raw` separately.
+
+```python test
+from ai.types.usage import Usage
+
+left = Usage(input_tokens=10, reasoning_tokens=None, raw={"provider": "a"})
+right = Usage(output_tokens=4, reasoning_tokens=2, cache_read_tokens=0)
+combined = left + right
+assert combined.total_tokens == 14
+assert combined.reasoning_tokens == 2
+assert combined.cache_read_tokens == 0
+assert combined.cache_write_tokens is None
+assert combined.raw is None
+assert left.raw == {"provider": "a"}
+assert Usage().model_dump() == {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "reasoning_tokens": None,
+    "cache_read_tokens": None,
+    "cache_write_tokens": None,
+    "raw": None,
+}
+```
+
+## Media helpers
+
+Import the following functions from `ai.types.media`. Stability: `stable`.
+The helpers inspect supplied strings and bytes. The helpers do not fetch URLs,
+read media files, or decode images, audio, or video. `infer_media_type` uses
+Python's `mimetypes` registry, whose initialization can read system MIME mappings.
+
+A URL classification is not URL validation or download authorization.
+See [file-part construction](/docs/reference/messages) for conversion into message input.
+
+### URL classification
+
+```python signature=ai.types.media.is_url
+def is_url(data: str) -> bool: ...
+```
+
+`is_url` returns `True` for the exact prefixes `http://`, `https://`, and `data:`.
+
+```python signature=ai.types.media.is_downloadable_url
+def is_downloadable_url(data: str) -> bool: ...
+```
+
+`is_downloadable_url` returns `True` for the exact prefixes `http://` and `https://`.
+A `data:` URL returns `False`.
+
+Failures and exceptions: None for string inputs.
+
+Limits and non-guarantees:
+
+- Prefix checks are case-sensitive. `HTTPS://example.com` returns `False`.
+- Neither helper validates a host, path, credentials, public address, or reachable resource.
+- `is_downloadable_url` does not make a request or apply a downloader's security policy.
+
+### Data URL parsing
+
+```python signature=ai.types.media.split_data_url
+def split_data_url(url: str) -> tuple[str | None, str | None]: ...
+```
+
+`split_data_url` requires a `data:` prefix and a comma. The function splits at the
+first comma. The first header segment after `data:` supplies the media type.
+The entire suffix after the comma supplies the content string.
+An empty media type or content string becomes `None` independently.
+A missing prefix or comma returns `(None, None)`.
+
+Failures and exceptions: None for string inputs.
+
+Limits and non-guarantees:
+
+- Parsing does not require `;base64` and does not validate or decode the content.
+- Parsing does not URL-decode percent-encoded data.
+- A syntactically accepted result does not prove a valid media type or payload.
+
+### Base64 conversion
+
+```python signature=ai.types.media.data_to_base64
+def data_to_base64(data: str | bytes) -> str: ...
+```
+
+- Bytes become standard base64 encoded as ASCII.
+- A `data:` string with nonempty extracted content returns that content unchanged.
+- An HTTP URL, an HTTPS URL, or any other string returns unchanged.
+- A malformed or empty-content `data:` string returns the original string.
+
+Failures and exceptions: None for declared input types.
+
+Limits and non-guarantees:
+
+- The function does not validate base64 strings.
+- The function does not fetch HTTP URLs or encode arbitrary text strings.
+- A data URL's content need not be base64 for the function to return that content.
+
+### Data URL conversion
+
+```python signature=ai.types.media.data_to_data_url
+def data_to_data_url(data: str | bytes, media_type: str) -> str: ...
+```
+
+An `is_url(data)` string passes through unchanged, including malformed `data:`
+strings. Other input becomes `data:{media_type};base64,{data_to_base64(data)}`.
+
+Failures and exceptions: None for declared input types.
+
+Limits and non-guarantees:
+
+- An existing URL's media type is not replaced by `media_type`.
+- The function does not validate `media_type` or verify that bytes match the label.
+- Non-URL strings are assumed to contain base64 and are not encoded again.
+
+### Media type inference
+
+```python signature=ai.types.media.infer_media_type
+def infer_media_type(url: str) -> str: ...
+```
+
+For a `data:` URL, the function returns a nonempty media type before the first
+semicolon or comma. A comma and payload are not required for that branch.
+Other strings pass to `mimetypes.guess_type(url)`. A successful guess returns the
+MIME type and discards the encoding value.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `ValueError` | No nonempty data-URL media type and no MIME guess | Raises with a request to provide `media_type` explicitly | No result returned, no media fetched |
+
+Limits and non-guarantees:
+
+- Inference uses text and filename suffixes, not content bytes or HTTP headers.
+- Results depend on Python's MIME registry and platform mappings.
+- The function passes the complete string to `mimetypes.guess_type`. URL query strings are not stripped.
+- A data-URL label is trusted without validation.
+
+### Magic-byte detection
+
+```python signature=ai.types.media.detect_media_type
+def detect_media_type(
+    data: bytes | str,
+    signatures: list[_Signature],
+) -> str | None: ...
+```
+
+`_Signature` is the source annotation, not a public type import. Each entry is
+`tuple[str, tuple[int | None, ...]]`. The string is the returned media type.
+Each integer matches one byte. `None` matches any byte in that position.
+The first matching entry wins.
+
+```python signature=ai.types.media.detect_image_media_type
+def detect_image_media_type(data: bytes | str) -> str | None: ...
+```
+
+```python signature=ai.types.media.detect_audio_media_type
+def detect_audio_media_type(data: bytes | str) -> str | None: ...
+```
+
+```python signature=ai.types.media.detect_video_media_type
+def detect_video_media_type(data: bytes | str) -> str | None: ...
+```
+
+The wrappers select `IMAGE_SIGNATURES`, `AUDIO_SIGNATURES`, or `VIDEO_SIGNATURES`.
+
+| Signature list | Recognized labels, in matching order | Special processing |
+| --- | --- | --- |
+| `IMAGE_SIGNATURES` | GIF, PNG, JPEG, WebP, BMP, TIFF, AVIF, HEIC | Byte-prefix matching |
+| `AUDIO_SIGNATURES` | MPEG, WAV, Ogg, FLAC, AAC, MP4, WebM | Strips an initial ID3v2 tag when possible |
+| `VIDEO_SIGNATURES` | MP4, WebM, QuickTime, AVI | MP4 precedes QuickTime, so overlapping QuickTime prefixes return `video/mp4` |
+
+Detection inspects at most the first 24 decoded bytes. For base64 strings,
+detection reads the first 48 characters, adds padding, and decodes that prefix.
+A decode failure or no match returns `None`.
+
+ID3 stripping applies only when `signatures is AUDIO_SIGNATURES`, not when a
+caller passes a copy. A byte payload must have a 10-byte ID3 header. The encoded
+branch recognizes the `SUQz` prefix. That branch can decode and re-encode the full
+payload to remove the tag. An invalid or unusable tag leaves the original data.
+
+Failures and exceptions: None for declared data types and well-formed signature lists.
+Base64 decode failures return `None` rather than raising.
+
+Limits and non-guarantees:
+
+- Pass raw bytes or a base64 string, not an HTTP URL or a complete data URL.
+  Use `split_data_url` to obtain the content first.
+- Signature detection does not validate a complete media file or establish safety.
+- Only listed prefixes match. A valid file can return `None`.
+- Overlapping formats can share a prefix. The first match, not the most specific match, wins.
+- Generic signatures longer than 24 bytes cannot match.
+- The signature lists are mutable module-level lists. Changes affect subsequent wrapper calls.
+- Audio ID3 stripping can allocate memory proportional to the full encoded payload.
+
+```python test
+from ai.types import media
+
+assert media.is_url("https://")
+assert not media.is_downloadable_url("data:image/png;base64,iVBORw==")
+assert media.split_data_url("data:;base64,") == (None, None)
+assert media.split_data_url("data:text/plain,hello") == ("text/plain", "hello")
+assert media.data_to_base64("data:text/plain,hello") == "hello"
+assert media.data_to_data_url(b"abc", "text/plain") == "data:text/plain;base64,YWJj"
+assert media.data_to_base64("https://example.com/file") == "https://example.com/file"
+assert media.infer_media_type("data:image/png") == "image/png"
+assert media.detect_image_media_type(b"\x89PNG") == "image/png"
+assert media.detect_video_media_type(b"\x00\x00\x00\x18ftyp") == "video/mp4"
+assert media.detect_image_media_type(b"unknown") is None
+assert media.detect_audio_media_type("!") is None
+assert media.detect_media_type(b"AB", [("custom/type", (65, None))]) == "custom/type"
+```
