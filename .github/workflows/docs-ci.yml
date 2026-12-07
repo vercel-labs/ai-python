@@ -82,7 +82,7 @@ jobs:
           grep -q '/docs/reference/' llms.txt
           status=$(curl --silent --show-error --location --output reference.md \
             --write-out '%{http_code}' -H 'Accept: text/markdown' \
-            http://localhost:3000/docs/reference/ai.md)
+            http://localhost:3000/docs/reference/ai/agent.md)
           test "$status" = 200
           node --input-type=module <<'JS'
           import { readFileSync } from 'node:fs';
