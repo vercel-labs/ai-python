@@ -2,639 +2,982 @@
 title: "ai.telemetry"
 description: Reference for spans, adapters, sinks, and the OpenTelemetry exporter.
 type: reference
-summary: Reference for ai.telemetry.
+summary: Span schemas, lifecycle, delivery rules, and OpenTelemetry mapping.
 ---
 
-`ai.telemetry` contains instrumentation for tracing agent runs, model calls,
-tool executions, and other work in a provider-agnostic way.
+Import from `ai.telemetry`. Stability: `stable`, except the compatibility paths marked deprecated below.
+`ai.telemetry.otel` requires the `ai[otel]` extra. External-harness data types are experimental.
 
-`ai.experimental_telemetry` is a deprecated alias for `ai.telemetry`.
-Use `Stream.telemetry_span` instead of the deprecated `Stream.experimental_span`.
+A span records one unit of work. `trace_id` groups spans. `parent_id` identifies a parent span.
+Only `Span.push()` reports state. Creating, mutating, or restoring a span does not report state.
+See the [telemetry guide](/docs/basics/telemetry) for setup and durable execution procedures.
 
-The high-level API consists of the `span()` context manager for creating custom spans,
-and an `@adapter` decorator for making adapters. It can be used to augment the built-in
-instrumentation.
+## Span records
 
-The underlying low-level API enables manual control over spans' lifecycles, as well as
-when and how they reach observability providers. It can be used in environments the
-context manager cannot serve; chiefly durable execution, where parts of the app must be
-free of side effects, and things are being passed around as JSON.
+`Span` is a mutable Pydantic model, generic in its data type.
+`messages_` means `ai.messages`. `usage_` means `ai.types.usage`.
+`_InferenceParams` means `ai.InferenceRequestParams` for static typing, but is `Any` at runtime.
+`DataT_co` is the covariant span-data type parameter. `DataT` is bounded by `SpanData`.
 
-## Spans
-
-A span is a record of one unit of work. Spans form a tree: every span carries
-a `trace_id` shared by the whole tree and a `parent_id` pointing at the span
-it ran under.
-
-It is a Pydantic model, generic in its data type: `Span[SpanData]`.
-
-| Field | Description |
-| --- | --- |
-| `name` | Span name. For typed spans, defaults to the data's `kind`. |
-| `data` | The typed payload describing the work. |
-| `id` | Span id. Can be empty on a no-op span. |
-| `trace_id` | Trace id shared by every span in one tree. |
-| `parent_id` | Id of the parent span, or `None` for a root. |
-| `started_at` | Start time in nanoseconds since the epoch, or `None` if not started. |
-| `ended_at` | End time in nanoseconds, or `None` while in flight. |
-| `error` | The `SpanError` that ended the span, or `None`. |
-| `replay` | `True` when the work is being [replayed](/docs/reference/ai/stream#replay) rather than performed live (resume, serverless re-entry). |
-| `set_as_current` | Whether the span sets itself as current. Adapters should respect it to keep nesting consistent. |
-| `events` | List of `SpanEvent` milestones. |
-| `trace_attrs` | User data propagated down the trace: a child gets a copy of its parent's `trace_attrs` at creation. |
-
-The lifecycle is encoded in the timestamps:
-
-1. `started_at=None` means the span has not started; 
-2. `ended_at is not None` means it is complete.
-
-The adapter registry uses this convention to decide which adapter method should handle
-a span in its current state: `on_span_start`, `on_span_event`, or `on_span_end`.
-
-A span can be serialized using `model_dump` / `model_validate` like any Pydantic model.
-Plain `Span.model_validate(...)` restores the framework data types by their `kind`
-discriminator; custom data types need `Span[MyData].model_validate(...)`.
-
-### Span data
-
-Every span carries a `data` field that describes the work. The type of
-`data` tells you what kind of span it is.
-
-`SpanData` is the protocol for span data: anything with a string `kind` property.
-Implement it with a Pydantic model to define your own typed spans:
-
-```python
-import pydantic
-from typing import Literal
-
-class RetrievalSpanData(pydantic.BaseModel):
-    kind: Literal["retrieval"] = "retrieval"
-    query: str
-    count: int | None = None
-
-async with ai.telemetry.span(RetrievalSpanData(query=q)) as sp:
-    docs = await search(q)
-    sp.data.count = len(docs)  # typed
+```python schema=ai.telemetry.Span
+class Span(pydantic.BaseModel, Generic[DataT_co]):
+    name: str
+    data: DataT_co
+    id: str
+    trace_id: str
+    parent_id: str | None = None
+    started_at: int | None = None
+    ended_at: int | None = None
+    error: SpanError | None = None
+    replay: bool = False
+    set_as_current: bool = True
+    events: list[SpanEvent] = pydantic.Field(default_factory=list)
+    trace_attrs: dict[str, Any] = pydantic.Field(default_factory=dict)
 ```
 
-A typed span is `Span[RetrievalSpanData]`, so assignments to `sp.data` fields are type
-checked. To correctly restore a span with a custom data type, use
-`Span[RetrievalSpanData].model_validate(...)`.
+`name`, `data`, `id`, and `trace_id` are required constructor fields.
+`schema_version = 5` is a class constant, not a serialized model field.
+Timestamps use nanoseconds since the epoch. `started_at=None` means not started.
+`ended_at is not None` means complete. The model does not enforce timestamp order or a single end.
+`replay` marks replayed work. `set_as_current` tells adapters whether to set vendor context.
 
-Built-in data types:
+- Bare `Span.model_validate(...)` attempts the built-in `kind` discriminator union, then permits arbitrary data through `Any`.
+- Use `Span[MyData].model_validate(...)` to restore custom Pydantic data identity, including external-harness types.
+- JSON serialization can fail for arbitrary custom data. Serialization is not a universal lossless round trip.
+- A child inherits `trace_attrs` at creation through `dict(parent.trace_attrs)`. The copy is shallow.
+  Nested values remain shared. Later top-level parent changes do not propagate.
+- Delivery snapshots use a deep copy. A snapshot is detached from subsequent source-span mutation, not immutable to sinks.
 
-| Type | Kind | Describes |
-| --- | --- | --- |
-| `RunSpanData` | `run` | One `Agent.run`: the whole loop. |
-| `LoopTurnSpanData` | `loop_turn` | One turn of the default agent loop. |
-| `AiStreamSpanData` | `ai_stream` | One streaming model call. |
-| `AiGenerateSpanData` | `ai_generate` | One buffered language-model call. |
-| `EmbedSpanData` | `embed` | One embedding operation. |
-| `GenerateAudioSpanData` | `generate_audio` | One audio generation operation. |
-| `GenerateImageSpanData` | `generate_image` | One image generation operation. |
-| `GenerateVideoSpanData` | `generate_video` | One video generation operation. |
-| `RerankSpanData` | `rerank` | One reranking operation. |
-| `TranscribeSpanData` | `transcribe` | One transcription operation. |
-| `DecideSpanData` | `decide` | One typed decision operation. |
-| `ToolExecutionSpanData` | `tool_execution` | One tool execution, from dispatch to result. |
-| `HookSpanData` | `hook` | One hook suspension, from deferred until resolved or cancelled. |
-| `CustomSpanData` | `custom` | A user span made with `span("name")`; its attributes live in `attrs`. |
+### Span data schemas
 
-`RunSpanData` carries the agent name, model, input messages, tool names, and
-parameters; `blocked`, `final_message`, and `usage` are set at span end.
-`blocked` is `True` when the run ended suspended on an unresolved hook.
+`SpanData` requires a string `kind` property. Use a Pydantic model for typed serialization.
 
-`AiStreamSpanData` carries the model, messages, parameters, and tool names of
-one call; the response `message`, `usage`, `finish_reason`, `response_id`,
-and `response_model` are set at span end.
+```python
+# Fragment (not standalone)
+class SpanData(Protocol):
+    @property
+    def kind(self) -> str: ...
+```
 
-`AiGenerateSpanData` carries the same request and response fields for
-`ai.generate` calls.
+The following schemas contain every field of the 14 built-in data models.
+A field without a default is required. Fields with `None` defaults can remain unset at completion.
+The models do not promise that every provider populates every optional field.
 
-Each `ai.ops` function has its own span data. All carry `model` and
-`provider`, as well as modality-specific fields.
+### Agent runs and loop turns
 
-`ToolExecutionSpanData` carries `tool_name`, `tool_call_id`,
-`tool_description`, and `args`; `result`, `model_input`, and `is_error` are
-set at span end. `model_input` is set only when the value the model sees
-differs from `result`.
+`RunSpanData` describes one `Agent.run`. At run end, `blocked` marks suspension on an unresolved hook.
+`final_message` is the last assistant message, if any. `usage` sums usage from produced messages.
+`LoopTurnSpanData` groups model and tool spans in one default-loop turn. Only `kind` is defined.
 
-`LoopTurnSpanData` has no fields. It exists so adapters can group a turn's
-model and tool spans. Turn order is given by `started_at` and `parent_id`.
+```python schema=ai.telemetry.RunSpanData
+class RunSpanData(pydantic.BaseModel):
+    kind: Literal["run"] = "run"
+    agent: str
+    model: str
+    messages: list[messages_.Message]
+    provider: str | None = None
+    tool_names: list[str] | None = None
+    output_type: str | None = None
+    params: _InferenceParams | None = None
+    blocked: bool = False
+    final_message: messages_.Message | None = None
+    usage: usage_.Usage | None = None
+```
+
+```python schema=ai.telemetry.LoopTurnSpanData
+class LoopTurnSpanData(pydantic.BaseModel):
+    kind: Literal["loop_turn"] = "loop_turn"
+```
+
+### Language-model calls
+
+`AiStreamSpanData` describes a streaming call. `AiGenerateSpanData` describes a buffered call.
+Response fields are populated as the call completes.
+
+```python schema=ai.telemetry.AiStreamSpanData
+class AiStreamSpanData(pydantic.BaseModel):
+    kind: Literal["ai_stream"] = "ai_stream"
+    model: str
+    messages: list[messages_.Message]
+    params: _InferenceParams | None = None
+    provider: str | None = None
+    tool_names: list[str] | None = None
+    output_type: str | None = None
+    message: messages_.Message | None = None
+    usage: usage_.Usage | None = None
+    finish_reason: str | None = None
+    response_id: str | None = None
+    response_model: str | None = None
+```
+
+```python schema=ai.telemetry.AiGenerateSpanData
+class AiGenerateSpanData(pydantic.BaseModel):
+    kind: Literal["ai_generate"] = "ai_generate"
+    model: str
+    messages: list[messages_.Message]
+    params: _InferenceParams | None = None
+    provider: str | None = None
+    tool_names: list[str] | None = None
+    output_type: str | None = None
+    message: messages_.Message | None = None
+    usage: usage_.Usage | None = None
+    finish_reason: str | None = None
+    response_id: str | None = None
+    response_model: str | None = None
+```
+
+### Decision and modality operations
+
+These models describe the corresponding `ai.ops` operation.
+`warnings` holds provider warning records, not exceptions.
+
+```python schema=ai.telemetry.DecideSpanData
+class DecideSpanData(pydantic.BaseModel):
+    kind: Literal["decide"] = "decide"
+    model: str
+    provider: str | None = None
+    question_count: int
+    usage: usage_.Usage | None = None
+    answer_count: int | None = None
+    warnings: list[dict[str, Any]] | None = None
+```
+
+```python schema=ai.telemetry.EmbedSpanData
+class EmbedSpanData(pydantic.BaseModel):
+    kind: Literal["embed"] = "embed"
+    model: str
+    provider: str | None = None
+    input_count: int
+    usage: usage_.Usage | None = None
+    output_count: int | None = None
+    dimensions: int | None = None
+    warnings: list[dict[str, Any]] | None = None
+```
+
+```python schema=ai.telemetry.GenerateAudioSpanData
+class GenerateAudioSpanData(pydantic.BaseModel):
+    kind: Literal["generate_audio"] = "generate_audio"
+    model: str
+    provider: str | None = None
+    usage: usage_.Usage | None = None
+    output_count: int | None = None
+    warnings: list[dict[str, Any]] | None = None
+```
+
+```python schema=ai.telemetry.GenerateImageSpanData
+class GenerateImageSpanData(pydantic.BaseModel):
+    kind: Literal["generate_image"] = "generate_image"
+    model: str
+    provider: str | None = None
+    usage: usage_.Usage | None = None
+    output_count: int | None = None
+    warnings: list[dict[str, Any]] | None = None
+```
+
+```python schema=ai.telemetry.GenerateVideoSpanData
+class GenerateVideoSpanData(pydantic.BaseModel):
+    kind: Literal["generate_video"] = "generate_video"
+    model: str
+    provider: str | None = None
+    usage: usage_.Usage | None = None
+    output_count: int | None = None
+    warnings: list[dict[str, Any]] | None = None
+```
+
+```python schema=ai.telemetry.RerankSpanData
+class RerankSpanData(pydantic.BaseModel):
+    kind: Literal["rerank"] = "rerank"
+    model: str
+    provider: str | None = None
+    input_count: int
+    top_n: int | None = None
+    usage: usage_.Usage | None = None
+    output_count: int | None = None
+    warnings: list[dict[str, Any]] | None = None
+```
+
+```python schema=ai.telemetry.TranscribeSpanData
+class TranscribeSpanData(pydantic.BaseModel):
+    kind: Literal["transcribe"] = "transcribe"
+    model: str
+    provider: str | None = None
+    usage: usage_.Usage | None = None
+    duration_seconds: float | None = None
+    warnings: list[dict[str, Any]] | None = None
+```
+
+### Tools, hooks, and custom work
+
+`ToolExecutionSpanData.model_input` is set when the model-facing value differs from `result`, as with aggregators.
+`is_error=True` can describe an error tool result without a span exception.
+`HookSpanData` records suspension until resolution or cancellation. `tool_call_id` links an associated tool call.
+`CustomSpanData` is the payload for string-named spans.
+
+```python schema=ai.telemetry.ToolExecutionSpanData
+class ToolExecutionSpanData(pydantic.BaseModel):
+    kind: Literal["tool_execution"] = "tool_execution"
+    tool_name: str
+    tool_call_id: str
+    tool_description: str | None = None
+    args: dict[str, Any] | None = None
+    result: Any = None
+    model_input: Any = None
+    is_error: bool = False
+```
+
+```python schema=ai.telemetry.HookSpanData
+class HookSpanData(pydantic.BaseModel):
+    kind: Literal["hook"] = "hook"
+    label: str
+    hook_type: str
+    metadata: dict[str, Any]
+    tool_call_id: str | None = None
+    status: Literal["pending", "resolved", "cancelled"] = "pending"
+    resolution: dict[str, Any] | None = None
+```
+
+```python schema=ai.telemetry.CustomSpanData
+class CustomSpanData(pydantic.BaseModel):
+    kind: Literal["custom"] = "custom"
+    attrs: dict[str, Any]
+```
+
+### External-harness data
+
+Import from `ai.external`. Stability: `experimental`.
+These types describe an external CLI session and one assistant message from that session.
+Neither type belongs to the bare `Span` built-in discriminator union.
+See [external harnesses](/docs/reference/external) for session behavior.
+
+```python schema=ai.external.ExternalHarnessSessionSpanData
+class ExternalHarnessSessionSpanData(pydantic.BaseModel):
+    kind: Literal["external_session"] = "external_session"
+    harness: str
+    model: str | None = None
+    cwd: str
+    session_id: str | None = None
+```
+
+```python schema=ai.external.ExternalHarnessMessageSpanData
+class ExternalHarnessMessageSpanData(pydantic.BaseModel):
+    kind: Literal["external_message"] = "external_message"
+    harness: str
+    model: str | None = None
+    session_id: str | None = None
+    message: messages_.Message | None = None
+    usage: usage_.Usage | None = None
+    finish_reason: str | None = None
+```
 
 ### Events and errors
 
-`SpanEvent` is a named, timestamped milestone inside a span's lifetime,
-stored in `span.events`:
+Import `SpanEvent`, `SpanError`, and the event constants from `ai.telemetry`. Stability: `stable`.
+All fields below are required.
 
-| Field | Description |
-| --- | --- |
-| `name` | Event name, such as `first_token`. |
-| `time_ns` | Timestamp in nanoseconds from the ambient clock. |
-| `attrs` | Event attributes. |
-
-The SDK records its own events with shared name constants: `FIRST_TOKEN`,
-`RESPONSE_COMPLETE`, `HOOK_DEFERRED`, `HOOK_RESOLVED`, and `HOOK_CANCELLED`.
-Events on one span are delivered in list order; there is no ordering
-guarantee across spans.
-
-`SpanError` is a serializable record of the failure that ended a span:
-
-| Field | Description |
-| --- | --- |
-| `type` | Exception type name, such as `TimeoutError`. |
-| `message` | The error message. |
-
-Spans cross process boundaries, so the error can't be a live exception.
-`SpanError.from_exception(exc)` builds one from an exception.
-
-### High-level span API
-
-`span(name_or_data, /, *, parent=None, replay=False, set_as_current=True)`
-opens a span as an async context manager. It stamps the start time and
-pushes on enter, and stamps the end time (and the error, if the block
-raised) and pushes on exit:
-
-```python
-import ai
-
-async with ai.telemetry.span("retrieval") as sp:
-    sp.set_attrs(query=query)
-    docs = await search(query)
-    sp.set_attrs(count=len(docs))
+```python schema=ai.telemetry.SpanEvent
+class SpanEvent(pydantic.BaseModel):
+    name: str
+    time_ns: int
+    attrs: dict[str, Any]
 ```
 
-Inside the block the span is the *current span*: spans opened within it,
-including the spans the SDK opens, become its children. Nesting requires no
-explicit parent references.
-
-Parameters:
-
-| Parameter | Description |
-| --- | --- |
-| `name_or_data` | A span name for a user span, or a `SpanData` instance for a typed span. |
-| `parent` | Overrides the ambient parent: a live `Span`, or one restored from another process. The default parents under the current span. |
-| `replay` | Marks work that is being replayed (resume, serverless re-entry). Used primarily by the framework's internals. |
-| `set_as_current` | When `False`, the span does not become current; work done while it is open parents to *its* parent instead. Also meant mostly for internals. |
-
-Exceptions raised in the block are recorded on `span.error` and re-raised.
-
-Methods that are handy for custom instrumentation:
-
-- `Span.set_attrs(attrs=None, /, **kwargs)` merges attributes into a user
-  span:
-
-  ```python
-  sp.set_attrs({"output.value": title}, model="claude-haiku-4.5")
-  ```
-
-  `set_attrs()` only works on spans created with a string name (their data is
-  `CustomSpanData`). Framework spans carry typed data; assign their fields
-  directly.
-
-- `Span.add_event(name, attrs=None, /, **kwargs)` appends a named
-  milestone and returns it. The next push delivers it; the `span()` context
-  manager pushes on exit:
-
-  ```python
-  sp.add_event("cache_miss", key=key)
-  ```
-
-- `current_span()` returns the current span, or `None` when no span is open.
-
-
-### Low-level span API
-
-Use the low-level API to create and mutate `Span` objects, then push their
-state to the sink with `Span.push()`. Spans are Pydantic models.
-
-The following utilities connect manual spans to the built-in instrumentation.
-
-1. `create_span()` mints identity and takes the trace id, parentage, and a copy of
-   `trace_attrs` from `parent` (default: the current span; a fresh trace when there
-   is none). Nothing is reported.
-2. `stamp_start()` and `stamp_end()` write timestamps from the ambient clock. 
-   `stamp_end(error=...)` also records an error when given one, converting an
-   exception to a `SpanError`. Still nothing is reported.
-3. `use_span(span)` context manager makes the span current, so other spans can nest under
-   it automatically. Also no reporting.
-4. `push()` delivers a snapshot to the current sink. This is the only reporting step.
-
-
-```python
-sp = ai.telemetry.create_span("turn")
-sp.set_attrs(session=session_id)
-sp.stamp_start()
-await sp.push()                    # visible to adapters
-...                                # possibly elsewhere, later:
-await sp.stamp_end().push()        # complete
+```python schema=ai.telemetry.SpanError
+class SpanError(pydantic.BaseModel):
+    type: str
+    message: str
 ```
 
-You can push a span more than once; each push snapshots the whole span, and
-the last push with `ended_at` set is the complete record.
+```python signature=ai.telemetry.SpanError.from_exception
+def from_exception(exc: BaseException) -> SpanError:
+    ...
+```
 
-`use_span(None)` is a no-op, which keeps call sites free of conditionals.
+`SpanError.from_exception(exc)` uses `type(exc).__name__` and `str(exc)`. No live exception or traceback is stored.
+Event names are strings. User instrumentation can use other names.
 
-## Sinks
+| Constant | Value | SDK producer and attributes |
+| --- | --- | --- |
+| `FIRST_TOKEN` | `"first_token"` | First output other than `StreamStart` or `StreamEnd`; `event_type=type(event).__name__` |
+| `RESPONSE_COMPLETE` | `"response_complete"` | `StreamEnd`; no attributes |
+| `HOOK_DEFERRED` | `"hook_deferred"` | Live hook starts waiting; no attributes |
+| `HOOK_RESOLVED` | `"hook_resolved"` | Live hook resolves; no attributes |
+| `HOOK_CANCELLED` | `"hook_cancelled"` | Live hook is cancelled; optional `reason` from cancellation |
 
-A `Sink` is what receives pushed span snapshots.
+The SDK pushes after these milestones. Model-stream milestones require both the span and event to have `replay=False`.
+Pre-registered hook resolutions use a replay span without live waiting milestones.
+`Span.add_event()` only appends. A later push delivers the event.
+Events on one span use list order. There is no total ordering across spans.
 
-Sinks are considered a low-level API. Manually changing the current sink allows you to
-route spans *away* from adapters and into whatever container that sink is backed by.
+### Record failures and limits
 
-- The default sink is the adapter registry. It dispatches every span to an appropriate
-  method on every registered adapter based on span's state (see
-  [the low-level adapter API](#low-level-adapter-api)).
-- A `DictSink` sink stores spans in a dict.
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | Invalid constructor or `model_validate` data for a typed field | Propagates | No validated record returned |
+| Serialization error | A custom value cannot be dumped in the selected mode | Propagates | Original record remains available |
+| Exception from `str(exc)` | A custom exception cannot format itself in `SpanError.from_exception` | Propagates | No error record returned |
 
-`Sink` is a protocol with one method:
+- Pydantic construction validates fields. Later assignments are not a lifecycle validator.
+- Model validation does not report a span, deduplicate delivery, redact values, or deliver a missing parent.
+
+## Opening and selecting spans
+
+Import `span`, `create_span`, `current_span`, and `use_span` from `ai.telemetry`. Stability: `stable`.
+
+```python signature=ai.telemetry.span
+@overload
+def span(name_or_data: str, /, *, parent: Span | None=None, replay: bool=False, set_as_current: bool=True) -> contextlib.AbstractAsyncContextManager[Span[CustomSpanData]]:
+    ...
+
+@overload
+def span(name_or_data: DataT, /, *, parent: Span | None=None, replay: bool=False, set_as_current: bool=True) -> contextlib.AbstractAsyncContextManager[Span[DataT]]:
+    ...
+```
+
+```python signature=ai.telemetry.create_span
+@overload
+def create_span(name_or_data: str, /, *, parent: Span | None=None, replay: bool=False, set_as_current: bool=True) -> Span[CustomSpanData]:
+    ...
+
+@overload
+def create_span(name_or_data: DataT, /, *, parent: Span | None=None, replay: bool=False, set_as_current: bool=True) -> Span[DataT]:
+    ...
+```
+
+```python signature=ai.telemetry.current_span
+def current_span() -> Span | None:
+    ...
+```
+
+```python signature=ai.telemetry.use_span
+@contextlib.asynccontextmanager
+async def use_span(span_: Span | None) -> AsyncIterator[None]:
+    ...
+```
+
+`span(...)` returns an async context manager. `use_span(...)` is also an async context manager.
+
+| Input | Behavior |
+| --- | --- |
+| String `name_or_data` | Creates `CustomSpanData(attrs={})` and uses the string as `name` |
+| Typed `name_or_data` | Uses the instance as `data` and its `kind` as `name` |
+| `parent=None` | Uses `current_span()`. Creates a root only when no ambient span exists |
+| Explicit `parent` | Copies the parent's trace identity and shallow-copies `trace_attrs`; does not make that parent current |
+| `set_as_current=True` | `span()` makes the new span current inside the block |
+| `set_as_current=False` | Leaves the ambient current span unchanged; nested spans follow the ambient span, not the explicit parent |
+| `replay=True` | Marks the record as replayed work; does not itself replay application work |
+| `use_span(existing)` | Selects the existing record as current; no stamping or delivery |
+| `use_span(None)` | No-op, including inside an existing span; does not clear ambient context |
+
+`create_span` mints identity only. IDs use `ai.messages` randomness.
+`current_span()` reads task-local context, not the registry of all open spans.
+Use `set_as_current=False` for spans with overlapping lifetimes.
+Close current-setting contexts innermost-first in the task that opened each context.
+
+| Enabled `span()` phase | Observable state and action |
+| --- | --- |
+| Enter | Creates, stamps `started_at`, and pushes before setting current context |
+| Body | Yields the mutable span; nested instrumentation uses the selected context |
+| Body raises | Records any `BaseException` except `GeneratorExit`, only if `error is None`; re-raises |
+| Exit | Restores current context when valid, stamps `ended_at`, and pushes |
+| Invalid close order or task | Stamps and pushes the ended span, then raises `RuntimeError`; context restoration is not guaranteed |
+
+Scope and omitted paths: The table describes enabled context-manager spans. Manual spans and no-op spans use the rules below.
+A pre-existing `span.error` survives a body exception. `GeneratorExit` from stream closure is not recorded as an error.
+
+```python test
+import asyncio
+from ai import telemetry
+
+
+async def main() -> None:
+    async with telemetry.use_sink(telemetry.DictSink()):
+        async with telemetry.span("ambient") as ambient:
+            explicit = telemetry.create_span("explicit")
+            async with telemetry.span(
+                "wrapper", parent=explicit, set_as_current=False
+            ) as wrapper:
+                async with telemetry.span("child") as child:
+                    assert wrapper.parent_id == explicit.id
+                    assert child.parent_id == ambient.id
+                    async with telemetry.use_span(None):
+                        assert telemetry.current_span() is child
+
+
+asyncio.run(main())
+```
+
+### Disabled telemetry
+
+`is_enabled()` is true when the current context has a sink or the process registry contains an adapter.
+An active `use_span(...)` alone does not enable telemetry.
+
+```python signature=ai.telemetry.is_enabled
+def is_enabled() -> bool:
+    ...
+```
+
+- With no sink or adapter, `create_span` still constructs payload and Pydantic objects.
+  The no-op record has `id=""`, `trace_id=""`, `parent_id=None`, and `set_as_current=False`.
+- The no-op `span()` path does not stamp, push, set current context, or record body errors.
+  Body errors still propagate.
+- Explicit `stamp_start()` and `stamp_end()` read the clock even on no-op records.
+  `add_event()` still appends, with `time_ns=0` when `id` is empty.
+- `push()` on an empty-ID span remains a no-op if telemetry is enabled later.
+- Each worker process must register an adapter or enter `use_sink(...)` before creating reportable child spans.
+  Restoring a parent does not enable telemetry or export that parent.
+- There is no zero-overhead guarantee. Guard expensive instrumentation with `is_enabled()` when needed.
+
+### Opening failures
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `AttributeError` or `pydantic.ValidationError` | Invalid typed data lacks `kind` or fails model construction | Propagates before context entry | No span yielded |
+| Body `BaseException` | Enabled `span()` body raises | Records except `GeneratorExit`, preserves existing error, stamps and pushes, re-raises | Ended record remains available |
+| Body `BaseException` | Disabled `span()` body raises | Re-raises without error recording | No-op record has no automatic timestamps |
+| `RuntimeError` | Current-setting span closes out of order or in another task | Raises after end stamp and push | End delivered unless delivery itself aborts; context may remain invalid |
+| `ValueError` | `use_span` context token is reset from a different context | Propagates | Context restoration is not guaranteed |
+
+- Clock and ID-generator exceptions propagate. A failing clock or escaping sink `BaseException` can interrupt lifecycle operations.
+- Explicit `parent=None` cannot force a root under an ambient span. `use_span(None)` cannot clear that span either.
+- `use_span` does not check the selected record's timestamps or `set_as_current` flag.
+
+## Mutating and pushing spans
+
+Import `Span` from `ai.telemetry`. Stability: `stable`.
+
+```python signature=ai.telemetry.Span.set_attrs
+def set_attrs(self, attrs: Mapping[str, Any] | None=None, /, **kwargs: Any) -> None:
+    ...
+```
+
+```python signature=ai.telemetry.Span.add_event
+def add_event(self, name: str, attrs: Mapping[str, Any] | None=None, /, **kwargs: Any) -> SpanEvent:
+    ...
+```
+
+```python signature=ai.telemetry.Span.stamp_start
+def stamp_start(self) -> Self:
+    ...
+```
+
+```python signature=ai.telemetry.Span.stamp_end
+def stamp_end(self, *, error: SpanError | BaseException | None=None) -> Self:
+    ...
+```
+
+```python signature=ai.telemetry.Span.push
+async def push(self) -> None:
+    ...
+```
+
+- `set_attrs` accepts only `CustomSpanData`. The mapping merges first, then keyword arguments overwrite equal keys.
+  Assign typed framework fields directly instead.
+- `add_event` merges attributes with the same precedence, appends a timestamped `SpanEvent`, and returns that event.
+- `stamp_start` overwrites `started_at`. `stamp_end` overwrites `ended_at`. Both return the same span.
+  Neither method pushes.
+- `stamp_end(error=exc)` converts a `BaseException` with `SpanError.from_exception`.
+  A supplied `SpanError` replaces the existing error. `error=None` retains the existing error.
+- `push` deep-copies the full record and awaits the current sink, or the registry sink by default.
+  Ordinary `Exception` from copying or the sink is logged and swallowed. `BaseException` subclasses outside `Exception` can escape.
+- Repeated pushes are allowed. The API has no automatic end-once or idempotent-delivery guarantee.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `TypeError` | `set_attrs` on non-`CustomSpanData` | Propagates | Data unchanged |
+| Clock exception | Timestamping through the ambient clock fails | Propagates | Timestamp assignment not completed |
+| Ordinary `Exception` | Snapshot copy or sink `on_push` fails | Logs and swallows in `push` | Source record retained; delivery can be partial or absent |
+| Non-`Exception` `BaseException` | Snapshot copy or sink aborts, such as cancellation | Propagates | Delivery can be partial; no rollback |
+
+## Sinks and batch delivery
+
+Import `Sink`, `DictSink`, `use_sink`, and `push_all` from `ai.telemetry`. Stability: `stable`.
 
 ```python
+# Fragment (not standalone)
 class Sink(Protocol):
     async def on_push(self, span: Span, /) -> None: ...
 ```
 
-`use_sink(sink)` context manager routes span pushes to `sink` within a context.
-`push_all(spans)` can be used to send a list of spans to the current sink.
-
-```python
-sink = ai.telemetry.DictSink()
-
-async with ai.telemetry.use_sink(sink):
-    ...  # spans go to the sink
-
-payload = [s.model_dump(mode="json") for s in sink.finished_spans]
-
-# elsewhere, with the default sink on:
-await ai.telemetry.push_all(payload)
+```python signature=ai.telemetry.DictSink.__init__
+def __init__(self) -> None:
+    ...
 ```
 
-- `DictSink.spans` exposes the dict of span id to span.
-- `DictSink.finished_spans` returns the collected spans that have ended.
-
-## Adapters
-
-Adapters convert framework spans into vendor spans.
-
-- `register(adapter)` adds an adapter. Multiple adapters coexist
-  independently.
-- `unregister(adapter)` removes a previously registered adapter.
-
-Custom adapters can be built using a high-level or a low-level API.
-
-The high-level API is the `@adapter` decorator. It converts a function or a class
-into an adapter, using a generator trick similar to pytest fixtures or FastAPI
-lifecycles.
-
-Using the low-level API means implementing `AdapterProtocol` from scratch,
-avoiding the generator trickery completely.
-
-If an adapter raises an error, the SDK logs it and skips the adapter. Telemetry errors do not stop the run.
-
-### High-level adapter API
-
-`@adapter` builds an adapter from one async generator function.
-
-```python
-@ai.telemetry.adapter
-async def vendor(span):
-    with sdk.start_span(span.name) as v:          # span start
-        while (ev := (yield)) is not None:        # each event, live
-            v.log_event(ev.name, timestamp=ev.time_ns)
-        if span.error is not None:                # span end
-            v.set_error(span.error.message)
-        v.update(output=span.data.model_dump(mode="json"))
-
-ai.telemetry.register(vendor)
+```python signature=ai.telemetry.DictSink.on_push
+async def on_push(self, span: Span, /) -> None:
+    ...
 ```
 
-- Code before the loop runs at span start. Each span event resumes the
-  `yield` with the `SpanEvent`, live. Span end resumes it with `None`, and
-  the code after the loop runs with `span.data` fully populated and
-  `ended_at` set.
-- A failed span ends the loop normally; read `span.error` after the loop to
-  report it.
-- A span that arrives already complete is replayed to the generator as start,
-  events, end, back to back.
-- Return before the first `yield` to skip a span. Returning mid-span, from
-  inside the loop, opts out of the rest of that span, including its end.
-- Loop until the `yield` returns `None`.
-
-When the adapter needs configuration or state, decorate a class instead.
-`__call__` must be an async generator method with the same yield loop:
-
-```python
-@ai.telemetry.adapter
-class Vendor:
-    def __init__(self, *, api_key):
-        self._client = sdk.Client(api_key)
-
-    async def __call__(self, span):
-        with self._client.start_span(span.name) as v:
-            while (ev := (yield)) is not None:
-                v.log_event(ev.name)
-
-ai.telemetry.register(Vendor(api_key="..."))
+```python signature=ai.telemetry.use_sink
+@contextlib.asynccontextmanager
+async def use_sink(sink: Sink | None) -> AsyncIterator[None]:
+    ...
 ```
 
-Decorating a class mixes the adapter machinery (`AdapterMixin`) into it.
-The built-in `OtelAdapter` is built this way.
+```python signature=ai.telemetry.push_all
+async def push_all(spans: Iterable[Span | Mapping[str, Any]]) -> None:
+    ...
+```
+
+`use_sink` is an async context manager. A non-`None` sink replaces routing in the current context.
+`use_sink(None)` is a no-op, including inside another sink. It does not select the default registry.
+A custom sink receives pushes instead of the registry, not in addition to the registry.
+
+`DictSink.spans: dict[str, Span]` starts empty and stores the latest snapshot per ID in first-push order.
+`DictSink.finished_spans: list[Span]` returns records with `ended_at is not None`, in that same order.
+The list is new, but the records are the sink's records, not new copies.
+`DictSink.on_push` itself stores the supplied record without another copy.
+
+`push_all` iterates in input order. Each mapping is validated as bare `Span`, then pushed before the next item is validated.
+A typed `Span` input is pushed without revalidation. Validate custom data with `Span[MyData]` before batching to retain its model type.
+
+```python test
+import asyncio
+from typing import Literal
+import pydantic
+from ai import telemetry
 
 
-### Low-level adapter API
+class Retrieval(pydantic.BaseModel):
+    kind: Literal["retrieval"] = "retrieval"
+    count: int = 0
 
-Under the hood, an adapter is any object satisfying `AdapterProtocol`: 
+
+async def main() -> None:
+    collected = telemetry.DictSink()
+    async with telemetry.use_sink(collected):
+        async with telemetry.span(Retrieval(count=2)):
+            pass
+    raw = collected.finished_spans[0].model_dump(mode="json")
+    restored = telemetry.Span[Retrieval].model_validate(raw)
+    destination = telemetry.DictSink()
+    async with telemetry.use_sink(destination):
+        await telemetry.push_all([restored])
+    assert isinstance(destination.finished_spans[0].data, Retrieval)
+
+
+asyncio.run(main())
+```
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `pydantic.ValidationError` | A mapping in `push_all` cannot validate as `Span` | Propagates; stops iteration | Earlier items may already be delivered |
+| Input iterator exception | Batch iteration raises | Propagates; stops iteration | Earlier items may already be delivered |
+| Sink `Exception` | A span's push fails | `Span.push` logs and swallows; batch continues | Failed item may be absent or partially delivered |
+| `ValueError` | `use_sink` token reset occurs in a different context | Propagates | Context restoration not guaranteed |
+
+- Batch delivery is not atomic. No retry, persistence, remote acknowledgment, or deduplication is built in.
+- `finished_spans` omits open records. Persist open parent records separately for durable propagation.
+- A sink can enable recording while deferring all adapter callbacks. Delivery happens only where the batch is pushed.
+
+## Adapters and registry ordering
+
+Import the following symbols from `ai.telemetry`. Stability: `stable`.
+`_AdapterCallableT` is a type parameter bounded by `AdapterCallable`.
 
 ```python
+# Fragment (not standalone)
+@runtime_checkable
 class AdapterProtocol(Protocol):
     async def on_span_start(self, span: Span, /) -> None: ...
     async def on_span_event(self, span: Span, event: SpanEvent, /) -> None: ...
     async def on_span_end(self, span: Span, /) -> None: ...
 ```
 
-The default sink calls each of these methods for every pushed span based on the following
-convention:
-
-- `on_span_start` is called when a span is pushed for the first time with `started_at` stamped
-- `on_span_event` is called when a span is pushed with new events; called once per event
-- `on_span_end` is called when a span is pushed with `ended_at` set
-- After the end, the span id is forgotten: pushing a completed span again re-delivers it in full.
-
-Implement the protocol directly when the callback shape fits your target better than a generator.
-
-
-## The OpenTelemetry adapter
-
-`ai.telemetry.otel` maps framework spans onto OpenTelemetry
-spans, following the `gen_ai` semantic conventions. It requires the `otel`
-extra:
-
-```bash title="Terminal"
-uv add "ai[otel]"
-```
-
-Configure a tracer provider and exporter before registering the adapter:
-
 ```python
-import ai
-from ai.telemetry import otel
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
-tracer_provider = TracerProvider()
-tracer_provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
-adapter = otel.OtelAdapter(tracer_provider=tracer_provider)
-ai.telemetry.register(adapter)
+# Fragment (not standalone)
+class AdapterCallable(Protocol):
+    def __call__(self, span: Span, /) -> AsyncGenerator[None, Any] | None: ...
 ```
 
-`OtelAdapter` uses the global tracer provider unless you pass one. It does
-not create an exporter. Without OpenTelemetry setup, the global provider
-exports nothing. In this example, `OTLPSpanExporter` controls the endpoint;
-configure it through its arguments or the OpenTelemetry environment variables.
-Call `adapter.shutdown()` when the application stops.
+```python signature=ai.telemetry.register
+def register(adapter: AdapterProtocol | AdapterCallable) -> None:
+    ...
+```
 
-### Semantic conventions
+```python signature=ai.telemetry.unregister
+def unregister(adapter: AdapterProtocol | AdapterCallable) -> None:
+    ...
+```
 
-The adapter names spans and sets attributes per the `gen_ai` conventions:
+```python signature=ai.telemetry.adapter
+@overload
+def adapter(target: type[_AdapterCallableT]) -> type[_AdapterCallableT]:
+    ...
 
-| Span data | Span name | Operation |
+@overload
+def adapter(target: Callable[[Span], AsyncGenerator[None, Any]]) -> AdapterMixin:
+    ...
+```
+
+`register` runtime-checks `AdapterProtocol`, despite the `AdapterCallable` typing companion.
+Duplicate registration appends duplicate entries. `unregister` removes one matching entry.
+Registration is process-global. Sink and current-span selection are context-local.
+
+The default registry sink applies the following rules per span ID:
+
+| Pushed state | Callback sequence | Retained state |
 | --- | --- | --- |
-| `RunSpanData` | `invoke_agent {agent}` | `invoke_agent` |
-| `AiStreamSpanData` | `chat {model}` | `chat` |
-| `AiGenerateSpanData` | `chat {model}` | `chat` |
-| `EmbedSpanData` | `embeddings {model}` | `embeddings` |
-| `GenerateAudioSpanData`, `GenerateImageSpanData`, `GenerateVideoSpanData` | `generate_content {model}` | `generate_content` |
-| `TranscribeSpanData`, `RerankSpanData`, `DecideSpanData` | `{kind} {model}` | The span data kind |
-| `ToolExecutionSpanData` | `execute_tool {tool_name}` | `execute_tool` |
-| Other | The span's own name | — |
+| `started_at is None` | None, even if `ended_at` is set | No new view |
+| First started snapshot | Start, then each event, then end if complete | Retains a live view unless complete |
+| Later live snapshot | New events, then end if complete | Updates the same view object in place |
+| Ended snapshot | Removes the view before end dispatch | Forgets ID |
+| Push completed record again | Start, all events, end again | Forgets ID again |
 
-Attributes include `gen_ai.request.*` (model, temperature, max tokens,
-reasoning level), `gen_ai.response.*` (finish reasons, response id, time to
-first chunk), `gen_ai.usage.*` (input, output, reasoning, and cache tokens),
-and `gen_ai.tool.*` (name, call id, description). Failed spans set
-`error.type` and an error status. Model call spans export with the `CLIENT`
-span kind; agent and tool spans stay `INTERNAL`.
+Each callback dispatch awaits adapters sequentially in registration order, using a copy of the adapter list for that dispatch.
+One callback's ordinary `Exception` is logged and swallowed before dispatch continues.
+The registry does not permanently unregister a failing adapter.
+New events are identified by the previous event-list length, not by name or timestamp.
+Append events only. Replacing or shortening the list can omit or repeat delivery.
 
-Custom span attributes and `trace_attrs` export as-is; values that are not
-scalars are converted with `repr`.
+- Adapters see the same mutable view. Adapter mutations can affect later callbacks and other adapters.
+- No cross-span ordering, concurrent-push serialization, retry, or duplicate suppression is guaranteed.
+- A custom sink does not use these registry rules unless the sink forwards records to the registry.
+- An escaping `BaseException`, such as cancellation, can interrupt dispatch before other adapters receive the callback.
 
-### Capture message content
+### Generator adapters
 
-Prompts, responses, and tool arguments are not exported by default. Opt in
-with `OtelAdapter(capture_content=True)` or the standard environment variable:
+`@adapter` accepts an async generator function, or a class whose `__call__` is an async generator method.
+A decorated function returns a ready-to-register adapter. A decorated class returns a class with `AdapterMixin` mixed in.
+Instantiate that class before registration. Configuration and generator state belong to each adapter instance.
+Generators are tracked by span ID.
 
-```bash title="Terminal"
-export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true
+- Start advances the generator to its first `yield`.
+- An event resumes the generator with a `SpanEvent` on the next push.
+- End resumes with `None`. Read the updated span fields and `span.error`, then return.
+- Returning before the first yield skips the span. Returning during event handling opts out of the remaining events and end.
+- An already-complete record produces start, events, and end consecutively.
+- Yielding again after end closes the generator and raises `RuntimeError`, which registry dispatch logs and swallows.
+- `AdapterMixin` implements the three callbacks in `AdapterProtocol` and the `AdapterCallable.__call__` shape.
+  Do not subclass `AdapterMixin` directly. Use `@adapter` on a class.
+
+```python test
+import asyncio
+from ai import telemetry
+
+seen = []
+
+
+@telemetry.adapter
+async def observer(span):
+    seen.append(("start", span.name))
+    while (event := (yield)) is not None:
+        seen.append(("event", event.name))
+    seen.append(("end", span.error))
+
+
+async def main() -> None:
+    telemetry.register(observer)
+    try:
+        async with telemetry.span("job") as span:
+            span.add_event("ready")
+    finally:
+        telemetry.unregister(observer)
+    assert seen == [("start", "job"), ("event", "ready"), ("end", None)]
+
+
+asyncio.run(main())
 ```
 
-With capture on, the adapter sets `gen_ai.input.messages`,
-`gen_ai.output.messages`, `gen_ai.system_instructions`,
-`gen_ai.tool.definitions`, and the tool call arguments and results, all in
-the semantic convention message shape.
+### Adapter failures
 
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `TypeError` | `register` input lacks adapter callbacks | Propagates | Registry unchanged |
+| `AssertionError` | `unregister` input lacks `AdapterProtocol` with assertions enabled | Propagates | Registry unchanged |
+| `ValueError` | `unregister` cannot find the adapter | Propagates | Registry unchanged |
+| `TypeError` | `@adapter` receives a normal function, invalid class, or already-mixed class | Propagates | No adapter created |
+| `RuntimeError` | Generator yields after end | Generator closed; registry logs and swallows | Per-span generator removed |
+| Callback `Exception` | Adapter callback raises | Registry logs and swallows per callback | Other adapters continue; generator failures can opt that span out |
+| Non-`Exception` `BaseException` | Callback aborts | Propagates | Dispatch can be partial |
 
-### OtelAdapter
+## OpenTelemetry adapter
 
-`OtelAdapter(*, tracer_provider=None, capture_content=None)` is the adapter
-itself; register it with `register()`. Subclass it to customize the export:
+Import from `ai.telemetry.otel`. Stability: `stable`. Install `ai[otel]` before importing.
+The adapter creates no exporter. Without tracer-provider setup, the global provider exports nothing.
 
-- `span_name(span)`: Returns the exported span name. Override to rename.
-- `span_attrs(span)`: Returns the attributes set at span end. Override
-  to enrich:
-
-  ```python
-  class MyAdapter(otel.OtelAdapter):
-      def span_attrs(self, span):
-          return super().span_attrs(span) | {"deployment.env": "prod"}
-  ```
-
-- `flush()`: Flushes the provider's exporters.
-- `shutdown()`: Flushes and stops the provider; spans pushed after this are
-  lost.
-
-## Helpers
-
-The remaining functions support delivery and determinism. Most matter only
-for durable or short-lived processes.
-
-### use_time and now_ns
-
-Span timestamps come from the ambient clock, `now_ns()` — the wall clock by
-default. `use_time(now_ns)` overrides it within a context, so replayed code
-produces stable timestamps. This example requires `vercel-workflow`:
-
-```python
-import ai
-import vercel.workflow
-
-workflow = vercel.workflow.Workflows()
-
-
-@workflow.workflow
-@ai.telemetry.use_time(vercel.workflow.time_ns)
-async def run_turn(turn_input):
+```python signature=ai.telemetry.otel.OtelAdapter.__init__
+def __init__(self, *, tracer_provider: opentelemetry.trace.TracerProvider | None=None, capture_content: bool | None=None) -> None:
     ...
 ```
 
-`now_ns()` returns nanoseconds since the epoch from whichever clock is
-installed.
-
-### push_all
-
-`push_all(spans)` pushes each span in order, validating dumped spans first.
-Use it to re-deliver spans gathered by a
-[`DictSink`](#sinks) from a place where the real adapters are
-available.
-
-### is_enabled
-
-`is_enabled()` reports whether anything is listening: a sink routed with
-`use_sink`, or at least one registered adapter.
-
-The framework checks it before creating spans, so telemetry adds no overhead
-while it is off: a span created while nothing is listening is a no-op with an
-empty `id` — it reads no clock, and `push()` delivers nothing. Use the same
-check to skip your own instrumentation work, as in the
-[durable execution pattern](#durable-execution).
-
-## Patterns
-
-### Regular tracing
-
-Use the `adapter` already registered in the OpenTelemetry setup above to
-trace the request. Do not register a second adapter on the same tracer provider.
-
-```python
-import ai
-
-
-async def handle(request):
-    async with ai.telemetry.span("handle_request") as sp:
-        sp.set_attrs(request_id=request.id)
-        async with agent.run(model, request.messages) as run:
-            async for event in run:
-                ...
-
-
-def shutdown():
-    adapter.shutdown()
-```
-
-Call `shutdown()` when the server stops, not after defining the handler.
-
-### Typed spans with a matching adapter
-
-Typed span data and generator-based adapters compose: define a data model
-for your own work, and write an adapter that opts into exactly that type.
-
-```python
-class RetrievalSpanData(pydantic.BaseModel):
-    kind: Literal["retrieval"] = "retrieval"
-    query: str
-    count: int | None = None
-
-
-@ai.telemetry.adapter
-async def retrieval_metrics(span):
-    if not isinstance(span.data, RetrievalSpanData):
-        return  # skip everything else
-    while (yield) is not None:
-        pass
-    metrics.histogram("retrieval.count").observe(span.data.count or 0)
-```
-
-The same dispatch works for framework types: match on `AiStreamSpanData` to
-observe model calls, `ToolExecutionSpanData` for tools, and so on.
-
-### Durable execution
-
-Tracing durable execution has specific constraints.
-
-The examples below use `vercel-workflow`. The same pattern applies to
-Temporal and other durable execution frameworks.
-
-The workflow body must be deterministic and free of side-effects. 
-
-Replace `random` and `time` with their deterministic
-counterparts via `use_random` and `use_time` context managers. This enables the
-framework to keep stamping ids and timestamps inside the workflow body.
-
-```python
-import ai
-import vercel.workflow
-
-workflow = vercel.workflow.Workflows()
-
-
-@workflow.workflow
-@ai.messages.use_random(vercel.workflow.random)  # span and message ids
-@ai.telemetry.use_time(vercel.workflow.time_ns)  # timestamps
-async def my_workflow(payload):
+```python signature=ai.telemetry.otel.OtelAdapter.span_name
+def span_name(self, span: telemetry.Span, /) -> str:
     ...
 ```
 
-Sending traces to a remote backend is, in fact, a side effect, and cannot be done
-inside a workflow body. Therefore, we need to gather all the spans, pass them into
-a step, and send them all at once from there. Do do this, we utilize the `DictSink`
-and the `use_sink` context manager.
-
-```python
-@workflow.workflow
-async def my_workflow(payload):
-    sink = ai.telemetry.DictSink()
-    async with ai.telemetry.use_sink(sink):
-        ...  # any instrumented work: agent runs, custom spans
-
-    await report_spans(
-        [s.model_dump(mode="json") for s in sink.finished_spans]
-    )
-
-
-@workflow.step
-async def report_spans(spans_data):
-    await ai.telemetry.push_all(spans_data)
+```python signature=ai.telemetry.otel.OtelAdapter.span_attrs
+def span_attrs(self, span: telemetry.Span, /) -> dict[str, Any]:
+    ...
 ```
 
-Finally, we need to be able to serialize and restore spans in order to pass them into
-workflows and steps via JSON. That way, all the spans can be nested correctly when the
-framework reports them to the vendor.
-
-```python
-# where the run begins: mint the span; nothing is reported yet
-if ai.telemetry.is_enabled():
-    payload["run_span"] = (
-        ai.telemetry.create_span("run")
-        .stamp_start()
-        .model_dump(mode="json")
-    )
-
-# in any step or process that continues the work:
-run_span = ai.telemetry.Span.model_validate(payload["run_span"])
-async with ai.telemetry.use_span(run_span):
-    ...  # spans opened here parent under run_span
-
-# where the run ends: complete the span and report it
-run_span = ai.telemetry.Span.model_validate(payload["run_span"])
-await run_span.stamp_end().push()
+```python signature=ai.telemetry.otel.OtelAdapter.flush
+def flush(self) -> None:
+    ...
 ```
 
-## Module exports
+```python signature=ai.telemetry.otel.OtelAdapter.shutdown
+def shutdown(self) -> None:
+    ...
+```
 
-`ai.telemetry` exports:
+`tracer_provider=None` selects the global OpenTelemetry provider.
+The adapter obtains the tracer named `"ai"`.
+`span_name` controls the exported name. `span_attrs` supplies attributes at end. Subclass to override either method.
 
-- Spans: `Span`, `SpanData`, `SpanEvent`, `SpanError`.
-- Span data types: `RunSpanData`, `LoopTurnSpanData`, `AiStreamSpanData`,
-  `AiGenerateSpanData`, `ToolExecutionSpanData`, `HookSpanData`,
-  `CustomSpanData`, `EmbedSpanData`, `GenerateAudioSpanData`,
-  `GenerateImageSpanData`, `GenerateVideoSpanData`, `RerankSpanData`,
-  `TranscribeSpanData`, `DecideSpanData`.
-- Event names: `FIRST_TOKEN`, `RESPONSE_COMPLETE`, `HOOK_DEFERRED`,
-  `HOOK_RESOLVED`, `HOOK_CANCELLED`.
-- Opening spans: `span`, `create_span`, `current_span`, `use_span`.
-- Adapters: `adapter`, `AdapterProtocol`, `AdapterMixin`, `AdapterCallable`,
-  `register`, `unregister`, `is_enabled`.
-- Sinks and clocks: `Sink`, `use_sink`, `DictSink`, `push_all`, `use_time`,
-  `now_ns`.
+### Names, kinds, and operation attributes
 
-`ai.telemetry.otel` exports `OtelAdapter`.
+| Data type | Exported name | `gen_ai.operation.name` | OTel span kind |
+| --- | --- | --- | --- |
+| `RunSpanData` | `invoke_agent {agent}` | `invoke_agent` | `INTERNAL` |
+| `AiStreamSpanData`, `AiGenerateSpanData` | `chat {model}` | `chat` | `CLIENT` |
+| `EmbedSpanData` | `embeddings {model}` | `embeddings` | `CLIENT` |
+| `GenerateAudioSpanData`, `GenerateImageSpanData`, `GenerateVideoSpanData` | `generate_content {model}` | `generate_content` | `CLIENT` |
+| `DecideSpanData` | `decide {model}` | `decide` | `CLIENT` |
+| `RerankSpanData` | `rerank {model}` | `rerank` | `CLIENT` |
+| `TranscribeSpanData` | `transcribe {model}` | `transcribe` | `CLIENT` |
+| `ToolExecutionSpanData` | `execute_tool {tool_name}` | `execute_tool` | `INTERNAL` |
+| Other, including hooks, loop turns, custom data, external harnesses | `span.name` | Not generated | `INTERNAL` |
+
+### Attribute mapping
+
+In the table, "model operations" means language-model, decision, embedding, generation, rerank, and transcription spans.
+"Request parameters" apply only to run and language-model spans.
+Generated attributes are set at span end, not at start.
+
+| Attribute | Applicable data and condition | Value and type |
+| --- | --- | --- |
+| Each key in `trace_attrs` | All spans | Scalars unchanged; other values use `repr` |
+| `"ai.replay"` | `span.replay=True` | `True`, bool |
+| `gen_ai.operation.name` | Types listed above | Operation string from name table |
+| `gen_ai.provider.name` | Run or model operation with non-`None` `provider` | Provider string |
+| `gen_ai.request.model` | Run or model operation | `model`, string |
+| `gen_ai.agent.name` | Run | `agent`, string |
+| `gen_ai.request.stream` | Language-model call | `True` for stream, `False` for generate |
+| `gen_ai.output.type` | Run or language-model call with non-`None` `output_type` | `"json"`, not the Python type name |
+| `gen_ai.request.temperature` | Request parameters with numeric, non-bool sampler `temperature` | int or float |
+| `gen_ai.request.top_k` | Request parameters with numeric, non-bool sampler `top_k` | int or float |
+| `gen_ai.request.top_p` | Request parameters with numeric, non-bool sampler `top_p` | int or float |
+| `gen_ai.request.frequency_penalty` | Request parameters with numeric, non-bool sampler `frequency_penalty` | int or float |
+| `gen_ai.request.presence_penalty` | Request parameters with numeric, non-bool sampler `presence_penalty` | int or float |
+| `gen_ai.request.seed` | Request parameters with numeric, non-bool sampler `seed` | int or float |
+| `gen_ai.request.max_tokens` | Request parameters with `output.max_tokens` satisfying `isinstance(value, int)` | int; bool also passes the Python test |
+| `gen_ai.request.reasoning.level` | Request parameters with string `reasoning.effort` | String |
+| `gen_ai.response.time_to_first_chunk` | Stream span with `started_at` and a `FIRST_TOKEN` event | `(first_event.time_ns - started_at) / 1e9`, seconds |
+| `gen_ai.response.finish_reasons` | Language-model call with non-`None` `finish_reason` | One-element string list |
+| `gen_ai.response.id` | Language-model call with non-`None` `response_id` | String |
+| `gen_ai.response.model` | Language-model call with non-`None` `response_model` | String |
+| `gen_ai.embeddings.dimension.count` | Embedding with non-`None` `dimensions` | int |
+| `gen_ai.usage.input_tokens` | Run or model operation with non-`None` `usage` | `usage.input_tokens`, int |
+| `gen_ai.usage.output_tokens` | Same | `usage.output_tokens`, int |
+| `gen_ai.usage.reasoning.output_tokens` | Same, with non-`None` `reasoning_tokens` | int |
+| `gen_ai.usage.cache_read.input_tokens` | Same, with non-`None` `cache_read_tokens` | int |
+| `gen_ai.usage.cache_creation.input_tokens` | Same, with non-`None` `cache_write_tokens` | int |
+| `gen_ai.tool.name` | Tool execution | `tool_name`, string |
+| `gen_ai.tool.type` | Tool execution | `"function"` |
+| `gen_ai.tool.call.id` | Tool execution | `tool_call_id`, string |
+| `gen_ai.tool.description` | Tool execution with non-`None` description | String |
+| `error.type` | Tool execution with `is_error=True` | `"_OTHER"`; alone does not set OTel error status |
+| `"ai.hook.label"` | Hook | `label`, string |
+| `"ai.hook.type"` | Hook | `hook_type`, string |
+| `"ai.hook.status"` | Hook | `status`, string |
+| Each key in `CustomSpanData.attrs` | Custom span | Scalars unchanged; other values use `repr` |
+| `error.type` | Any span with non-`None` `span.error`, after attributes | `span.error.type`; also sets status `ERROR` with `"{type}: {message}"` |
+
+The sampler extractor requires a dict for `params.sampling`. Sampler iteration follows dict order.
+Later sampler values overwrite earlier values for the same generated key.
+The extractor accepts parameter and nested field values from objects or dicts.
+No other request parameter, usage field, warning, count, duration, hook metadata, or resolution is automatically mapped.
+
+Collision order, from lowest to highest precedence:
+
+1. Converted `trace_attrs`.
+2. Generated `"ai.replay"` and type-specific attributes, or custom-span attributes.
+3. Attributes returned by an overridden `span_attrs`, according to that override's merge order.
+4. `span.error.type` overwrites `error.type` and sets OTel error status.
+
+Scalars mean `str`, `bool`, `int`, or `float`.
+Trace, custom, and event values outside these types use `repr`, including lists and `None`.
+Generated `gen_ai.response.finish_reasons` remains a list.
+Events retain their name and `time_ns` timestamp. Event attributes use the same scalar conversion and do not merge into span attributes.
+
+### Content capture and privacy
+
+`capture_content=None` reads `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` once during adapter construction.
+Whitespace is stripped and case is ignored. Values `true`, `span_only`, and `span_and_event` enable capture.
+All other values disable capture. An explicit bool overrides the environment.
+The two `span_*` values do not select different content destinations in this adapter.
+
+Disabling capture suppresses only the built-in content attributes below.
+Disabling capture does not redact span records, `trace_attrs`, custom attributes, event attributes, or error messages.
+Do not put secrets in these surfaces. Other sinks and adapters can still read full span data.
+
+| Attribute | Condition with capture enabled | Encoding |
+| --- | --- | --- |
+| `gen_ai.input.messages` | Run or language-model call | JSON array of non-system messages with `role` and `parts`; can be empty |
+| `gen_ai.system_instructions` | Same, with system parts | JSON array of all system parts |
+| `gen_ai.output.messages` | Same, with `final_message` for run or `message` for call | JSON array with one message, including `role`, `parts`, `finish_reason` |
+| `gen_ai.tool.definitions` | Same, with nonempty `tool_names` | JSON array of `{ "type": "function", "name": name }`; not full tool schemas |
+| `gen_ai.tool.call.arguments` | Tool execution with non-`None` `args` | `json.dumps(args, default=str)` |
+| `gen_ai.tool.call.result` | Tool execution with non-`None` `result` | `json.dumps(result, default=str)`; not `model_input` |
+
+Message models are dumped in JSON mode with `fallback=str` before part conversion.
+Output finish-reason precedence is explicit `finish_reason`, then `"error"` when the span has an error,
+then `"tool_call"` when the output has a function tool call, then `"stop"`.
+Run spans have no explicit finish-reason field.
+
+| SDK message part | Exported content shape |
+| --- | --- |
+| Text or reasoning | `type` is `text` or `reasoning`; `content` holds text |
+| Tool call | `type="tool_call"`, `id`, `name`, `arguments`; valid JSON arguments are parsed, otherwise kept as text |
+| Tool result | `type="tool_call_response"`, `id`, `response` |
+| Built-in tool call | `type="server_tool_call"`, `id`, `name`, nested `server_tool_call` with `type` and parsed-or-text `arguments` |
+| Built-in tool return | `type="server_tool_call_response"`, `id`, nested `server_tool_call_response` with `type` and `response` |
+| File with HTTP or HTTPS data | `type="uri"`, `modality`, `mime_type`, `uri` |
+| Other file | `type="blob"`, `modality`, `mime_type`, `content` containing dumped data |
+| Other part | Only `{ "type": part.kind }` |
+
+File modality is the media-type prefix for image, video, or audio. All other files use `"document"`.
+Capture can include file URLs or base64 file content. Capture is not a secret filter.
+
+### Parent bridging and provider ownership
+
+The adapter mutates an SDK `opentelemetry.sdk.trace.TracerProvider` in place by wrapping its `id_generator`.
+The wrapper uses framework IDs during framework-span creation and delegates other ID generation to the previous generator.
+Do not register duplicate adapters on the same provider unless duplicate exports are intended.
+
+Framework trace IDs map to the first 16 bytes of SHA-256. Span IDs map to the first 8 bytes.
+The UTF-8 encoded framework ID is the hash input. These mappings are deterministic.
+Ambient OTel parents can supply their own trace ID instead of the derived framework trace ID.
+
+| Framework parent state | OTel parent context |
+| --- | --- |
+| `parent_id=None` | Ambient OTel context, which can contain a raw OTel parent |
+| Parent live in this adapter and matches `current_span().id` | Ambient OTel context, including intervening raw OTel spans |
+| Parent live in this adapter but not the current framework span | That live OTel parent |
+| Parent not live in this adapter | Fresh context with a sampled, remote `SpanContext` from derived trace and parent IDs |
+
+A non-SDK provider cannot receive the ID-generator wrapper.
+The adapter warns once when restoring a non-live parent without that wrapper. Cross-process IDs may not match.
+A parent record need not be live to establish derived identity, but IDs alone do not export the parent record.
+`set_as_current=False` prevents the adapter from setting ambient OTel context for that span.
+Other spans become current in OTel for their generator lifetime. The adapter does not auto-record live exceptions.
+
+`flush()` calls provider `force_flush()` only when the provider has both `force_flush` and `shutdown`.
+`shutdown()` likewise calls provider `shutdown()` only when both methods exist.
+These calls affect the shared provider and all of its exporters, not only this adapter.
+`flush()` discards the provider's bool return. Neither method unregisters the adapter.
+Do not expect delivery after provider shutdown.
+
+### OpenTelemetry failures and limits
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `ai.InstallationError` | Required OpenTelemetry imports are absent | Propagates on module import | No adapter created |
+| Provider or exporter exception | Constructor, direct `span_name`, `span_attrs`, `flush`, or `shutdown` call fails | Propagates for direct calls | Depends on provider; no rollback |
+| Adapter callback `Exception` | Provider, conversion, or attribute setting fails during registry dispatch | Registry logs and swallows | Span export can be incomplete or absent |
+| Non-`Exception` `BaseException` | Callback aborts, such as cancellation | Propagates | Export and dispatch can be partial |
+
+- Sampling, exporter delivery, queue limits, and backend retention belong to OpenTelemetry configuration, not this SDK.
+- Unsupported custom payload types receive no generated type-specific attributes.
+- Content capture and custom attribute conversion do not impose a size limit or sanitize secrets.
+
+## Clock helpers
+
+Import `now_ns` and `use_time` from `ai.telemetry`. Stability: `stable`.
+
+```python signature=ai.telemetry.now_ns
+def now_ns() -> int:
+    ...
+```
+
+```python signature=ai.telemetry.use_time
+@contextlib.asynccontextmanager
+async def use_time(now_ns: Callable[[], int]) -> AsyncIterator[None]:
+    ...
+```
+
+`now_ns()` returns nanoseconds since the epoch from `time.time_ns()` unless a context clock is installed.
+`use_time(callable)` is an async context manager and can decorate async functions.
+Nested contexts restore the previous clock on exit. The callable takes no arguments and returns an integer.
+Use [durable execution setup](/docs/basics/telemetry#durable-execution) for deterministic IDs as well as timestamps.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| Clock exception | Installed callable raises | Propagates | No timestamp returned |
+| `ValueError` | Clock context token reset from another context | Propagates | Context restoration not guaranteed |
+
+- `use_time` does not validate monotonicity, units, return type, or determinism.
+- Clock overrides do not affect external SDK clocks or adapter network side effects.
+
+## Console and viewer helpers
+
+Import `ConsoleAdapter` from `ai.telemetry.utils.console`. Stability: `stable`.
+
+```python signature=ai.telemetry.utils.console.ConsoleAdapter.__init__
+def __init__(self, *, out: TextIO | None=None) -> None:
+    ...
+```
+
+Register an instance with `ai.telemetry.register(...)`. The adapter implements `AdapterProtocol`.
+`out=None` selects `sys.stdout`. Starts and events print as callbacks arrive.
+When a parentless root ends, the adapter prints the completed tree and forgets the trace.
+Children are sorted by start time. Display duration uses the first `RESPONSE_COMPLETE` event when present,
+otherwise `ended_at`, with the start time as fallback.
+Tool arguments, custom attributes, event attributes, and error text can print without a content-capture setting.
+
+Import `main` from `ai.telemetry.utils.viewer`. Stability: `stable`.
+
+```python signature=ai.telemetry.utils.viewer.main
+def main() -> None: ...
+```
+
+The viewer requires `opentelemetry.proto`, available with `opentelemetry-exporter-otlp-proto-http`.
+Run the OTLP/HTTP protobuf receiver with:
+
+```bash
+uv run --frozen python -m ai.telemetry.utils.viewer --host 127.0.0.1 --port 4318
+```
+
+`--host` defaults to `127.0.0.1`. `--port` defaults to `4318`.
+Send OTLP/HTTP protobuf trace requests to `http://127.0.0.1:4318/v1/traces`.
+The viewer buffers by trace ID and prints when a parentless span arrives.
+The viewer does not configure an exporter or register an adapter.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| Output stream exception | Console write fails | Registry logs ordinary exceptions; direct callbacks propagate | Output can be partial |
+| `ai.InstallationError` | Viewer protobuf import absent | Propagates | Server not started |
+| `SystemExit` | Viewer help or argument validation | `argparse` exits | Server not started |
+| `OSError` | Viewer cannot bind host and port | Propagates | Server not started |
+| Decode or request exception | Invalid protobuf request or content length | Standard HTTP server handles request failure | Request not acknowledged successfully; prior buffers can remain |
+
+- Neither helper guarantees a complete tree for late children or a parent outside the export.
+- Buffers have no configured size limit or eviction timeout. Traces without roots can remain buffered.
+- The viewer has no authentication or TLS setup. Keep the default loopback binding for local diagnosis.
+
+## Deprecated compatibility paths
+
+Stability: `deprecated`. Use the replacements below.
+
+| Deprecated path | Replacement | Behavior |
+| --- | --- | --- |
+| `ai.experimental_telemetry` | `ai.telemetry` | Re-exports the same `__all__`; emits `DeprecationWarning` on import; package objects are distinct |
+| `ai.experimental_telemetry.span` | `ai.telemetry.span` submodule | Forwards to the same submodule object; package `span` callable stays available |
+| `ai.experimental_telemetry.otel` | `ai.telemetry.otel` | Forwards to the same submodule object |
+| `ai.experimental_telemetry.utils.console` | `ai.telemetry.utils.console` | Forwards to the same submodule object |
+| `ai.experimental_telemetry.utils.viewer` | `ai.telemetry.utils.viewer` | Forwards imports; legacy `python -m` path also works |
+| `ai.telemetry.EvaluateSpanData` | `ai.telemetry.DecideSpanData` | Attribute access returns the replacement class and emits `DeprecationWarning`; not in `__all__` |
+| `Stream.experimental_span` | `Stream.telemetry_span` | Deprecated property forwards to the replacement; can return `None` for directly constructed streams |
+
+The legacy `utils` package is separate from the replacement `utils` package.
+The compatibility paths do not create separate registries, clocks, or current-span contexts.
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `DeprecationWarning` treated as error | Application promotes warnings to exceptions | Propagates | Import or deprecated attribute lookup can fail |
+| `AttributeError` | Unknown forwarded telemetry attribute | Propagates | No value returned |
+| Optional-dependency import error | Import of OTel or viewer compatibility module lacks its dependency | Same as replacement module | Module unavailable |
+
+- Compatibility does not imply package-object identity or support for every historical API.
+- Star imports omit `EvaluateSpanData`. Use `DecideSpanData` explicitly.
