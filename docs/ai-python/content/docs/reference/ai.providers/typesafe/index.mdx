@@ -1,0 +1,141 @@
+---
+title: "ai.providers.typesafe"
+description: Reference for the TypeSafe provider and System One protocol.
+type: reference
+summary: TypeSafe configuration, System One decisions, image conversion, and failures.
+---
+
+Import path: `ai.providers.typesafe`. Stability: stable. Install `ai[typesafe]`; the upstream SDK loads lazily.
+
+## `TypeSafeProvider`
+
+```python schema=ai.providers.typesafe.TypeSafeProvider
+class TypeSafeProvider:
+    provider_class_id: Literal["typesafe"] = "typesafe"
+    name: str = "typesafe"
+    default_base_url: str = "https://api.typesafe.ai"
+    protocol_override: ProviderProtocol[Any] | None = None
+    api_key_value: str | None = None
+    api_key_env: str | None = "TYPESAFE_API_KEY"
+    base_url_env: str | None = "TYPESAFE_BASE_URL"
+    config_envs: tuple[str, ...] = ()
+    headers: Mapping[str, str] = Field(default_factory=dict)
+    env: Mapping[str, str] = Field(default_factory=dict)
+```
+
+```python signature=ai.providers.typesafe.TypeSafeProvider.__init__
+def __init__(
+    self,
+    *,
+    client: TypeSafeRuntimeClient | None = None,
+    **data: Any,
+) -> None:
+    ...
+```
+
+The constructor accepts keyword-only `client`: a `typesafe_sdk.AsyncTypeSafeClient`, an `httpx2.AsyncClient`, or `None`. Default configuration uses `TYPESAFE_API_KEY`, `TYPESAFE_BASE_URL`, and `https://api.typesafe.ai`.
+
+A supplied SDK client counts as configured. Without a supplied SDK client, creating the lazy client requires an API key.
+
+See [base configuration rules](/docs/reference/ai.providers#configuration-schemas) for credential, environment, and URL resolution.
+
+`aclose()` closes a provider-created client only when the provider also owns the HTTP client. A supplied SDK client or HTTP client remains caller-owned. Close caller-owned clients yourself.
+
+`list_models()` returns sorted model names and aliases. `probe(model)` checks configuration and membership in that list. A pinned version can work at the API but fail `probe` because the listing may contain aliases only.
+
+## `TypeSafeSystemOneProtocol`
+
+Import path: `ai.providers.typesafe.TypeSafeSystemOneProtocol`. Stability: stable.
+
+```python schema=ai.providers.typesafe.TypeSafeSystemOneProtocol
+class TypeSafeSystemOneProtocol:
+    protocol_class_id: Literal["typesafe-system-one"] = "typesafe-system-one"
+```
+
+The default protocol supports these operations:
+
+| Operation | TypeSafe System One |
+| --- | --- |
+| `decide` | Implemented |
+| `stream` | Unsupported |
+| Direct protocol `generate` and other inherited operations | Unsupported |
+
+Unsupported protocol methods raise `NotImplementedError`. See [decisions](/docs/reference/ops).
+
+### Decision inputs and outputs
+
+- The protocol recursively converts `FilePart` values in dictionaries and lists into images. Only `image/*` is accepted.
+- Downloadable URLs are fetched; other strings are decoded as base64 or data URLs. Repeated references to the same `FilePart` object use one image per request.
+- When images are present, the request sets `TypeSafe-Danger-Zone-Images: true`.
+- `provider_options[provider]` must be a mapping and becomes extra top-level request body fields.
+
+Predicate questions use `noul` on the wire. Responses map `noul` to `predicate` and `probability`. Score legends move to `provider_metadata[provider]["legends"]`; metadata also includes the returned `model`. Usage includes raw SDK usage, with missing input or output token counts set to zero.
+
+## Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `InstallationError` | Optional upstream SDK is missing | SDK reports the install extra | No SDK client or request is created. |
+| `ProviderNotConfiguredError` | `probe` lacks required configuration, or lazy client access lacks an API key and a supplied SDK client | Raised by provider | No probe request is sent; failed lazy access creates no client. |
+| Provider errors | Upstream SDK timeout, connection, validation, or HTTP error | Mapped to SDK provider errors | Operation fails; remote side effects are not rolled back. |
+| `ValueError`, `TypeError`, `NotImplementedError` | Local conversion or unsupported operation | Propagated without SDK error mapping | Operation fails; a request may not have been sent. |
+| `ProviderModelNotFoundError` | Model ID is not in the listing during `probe` | Raised by provider | Probe fails even if the API accepts that ID. |
+
+See [errors](/docs/reference/errors) for the error hierarchy. HTTP 404 maps to model-not-found when a model ID is available.
+
+## Limits and non-guarantees
+
+- Upstream model support and image processing are not guaranteed by local validation.
+- URL images cause a download before the API request. Treat remote URLs as untrusted input.
+- The TypeSafe error HTTP context includes status but not the underlying request or response.
+
+## Example
+
+```python test
+from ai.providers.typesafe import TypeSafeProvider
+
+provider = TypeSafeProvider()
+assert provider.default_base_url == "https://api.typesafe.ai"
+assert provider.default_protocol().protocol_class_id == "typesafe-system-one"
+```
+
+Set `TYPESAFE_API_KEY` before running a decision request.
+
+```python
+# Illustrative (requires credentials)
+import asyncio
+
+import ai
+import pydantic
+from ai.providers.typesafe import TypeSafeProvider
+
+
+class Questions(pydantic.BaseModel):
+    urgent: ai.ops.experimental.PredicateQuestion
+
+
+class Answers(pydantic.BaseModel):
+    urgent: ai.ops.experimental.PredicateAnswer
+
+
+async def main() -> None:
+    provider = TypeSafeProvider()
+    try:
+        model = ai.Model(id="jev-latest", provider=provider)
+        result = await ai.ops.experimental.decide(
+            model,
+            {"message": "The service is down."},
+            Questions(
+                urgent=ai.ops.experimental.PredicateQuestion(
+                    instructions="Does `message` describe an urgent issue?",
+                ),
+            ),
+            output_type=Answers,
+        )
+        print(result.value.urgent.probability)
+    finally:
+        await provider.aclose()
+
+
+asyncio.run(main())
+```

@@ -2,27 +2,198 @@
 title: "tools"
 description: Reference for OpenAI provider-executed tools.
 type: reference
-summary: Reference for OpenAI provider tool helpers.
+summary: Signatures and option schemas for OpenAI provider tools.
 ---
 
-OpenAI tool helpers create provider-executed `ai.Tool` declarations.
+Import path: `ai.providers.openai.tools`. Stability: stable. Each factory returns a `Tool` with `kind="provider"`; no local Python handler executes the tool. The protocol and upstream service must support the tool.
 
-## Tools
+Only `OpenAIResponsesProtocol` accepts these provider tools. Chat Completions raises `NotImplementedError`. See the [OpenAI provider reference](/docs/reference/ai.providers/openai).
 
-- `web_search`
-- `web_search_preview`
-- `file_search`
-- `code_interpreter`
-- `image_generation`
-- `local_shell`
-- `shell`
-- `apply_patch`
-- `mcp`
-- `tool_search`
+## Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `NotImplementedError` | A provider tool is sent through Chat Completions | Raised by the protocol | No request is sent. |
+| `ValidationError` | An option model has invalid fields | Pydantic raises | No option model is returned. |
+
+## Limits and non-guarantees
+
+- Factory construction does not check upstream model support or execute a request.
+- `None` options are omitted from tool arguments. Option models are frozen and accept field names and camel-case aliases.
+- Responses maps `file_search` ranking to `ranking_options`; absent `code_interpreter` container defaults to `{"type": "auto"}` on the wire.
+
+Each factory uses the ID `openai.<factory name>` and the matching tool name.
+
+## Factories
+
+### `web_search`
+
+```python signature=ai.providers.openai.tools.web_search
+def web_search(
+    *,
+    external_web_access: bool | None = None,
+    filters: WebSearchFilters | None = None,
+    search_context_size: Literal["low", "medium", "high"] | None = None,
+    user_location: WebSearchUserLocation | None = None,
+) -> types.tools.Tool:
+    ...
+```
+
+### `web_search_preview`
+
+```python signature=ai.providers.openai.tools.web_search_preview
+def web_search_preview(
+    *,
+    search_context_size: Literal["low", "medium", "high"] | None = None,
+    user_location: WebSearchUserLocation | None = None,
+) -> types.tools.Tool:
+    ...
+```
+
+### `file_search`
+
+```python signature=ai.providers.openai.tools.file_search
+def file_search(
+    *,
+    vector_store_ids: list[str],
+    max_num_results: int | None = None,
+    ranking: FileSearchRanking | None = None,
+    filters: dict[str, Any] | None = None,
+) -> types.tools.Tool:
+    ...
+```
+
+### `code_interpreter`
+
+```python signature=ai.providers.openai.tools.code_interpreter
+def code_interpreter(
+    *,
+    container: CodeInterpreterContainer | str | None = None,
+) -> types.tools.Tool:
+    ...
+```
+
+### `image_generation`
+
+```python signature=ai.providers.openai.tools.image_generation
+def image_generation(
+    *,
+    background: Literal["transparent", "opaque", "auto"] | None = None,
+    input_fidelity: Literal["high", "low"] | None = None,
+    model: str | None = None,
+    moderation: Literal["auto", "low"] | None = None,
+    output_compression: int | None = None,
+    output_format: Literal["png", "webp", "jpeg"] | None = None,
+    partial_images: int | None = None,
+    quality: Literal["low", "medium", "high", "auto"] | None = None,
+    size: str | None = None,
+) -> types.tools.Tool:
+    ...
+```
+
+### `local_shell`
+
+```python signature=ai.providers.openai.tools.local_shell
+def local_shell() -> types.tools.Tool:
+    ...
+```
+
+### `shell`
+
+```python signature=ai.providers.openai.tools.shell
+def shell(*, environment: str | None = None) -> types.tools.Tool:
+    ...
+```
+
+### `apply_patch`
+
+```python signature=ai.providers.openai.tools.apply_patch
+def apply_patch() -> types.tools.Tool:
+    ...
+```
+
+### `mcp`
+
+```python signature=ai.providers.openai.tools.mcp
+def mcp(
+    *,
+    server_label: str,
+    server_url: str | None = None,
+    connector_id: str | None = None,
+    authorization: str | None = None,
+    headers: dict[str, str] | None = None,
+    allowed_tools: list[str] | dict[str, Any] | None = None,
+    server_description: str | None = None,
+) -> types.tools.Tool:
+    ...
+```
+
+### `tool_search`
+
+```python signature=ai.providers.openai.tools.tool_search
+def tool_search(
+    *,
+    description: str | None = None,
+    parameters: dict[str, Any] | None = None,
+    execution: dict[str, Any] | None = None,
+) -> types.tools.Tool:
+    ...
+```
 
 ## Option models
 
-- `WebSearchUserLocation`
-- `WebSearchFilters`
-- `FileSearchRanking`
-- `CodeInterpreterContainer`
+### `WebSearchUserLocation`
+
+```python schema=ai.providers.openai.tools.WebSearchUserLocation
+class WebSearchUserLocation:
+    type: Literal['approximate'] = 'approximate'
+    city: str | None = None
+    region: str | None = None
+    country: str | None = None
+    timezone: str | None = None
+```
+
+### `WebSearchFilters`
+
+```python schema=ai.providers.openai.tools.WebSearchFilters
+class WebSearchFilters:
+    allowed_domains: list[str] | None = None
+```
+
+### `FileSearchRanking`
+
+```python schema=ai.providers.openai.tools.FileSearchRanking
+class FileSearchRanking:
+    ranker: str | None = None
+    score_threshold: float | None = None
+```
+
+### `CodeInterpreterContainer`
+
+```python schema=ai.providers.openai.tools.CodeInterpreterContainer
+class CodeInterpreterContainer:
+    type: Literal['auto'] = 'auto'
+    file_ids: list[str] | None = None
+```
+
+## Example
+
+```python test
+from ai.providers.openai import tools
+
+search = tools.web_search(filters=tools.WebSearchFilters(allowed_domains=["example.com"]))
+files = tools.file_search(vector_store_ids=["vs_example"], max_num_results=3)
+assert search.kind == "provider"
+assert files.tool_config.args["vector_store_ids"] == ["vs_example"]
+```
+
+```python
+# Illustrative (requires credentials)
+import ai
+from ai.providers.openai import tools
+
+model = ai.get_model("openai:gpt-5")
+async with ai.stream(model, [ai.user_message("Search for example.com")], tools=[tools.web_search()]) as stream:
+    async for event in stream:
+        print(event)
+```

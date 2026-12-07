@@ -1,57 +1,106 @@
 ---
 title: "ai.providers.openai"
-description: Reference for OpenAI-compatible provider APIs.
+description: Reference for OpenAI-compatible providers and protocols.
 type: reference
-summary: Reference for ai.providers.openai.
+summary: OpenAI-compatible configuration, protocols, parameters, files, and failures.
 ---
 
-`ai.providers.openai` contains the OpenAI-compatible provider, protocols, and
-provider-executed tools.
+Import path: `ai.providers.openai`. Stability: stable. Install `ai[openai]`; the upstream SDK loads lazily.
 
-```python
-provider = ai.get_provider("openai")
-model = ai.Model(id="gpt-5", provider=provider)
+## `OpenAICompatibleProvider`
+
+```python schema=ai.providers.openai.OpenAICompatibleProvider
+class OpenAICompatibleProvider:
+    provider_class_id: Literal["openai-compatible"] = "openai-compatible"
+    name: str
+    default_base_url: str
+    protocol_override: ProviderProtocol[Any] | None = None
+    api_key_value: str | None = None
+    api_key_env: str | None = None
+    base_url_env: str | None = None
+    config_envs: tuple[str, ...] = ()
+    headers: Mapping[str, str] = Field(default_factory=dict)
+    env: Mapping[str, str] = Field(default_factory=dict)
 ```
 
-The optional upstream OpenAI SDK loads lazily when the provider creates or uses
-an SDK client.
+- The canonical `openai` provider defaults to `https://api.openai.com/v1`, `OPENAI_API_KEY`, and `OPENAI_BASE_URL`.
+- An explicit `base_url` passed to `get_provider` disables the canonical base URL environment override. Compatible provider IDs use their models.dev configuration.
+- A supplied SDK client counts as configured. Otherwise `is_configured()` requires an API key and the configured environment values, even for a local server.
+- `list_models()` returns sorted IDs. `probe(model)` checks configuration, then retrieves the model.
 
-## OpenAICompatibleProvider
+See [base configuration rules](/docs/reference/ai.providers#configuration-schemas) for credential, environment, and URL resolution.
 
-`OpenAICompatibleProvider` implements `Provider` for OpenAI-compatible APIs.
-
-Default configuration for the `openai` provider uses:
-
-- `OPENAI_API_KEY`
-- `OPENAI_BASE_URL`
-
-Pass `base_url`, `api_key`, or a custom client through `get_provider` when you
-need explicit configuration.
-
-```python
-provider = ai.get_provider(
-    "openai",
-    base_url="http://localhost:11434/v1",
-)
-model = ai.Model(id="llama3", provider=provider)
-```
-
-The provider supports model listing, probing, streaming, provider-executed
-tools, and custom OpenAI-compatible clients.
+`aclose()` closes a provider-created client only when the provider also owns the HTTP client. A supplied SDK client or HTTP client remains caller-owned. Close caller-owned clients yourself.
 
 ## Protocols
 
-OpenAI-compatible protocols translate SDK messages and params to OpenAI wire
-formats.
+`OpenAIResponsesProtocol` and `OpenAIChatCompletionsProtocol` are stable and exported from `ai.providers.openai`.
 
-Types:
+```python schema=ai.providers.openai.OpenAIResponsesProtocol
+class OpenAIResponsesProtocol:
+    protocol_class_id: Literal["openai_responses"] = "openai_responses"
+```
 
-- `OpenAIResponsesProtocol`
-- `OpenAIChatCompletionsProtocol`
+```python schema=ai.providers.openai.OpenAIChatCompletionsProtocol
+class OpenAIChatCompletionsProtocol:
+    protocol_class_id: Literal["openai_chat_completions"] = "openai_chat_completions"
+```
 
-The provider chooses a default protocol for the configured provider. Use these
-classes directly only when you need a protocol override.
+The default is Responses only when `provider.name == "openai"`; all other names default to Chat Completions. A provider or model protocol override changes dispatch; the model override takes precedence.
 
-## Tools
+| Operation | Responses | Chat Completions |
+| --- | --- | --- |
+| `stream` | Implemented | Implemented |
+| `decide` | Implemented | Unsupported |
+| Direct protocol `generate` and other operations | Unsupported | Unsupported |
 
-Provider-executed OpenAI tools are documented on the child `tools` page.
+Unsupported protocol methods raise `NotImplementedError`. `ai.generate` can fall back to streaming; direct protocol `generate` does not. Responses accepts [provider tools](/docs/reference/ai.providers/openai/tools). Chat Completions rejects all provider-kind tools and built-in tool call or return parts in history.
+
+### Request parameters
+
+- Both protocols reject `top_k`, `min_p`, `repetition_penalty`, and `consideration_window` when the value is neither `DEFAULT` nor `None`.
+- `seed` values `DEFAULT`, `None`, `RANDOM`, and `-1` are omitted. Chat Completions sends other integer values; Responses rejects them with `ValueError`.
+- A tool subset with mode `none` raises `ValueError` in both protocols.
+- Chat Completions rejects `output.reasoning_summary`, `tool_calling.max_tool_calls`, and `output.text_verbosity` when the value is neither `DEFAULT` nor `None`.
+- Chat Completions also rejects a non-null compaction setting or `output.include`.
+- Direct `extra_body` is forwarded as SDK extra body. The adapter does not unpack nested gateway `providerOptions`.
+
+### Files and history
+
+- Chat Completions supports image, audio, PDF, and `text/*` `FilePart` values. Audio and PDF URLs are downloaded.
+- Responses supports image, PDF, and `text/*`, but not audio. PDF HTTP(S) URLs are sent as `file_url` without downloading. OpenAI text URLs are sent as text, not downloaded. Unsupported media raise `ValueError`.
+- Responses uses item references when `store` is not explicitly false. With `store=False`, available raw items are inlined.
+- Without an item reference or raw item, built-in tool call and return parts are omitted. Replay is not guaranteed to preserve built-in history.
+- Reasoning without a raw item needs encrypted content for replay. See [history repair](/docs/reference/ai.providers).
+
+### Decisions
+
+Responses decisions accept direct image files, text, and JSON objects; files nested in JSON are rejected. Choice and score criteria must be text or `None`; predicate criteria must be absent or null. `provider_options[provider]` must be a mapping and cannot override `model`, `input`, or `questions`. See [decisions](/docs/reference/ops).
+
+## `OpenAIParams`
+
+Import path: `ai.providers.openai.OpenAIParams`. Stability: stable.
+
+```python schema=ai.providers.openai.OpenAIParams
+class OpenAIParams:
+    store: bool | None = None
+```
+
+`InferenceRequestParams().with_provider_params(OpenAIParams(store=False))` forwards `store=False` to the API. `None` does not set `store`.
+
+## Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `InstallationError` | Optional upstream SDK is missing | SDK reports the install extra | No SDK client or request is created. |
+| `ProviderNotConfiguredError` | `probe` has no required configuration | Raised by provider | No probe request is sent. |
+| Provider errors | Upstream SDK timeout, connection, validation, or HTTP error | Mapped to SDK provider errors | Operation fails; remote side effects are not rolled back. |
+| `ValueError`, `TypeError`, `NotImplementedError` | Local conversion or unsupported operation | Propagated without SDK error mapping | Operation fails; a request may not have been sent. |
+
+See [errors](/docs/reference/errors) for the error hierarchy. HTTP 404 maps to model-not-found when a model ID is available.
+
+## Limits and non-guarantees
+
+- API compatibility, model features, and remote tool execution depend on the upstream service.
+- Provider-owned client closure does not close supplied clients.
+- Responses emits file events for generated images. A `response.failed` event produces an error finish reason; an `error` event raises `ProviderResponseError`.
