@@ -1,13 +1,54 @@
 ---
 title: "Reference"
-description: "Public API reference for the AI SDK for Python."
+description: "Public Python API contracts, schemas, lifecycle rules, and failure behavior."
 type: reference
-summary: "Look up public APIs by the names you import and call."
+summary: "Find public Python API contracts, schemas, lifecycle rules, and failure behavior by namespace."
 ---
 
-Reference pages are organized by public module.
+The reference follows the public Python namespaces. Start with the
+[`ai` export index](/docs/reference/ai) for names imported from `ai`.
+Each symbol has one canonical contract.
 
-Start with `ai` for names imported directly from the top-level package, such
-as `ai.stream`, `ai.Agent`, and `ai.Tool`. Use sibling module sections such as
-`ai.events`, `ai.messages`, `ai.ops`, `ai.providers`, `ai.testing`, and
-`ai.agents` for public submodule APIs.
+## Core calls and agents
+
+- [Models and structural protocols](/docs/reference/ai/models).
+- [Request parameters and sentinels](/docs/reference/ai/params).
+- [Streaming calls](/docs/reference/ai/stream) and
+  [buffered generation](/docs/reference/ai/experimental-generate).
+- [Model lookup](/docs/reference/ai/get-model) and
+  [provider configuration](/docs/reference/ai/get-provider).
+- [Agents and execution contexts](/docs/reference/ai/agent).
+- [Hooks and replay](/docs/reference/ai/hooks).
+- [Advanced agent primitives](/docs/reference/ai.agents) and
+  [durable execution](/docs/reference/durable).
+- [Executable tool decorator](/docs/reference/ai/tool-decorator),
+  [tool schemas](/docs/reference/tools), and [MCP tools](/docs/reference/mcp).
+
+## Data and integrations
+
+- [Messages](/docs/reference/messages), [events](/docs/reference/events),
+  and [shared types](/docs/reference/types).
+- [Errors](/docs/reference/errors) and [async utilities](/docs/reference/util).
+- [Providers](/docs/reference/ai.providers) and
+  [external agent CLIs](/docs/reference/external).
+- [Model operations](/docs/reference/ops) and
+  [deterministic testing](/docs/reference/testing).
+- [AI SDK UI adapters](/docs/reference/ai.ui/ai-sdk) and
+  [telemetry](/docs/reference/telemetry).
+
+## Reading contracts
+
+Use import paths and stability labels to select an API.
+Read signatures and schemas for parameter kinds, fields, and defaults.
+Failure tables distinguish propagated exceptions from structured error results.
+Limits state behavior that the SDK does not guarantee.
+
+This page is a navigation index, not a callable API.
+Failures and exceptions: None.
+
+## Limits and non-guarantees
+
+- Provider-specific support can differ from the shared request schema.
+- A stable import does not make every experimental submodule stable.
+- Examples tagged `python test` require no credentials or network.
+  Untagged fragments do not promise standalone execution.
