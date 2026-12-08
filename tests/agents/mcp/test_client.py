@@ -7,12 +7,15 @@ import contextlib
 import dataclasses
 import gc
 import importlib
+import pathlib
 import weakref
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
 
 import mcp.client.session
+import mcp.client.stdio
+import mcp.client.streamable_http
 import mcp.types
 import pytest
 
@@ -303,3 +306,58 @@ def test_pool_locks_release_closed_event_loops(
     gc.collect()
     assert all(ref() is None for ref in loops + locks)
     assert len(mcp_client._pool_locks) == 0
+
+
+# -- Pool isolation by full transport configuration -------------------------
+
+
+async def test_other_credentials_get_own_connection_in_one_run(
+    monkeypatch: pytest.MonkeyPatch, fake_session: type[FakeSession]
+) -> None:
+    """One run: same server, other credentials, other connection."""
+    started: list[object] = []
+
+    @contextlib.asynccontextmanager
+    async def stdio_client(params: Any) -> AsyncIterator[tuple[None, None]]:
+        started.append((params.env, params.cwd))
+        yield None, None
+
+    @contextlib.asynccontextmanager
+    async def http_client(
+        url: str, http_client: Any
+    ) -> AsyncIterator[tuple[None, None]]:
+        started.append(http_client.headers["authorization"])
+        yield None, None
+
+    monkeypatch.setattr(mcp.client.stdio, "stdio_client", stdio_client)
+    monkeypatch.setattr(
+        mcp.client.streamable_http, "streamable_http_client", http_client
+    )
+
+    async with mcp_client.ensure_connection_pool() as pool:
+        for env, headers in [
+            ({"API_KEY": "one"}, {"Authorization": "one"}),
+            ({"API_KEY": "two", "X": "1"}, {"Authorization": "two", "X": "1"}),
+            ({"X": "1", "API_KEY": "two"}, {"X": "1", "Authorization": "two"}),
+        ]:
+            await ai.mcp.get_stdio_tools("cmd", env=env)
+            await ai.mcp.get_http_tools(
+                "https://mcp.example.com/mcp", headers=headers
+            )
+        await ai.mcp.get_stdio_tools("cmd")
+        path: Any = pathlib.Path("/tmp")
+        await ai.mcp.get_stdio_tools("cmd", cwd=path)
+        assert all(
+            secret not in pool_key
+            for pool_key in pool
+            for secret in ("one", "two")
+        )
+
+    assert started == [
+        ({"API_KEY": "one"}, None),
+        "one",
+        ({"API_KEY": "two", "X": "1"}, None),
+        "two",
+        (None, None),
+        (None, pathlib.Path("/tmp")),
+    ]
