@@ -303,3 +303,77 @@ def test_pool_locks_release_closed_event_loops(
     gc.collect()
     assert all(ref() is None for ref in loops + locks)
     assert len(mcp_client._pool_locks) == 0
+
+
+# -- Connection keys include the full transport configuration ---------------
+
+
+def _capture_keys(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Intercept connections and record the keys they are pooled under."""
+    keys: list[str] = []
+
+    class FakeClient:
+        async def list_tools(self) -> SimpleNamespace:
+            return SimpleNamespace(tools=[])
+
+    async def fake_get_or_create_connection(
+        key: str, transport_factory: Any
+    ) -> FakeClient:
+        keys.append(key)
+        return FakeClient()
+
+    monkeypatch.setattr(
+        mcp_client, "_get_or_create_connection", fake_get_or_create_connection
+    )
+    return keys
+
+
+async def test_stdio_connection_key_includes_env_and_cwd(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Same command with different env or cwd must not share a connection."""
+    keys = _capture_keys(monkeypatch)
+
+    await ai.mcp.get_stdio_tools("cmd", "serve")
+    await ai.mcp.get_stdio_tools("cmd", "serve", env={"API_KEY": "one"})
+    await ai.mcp.get_stdio_tools("cmd", "serve", env={"API_KEY": "two"})
+    await ai.mcp.get_stdio_tools("cmd", "serve", cwd="/tmp/other")
+
+    assert len(set(keys)) == 4
+
+    # Same configuration, different dict ordering: one shared connection.
+    keys.clear()
+    await ai.mcp.get_stdio_tools("cmd", env={"A": "1", "B": "2"})
+    await ai.mcp.get_stdio_tools("cmd", env={"B": "2", "A": "1"})
+
+    assert len(set(keys)) == 1
+
+
+async def test_http_connection_key_includes_headers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Same URL with different credentials must not share a connection."""
+    keys = _capture_keys(monkeypatch)
+
+    await ai.mcp.get_http_tools("https://mcp.example.com/mcp")
+    await ai.mcp.get_http_tools(
+        "https://mcp.example.com/mcp",
+        headers={"Authorization": "Bearer one"},
+    )
+    await ai.mcp.get_http_tools(
+        "https://mcp.example.com/mcp",
+        headers={"Authorization": "Bearer two"},
+    )
+
+    assert len(set(keys)) == 3
+
+    # Same headers, different dict ordering: one shared connection.
+    keys.clear()
+    await ai.mcp.get_http_tools(
+        "https://mcp.example.com/mcp", headers={"A": "1", "B": "2"}
+    )
+    await ai.mcp.get_http_tools(
+        "https://mcp.example.com/mcp", headers={"B": "2", "A": "1"}
+    )
+
+    assert len(set(keys)) == 1
