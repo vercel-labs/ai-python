@@ -7,12 +7,15 @@ import contextlib
 import dataclasses
 import gc
 import importlib
+import pathlib
 import weakref
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
 
 import mcp.client.session
+import mcp.client.stdio
+import mcp.client.streamable_http
 import mcp.types
 import pytest
 
@@ -305,75 +308,56 @@ def test_pool_locks_release_closed_event_loops(
     assert len(mcp_client._pool_locks) == 0
 
 
-# -- Connection keys include the full transport configuration ---------------
+# -- Pool isolation by full transport configuration -------------------------
 
 
-def _capture_keys(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Intercept connections and record the keys they are pooled under."""
-    keys: list[str] = []
+async def test_other_credentials_get_own_connection_in_one_run(
+    monkeypatch: pytest.MonkeyPatch, fake_session: type[FakeSession]
+) -> None:
+    """One run: same server, other credentials, other connection."""
+    started: list[object] = []
 
-    class FakeClient:
-        async def list_tools(self) -> SimpleNamespace:
-            return SimpleNamespace(tools=[])
+    @contextlib.asynccontextmanager
+    async def stdio_client(params: Any) -> AsyncIterator[tuple[None, None]]:
+        started.append((params.env, params.cwd))
+        yield None, None
 
-    async def fake_get_or_create_connection(
-        key: str, transport_factory: Any
-    ) -> FakeClient:
-        keys.append(key)
-        return FakeClient()
+    @contextlib.asynccontextmanager
+    async def http_client(
+        url: str, http_client: Any
+    ) -> AsyncIterator[tuple[None, None]]:
+        started.append(http_client.headers["authorization"])
+        yield None, None
 
+    monkeypatch.setattr(mcp.client.stdio, "stdio_client", stdio_client)
     monkeypatch.setattr(
-        mcp_client, "_get_or_create_connection", fake_get_or_create_connection
-    )
-    return keys
-
-
-async def test_stdio_connection_key_includes_env_and_cwd(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Same command with different env or cwd must not share a connection."""
-    keys = _capture_keys(monkeypatch)
-
-    await ai.mcp.get_stdio_tools("cmd", "serve")
-    await ai.mcp.get_stdio_tools("cmd", "serve", env={"API_KEY": "one"})
-    await ai.mcp.get_stdio_tools("cmd", "serve", env={"API_KEY": "two"})
-    await ai.mcp.get_stdio_tools("cmd", "serve", cwd="/tmp/other")
-
-    assert len(set(keys)) == 4
-
-    # Same configuration, different dict ordering: one shared connection.
-    keys.clear()
-    await ai.mcp.get_stdio_tools("cmd", env={"A": "1", "B": "2"})
-    await ai.mcp.get_stdio_tools("cmd", env={"B": "2", "A": "1"})
-
-    assert len(set(keys)) == 1
-
-
-async def test_http_connection_key_includes_headers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Same URL with different credentials must not share a connection."""
-    keys = _capture_keys(monkeypatch)
-
-    await ai.mcp.get_http_tools("https://mcp.example.com/mcp")
-    await ai.mcp.get_http_tools(
-        "https://mcp.example.com/mcp",
-        headers={"Authorization": "Bearer one"},
-    )
-    await ai.mcp.get_http_tools(
-        "https://mcp.example.com/mcp",
-        headers={"Authorization": "Bearer two"},
+        mcp.client.streamable_http, "streamable_http_client", http_client
     )
 
-    assert len(set(keys)) == 3
+    async with mcp_client.ensure_connection_pool() as pool:
+        for env, headers in [
+            ({"API_KEY": "one"}, {"Authorization": "one"}),
+            ({"API_KEY": "two", "X": "1"}, {"Authorization": "two", "X": "1"}),
+            ({"X": "1", "API_KEY": "two"}, {"X": "1", "Authorization": "two"}),
+        ]:
+            await ai.mcp.get_stdio_tools("cmd", env=env)
+            await ai.mcp.get_http_tools(
+                "https://mcp.example.com/mcp", headers=headers
+            )
+        await ai.mcp.get_stdio_tools("cmd")
+        path: Any = pathlib.Path("/tmp")
+        await ai.mcp.get_stdio_tools("cmd", cwd=path)
+        assert all(
+            secret not in pool_key
+            for pool_key in pool
+            for secret in ("one", "two")
+        )
 
-    # Same headers, different dict ordering: one shared connection.
-    keys.clear()
-    await ai.mcp.get_http_tools(
-        "https://mcp.example.com/mcp", headers={"A": "1", "B": "2"}
-    )
-    await ai.mcp.get_http_tools(
-        "https://mcp.example.com/mcp", headers={"B": "2", "A": "1"}
-    )
-
-    assert len(set(keys)) == 1
+    assert started == [
+        ({"API_KEY": "one"}, None),
+        "one",
+        ({"API_KEY": "two", "X": "1"}, None),
+        "two",
+        (None, None),
+        (None, pathlib.Path("/tmp")),
+    ]

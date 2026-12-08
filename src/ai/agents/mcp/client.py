@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import contextvars
 import dataclasses
+import hashlib
 import importlib
 import json
 import weakref
@@ -207,11 +208,9 @@ async def get_stdio_tools(
     """
     mcp_stdio = _import_mcp_module("mcp.client.stdio")
 
-    # The key identifies the full transport configuration: two configurations
-    # that differ only in env or cwd must not share a connection.
-    connection_key = "stdio:" + json.dumps(
-        [command, list(args), env, cwd], sort_keys=True
-    )
+    # Digest keeps env secrets out of the key; default=str allows a Path cwd.
+    config = json.dumps([command, args, env, cwd], sort_keys=True, default=str)
+    connection_key = f"stdio:{hashlib.sha256(config.encode()).hexdigest()}"
 
     def transport_factory() -> contextlib.AbstractAsyncContextManager[Any]:
         return cast(
@@ -271,9 +270,9 @@ async def get_http_tools(
 
     mcp_http = _import_mcp_module("mcp.client.streamable_http")
 
-    # The key identifies the full transport configuration: connections with
-    # different headers (e.g. credentials) must not share a connection.
-    connection_key = "http:" + json.dumps([url, headers], sort_keys=True)
+    # Digest keeps tokens out of the key; default=str would mask httpx.Headers.
+    config = json.dumps([url, headers], sort_keys=True)
+    connection_key = f"http:{hashlib.sha256(config.encode()).hexdigest()}"
 
     def transport_factory() -> contextlib.AbstractAsyncContextManager[Any]:
         http_client = httpx.AsyncClient(headers=headers) if headers else None
