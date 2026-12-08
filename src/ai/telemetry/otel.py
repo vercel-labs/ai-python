@@ -29,7 +29,6 @@ from typing import TYPE_CHECKING, Any
 from .. import errors, telemetry
 
 try:
-    import opentelemetry.context
     import opentelemetry.trace
     from anyspan import otel as anyspan_otel
 except ImportError as exc:  # pragma: no cover
@@ -461,22 +460,3 @@ class OtelAdapter(anyspan_otel.OtelAdapter):
     ) -> opentelemetry.trace.SpanKind:
         """Return the exported span kind."""
         return _semconv_kind(span)
-
-    # Temporary until anyspan includes the explicit live-parent fix from #378.
-    def _parent_context(
-        self, span: telemetry.Span
-    ) -> opentelemetry.context.Context | None:
-        # sometimes we need to set a parent span that isn't currently live.
-        if span.parent_id is None:
-            # no parent was specified
-            return None
-        if parent := self._live.get(span.parent_id):
-            current = telemetry.current_span()
-            if current is not None and current.id == span.parent_id:
-                # parent is live and current, proceed as normal
-                # keep ambient otel context, including raw spans under parent
-                return None
-            # the parent is live but not current
-            return opentelemetry.trace.set_span_in_context(parent)
-
-        return super()._parent_context(span)
