@@ -7,6 +7,7 @@ import weakref
 from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Annotated, Any, Literal, Protocol, Self, cast, overload
 
+import anyspan
 import pydantic
 
 from . import media
@@ -67,9 +68,11 @@ async def use_random(source: RandomSource) -> AsyncIterator[None]:
         async def run(...):
             ...
     """
-    token = _id_random.set(_resolve_random(source))
+    rng = _resolve_random(source)
+    token = _id_random.set(rng)
     try:
-        yield
+        async with anyspan.use_random(rng):
+            yield
     finally:
         _id_random.reset(token)
 
