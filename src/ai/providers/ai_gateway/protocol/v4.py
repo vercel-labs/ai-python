@@ -450,21 +450,14 @@ def _parse_stream_part(
                         )
                 status = error.get("statusCode")
                 if type(status) is int and 400 <= status <= 599:
-                    error_cls = (
-                        ai_errors.http_status_to_provider_status_error_class(
-                            status
-                        )
-                    )
-                    raise error_cls(
+                    raise ai_errors.http_status_to_provider_status_error_class(
+                        status
+                    )(
                         error.get("message", "Gateway stream error"),
                         provider="ai-gateway",
                         body=error,
                         error_type=error.get("type"),
-                        is_retryable=(
-                            ai_errors._is_retryable_status(status)
-                            if error_cls is ai_errors.ProviderStatusError
-                            else None
-                        ),
+                        is_retryable=ai_errors._is_retryable_status(status),
                     )
             raise gateway_client.errors.GatewayInternalServerError(
                 message=f"Gateway stream error: {data.get('error')}",
