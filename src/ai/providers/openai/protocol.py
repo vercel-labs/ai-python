@@ -556,17 +556,13 @@ async def _iter_sdk_stream[T](
     provider: str,
 ) -> AsyncGenerator[T]:
     """Yield items from an SDK stream, mapping JSON decode errors."""
-    iterator = aiter(sdk_stream)
-    while True:
-        try:
-            item = await anext(iterator)
-        except StopAsyncIteration:
-            return
-        except json.JSONDecodeError as exc:
-            raise ai_errors.ProviderResponseError(
-                str(exc), provider=provider
-            ) from exc
-        yield item
+    try:
+        async for item in sdk_stream:
+            yield item
+    except json.JSONDecodeError as exc:
+        raise ai_errors.ProviderResponseError(
+            str(exc), provider=provider
+        ) from exc
 
 
 async def stream(
