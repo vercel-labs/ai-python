@@ -19,7 +19,7 @@ NotifyHandler = Callable[[str, dict[str, Any]], Awaitable[None]]
 RequestHandler = Callable[[Any, str, dict[str, Any]], Awaitable[None]]
 
 
-class JsonRpcError(Exception):
+class JsonRpcError(errors.ExternalHarnessError):
     def __init__(self, error: dict[str, Any]) -> None:
         super().__init__(error.get("message") or json.dumps(error))
         self.code = error.get("code")
