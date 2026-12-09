@@ -670,6 +670,8 @@ async def test_video_sse_error_event() -> None:
 @pytest.mark.parametrize(
     ("status", "error_class", "retryable"),
     [
+        (400, ai.ProviderBadRequestError, False),
+        (408, ai.ProviderStatusError, True),
         (429, ai.ProviderRateLimitError, True),
         (500, ai.ProviderInternalServerError, True),
         (None, ai.ProviderBadRequestError, False),

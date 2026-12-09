@@ -804,9 +804,17 @@ async def generate_video(
             status = event_data.get("statusCode", 400)
             if type(status) is not int or not 400 <= status <= 599:
                 status = 400
-            raise ai_errors.http_status_to_provider_status_error_class(status)(
+            error_cls = ai_errors.http_status_to_provider_status_error_class(
+                status
+            )
+            raise error_cls(
                 event_data.get("message", "unknown error"),
                 provider="ai-gateway",
+                is_retryable=(
+                    ai_errors._is_retryable_status(status)
+                    if error_cls is ai_errors.ProviderStatusError
+                    else None
+                ),
             )
     except gateway_client.errors.GatewayError as exc:
         raise errors.map_error(exc) from exc
