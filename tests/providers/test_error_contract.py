@@ -331,12 +331,12 @@ _GATEWAY_TEXT = b'data: {"type":"text-start","id":"t"}\n\ndata: {"type":"text-de
 _GATEWAY_TIMEOUT = httpx.Response(200, headers={"Content-Type": "text/event-stream"}, stream=Body(_GATEWAY_TEXT, httpx.ReadTimeout))
 _GATEWAY = [
     Case("gateway", 429, E.ProviderRateLimitError, True),
-    Case("gateway", httpx.Response(200, text='data: not JSON\n\n'), E.ProviderResponseError, False, retry_after=None, last_event="StreamStart"),
-    Case("gateway", httpx.Response(200, text='data: {"type":"error","error":{"message":"bad key","type":"authentication_error"}}\n\n'), E.ProviderAuthenticationError, False, retry_after=None, last_event="StreamStart"),
-    Case("gateway", httpx.Response(200, text='data: {"type":"error","error":{"message":"wait","statusCode":429}}\n\n'), E.ProviderRateLimitError, True, retry_after=None, last_event="StreamStart"),
-    Case("gateway", httpx.Response(200, text='data: {"type":"error","error":"failed"}\n\n'), E.ProviderInternalServerError, True, retry_after=None, last_event="StreamStart"),
-    Case("gateway", httpx.Response(200, text='data: {"type":"finish","finishReason":"error"}\n\n'), E.ProviderInternalServerError, True, retry_after=None, last_event="StreamStart"),
-    Case("gateway", httpx.Response(200, text='data: {"type":"finish","finishReason":"stop"}\n\ndata: {"type":"error","error":"failed"}\n\n'), E.ProviderInternalServerError, True, retry_after=None, last_event="StreamEnd"),
+    Case("gateway", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text='data: not JSON\n\n'), E.ProviderResponseError, False, retry_after=None, last_event="StreamStart"),
+    Case("gateway", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text='data: {"type":"error","error":{"message":"bad key","type":"authentication_error"}}\n\n'), E.ProviderAuthenticationError, False, retry_after=None, last_event="StreamStart"),
+    Case("gateway", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text='data: {"type":"error","error":{"message":"wait","statusCode":429}}\n\n'), E.ProviderRateLimitError, True, retry_after=None, last_event="StreamStart"),
+    Case("gateway", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text='data: {"type":"error","error":"failed"}\n\n'), E.ProviderInternalServerError, True, retry_after=None, last_event="StreamStart"),
+    Case("gateway", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text='data: {"type":"finish","finishReason":"error"}\n\n'), E.ProviderInternalServerError, True, retry_after=None, last_event="StreamStart"),
+    Case("gateway", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text='data: {"type":"finish","finishReason":"stop"}\n\ndata: {"type":"error","error":"failed"}\n\n'), E.ProviderInternalServerError, True, retry_after=None, last_event="StreamEnd"),
     Case("gateway", 400, E.ProviderBadRequestError, False, body={"error": {"type": "invalid_request_error", "message": "failed"}}),
     Case("gateway", 401, E.ProviderAuthenticationError, False, body={"error": {"type": "authentication_error", "message": "failed"}}),
     Case("gateway", 404, E.ProviderModelNotFoundError, False, body={"error": {"type": "model_not_found", "message": "failed"}}),
@@ -367,7 +367,7 @@ async def test_gateway_missing_credential(
     async def send(self: httpx.AsyncClient, request: httpx.Request, **kwargs: Any) -> httpx.Response:
         assert extra_headers
         requests.append(request)
-        return httpx.Response(200, request=request, text='data: {"type":"finish","finishReason":"stop"}\n\n')
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, request=request, text='data: {"type":"finish","finishReason":"stop"}\n\n')
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
     provider = ai.get_provider("vercel")

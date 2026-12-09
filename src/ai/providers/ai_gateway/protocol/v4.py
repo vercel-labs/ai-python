@@ -466,8 +466,8 @@ def _parse_stream_part(
         case "finish":
             usage_data = data.get("usage")
             usage = _shared.parse_usage(usage_data) if usage_data else None
-            finish_reason, finish_metadata = _shared.parse_finish_reason(
-                data.get("finishReason")
+            finish_reason, provider_metadata = _shared.parse_finish_reason(
+                data.get("finishReason"), data.get("providerMetadata")
             )
             if finish_reason == "error":
                 raise gateway_client.errors.GatewayInternalServerError(
@@ -477,7 +477,7 @@ def _parse_stream_part(
                 types.events.StreamEnd(
                     usage=usage,
                     finish_reason=finish_reason,
-                    provider_metadata=finish_metadata,
+                    provider_metadata=provider_metadata,
                     response_id=response_metadata.get("id"),
                     response_model=response_metadata.get("modelId"),
                 )

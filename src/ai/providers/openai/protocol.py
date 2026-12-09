@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import AsyncGenerator, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from ... import errors as ai_errors
@@ -550,6 +550,21 @@ def _coerce_params(
     raise TypeError("openai stream params must be InferenceRequestParams")
 
 
+async def _iter_sdk_stream[T](
+    sdk_stream: AsyncIterable[T],
+    *,
+    provider: str,
+) -> AsyncGenerator[T]:
+    """Yield items from an SDK stream, mapping JSON decode errors."""
+    try:
+        async for item in sdk_stream:
+            yield item
+    except json.JSONDecodeError as exc:
+        raise ai_errors.ProviderResponseError(
+            str(exc), provider=provider
+        ) from exc
+
+
 async def stream(
     sdk_client: openai.AsyncOpenAI,
     model: core.model.Model,
@@ -624,16 +639,7 @@ async def stream(
 
         yield types.events.StreamStart()
 
-        iterator = aiter(sdk_stream)
-        while True:
-            try:
-                chunk = await anext(iterator)
-            except StopAsyncIteration:
-                break
-            except json.JSONDecodeError as exc:
-                raise ai_errors.ProviderResponseError(
-                    str(exc), provider=provider
-                ) from exc
+        async for chunk in _iter_sdk_stream(sdk_stream, provider=provider):
             if chunk.id:
                 response_id = chunk.id
             if chunk.model:
@@ -1451,16 +1457,7 @@ async def _stream_responses(
         sdk_stream = await sdk_client.responses.create(**api_kwargs)
         yield types.events.StreamStart()
 
-        iterator = aiter(sdk_stream)
-        while True:
-            try:
-                sdk_event = await anext(iterator)
-            except StopAsyncIteration:
-                break
-            except json.JSONDecodeError as exc:
-                raise ai_errors.ProviderResponseError(
-                    str(exc), provider=provider
-                ) from exc
+        async for sdk_event in _iter_sdk_stream(sdk_stream, provider=provider):
             data = _event_to_dict(sdk_event)
             event_type = data.get("type")
 

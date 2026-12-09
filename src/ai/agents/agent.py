@@ -662,7 +662,7 @@ def tool[**P, T, R](
     def wrap(fn: Any) -> AgentTool:
         sig = inspect.signature(fn)
         try:
-            hints = get_type_hints(fn)
+            hints = get_type_hints(fn, include_extras=True)
         except TypeError:
             hints = {}
 

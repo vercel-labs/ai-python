@@ -673,7 +673,20 @@ async def to_stream(
 async def to_sse(
     events: AsyncIterable[events_.AgentEvent],
 ) -> AsyncGenerator[str]:
-    """Convert an internal event stream into SSE strings."""
-    async for event in to_stream(events):
-        yield format_sse(event)
+    """Convert an internal event stream into SSE strings.
+
+    If ``events`` raises, the client gets an ``error`` event with a fixed
+    text and the ``[DONE]`` marker, then the exception continues to the
+    caller. Cancellation and generator close add no event.
+    """
+    try:
+        async for event in to_stream(events):
+            yield format_sse(event)
+    except Exception:
+        # A fixed text, so that no server detail reaches the client.
+        yield format_sse(
+            ui_events.UIErrorEvent(error_text="An error occurred.")
+        )
+        yield format_done_sse()
+        raise
     yield format_done_sse()

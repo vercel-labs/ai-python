@@ -20,6 +20,7 @@ request/response behavior in ``../test_stream.py``.
 from __future__ import annotations
 
 import base64
+import copy
 import json
 from typing import Any
 
@@ -147,6 +148,29 @@ def test_reasoning_summary_requires_dedicated_provider() -> None:
             ),
             provider="test-provider",
         )
+
+
+def test_finish_preserves_provider_metadata() -> None:
+    wire_metadata = {
+        "gateway": {"cost": "0.001183", "generationId": "gen-1"},
+        "google": {"safety": "ok"},
+    }
+    original = copy.deepcopy(wire_metadata)
+    (end,) = v4._parse_stream_part(
+        {
+            "type": "finish",
+            "finishReason": {"unified": "stop", "raw": "STOP"},
+            "providerMetadata": wire_metadata,
+        },
+        set(),
+    )
+    assert isinstance(end, events_.StreamEnd)
+    assert end.finish_reason == "stop"
+    assert end.provider_metadata == {
+        "gateway": {**original["gateway"], "finish_reason": "STOP"},
+        "google": {"safety": "ok"},
+    }
+    assert wire_metadata == original
 
 
 def test_finish_object_reason() -> None:
