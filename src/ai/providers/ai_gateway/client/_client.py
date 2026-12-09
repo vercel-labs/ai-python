@@ -293,6 +293,8 @@ class GatewayClient:
         response: httpx.Response,
     ) -> AsyncGenerator[dict[str, Any]]:
         async for event in httpx.EventSource(response, max_event_size=None):
+            if not event.data:
+                continue
             if event.data == "[DONE]":
                 break
             try:
