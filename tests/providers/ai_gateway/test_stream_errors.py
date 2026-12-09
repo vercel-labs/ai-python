@@ -256,3 +256,29 @@ async def test_wrong_stream_params_with_key(
                     pass
     finally:
         await provider.aclose()
+
+
+@pytest.mark.parametrize("protocol", [GatewayV3Protocol, GatewayV4Protocol])
+@pytest.mark.parametrize(
+    "frame", ["retry: 3000\n\n", "event: ping\n\n", "id: 1\n\n", "data:\n\n"]
+)
+async def test_data_less_stream_frame(
+    protocol: type[GatewayV3Protocol] | type[GatewayV4Protocol],
+    frame: str,
+) -> None:
+    body = frame + sse(
+        {"type": "text-start", "id": "t"},
+        {"type": "text-delta", "id": "t", "delta": "Hi"},
+        {"type": "finish", "finishReason": "stop"},
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, headers=SSE_HEADERS, text=body)
+        )
+    ) as client:
+        model = ai.Model(
+            id="test",
+            provider=ai.get_provider("vercel", api_key="k", client=client),
+        ).with_protocol(protocol())
+        result = await ai.generate(model, [ai.user_message("Hi")])
+    assert result.text == "Hi"
