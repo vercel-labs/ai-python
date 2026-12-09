@@ -125,6 +125,22 @@ class OpenAICompatibleProvider(base.Provider[OpenAISDKClient]):
         params: params_.InferenceRequestParams | None = None,
     ) -> AsyncGenerator[events.Event]:
         """Stream via this provider's configured OpenAI-compatible protocol."""
+        if (
+            not self._has_user_sdk_client
+            and not self.api_key
+            and not any(
+                key.lower() == "authorization" and isinstance(value, str)
+                for headers in (
+                    self.headers,
+                    getattr(params, "extra_headers", None),
+                )
+                for key, value in (headers or {}).items()
+            )
+        ):
+            raise ai_errors.ProviderNotConfiguredError(
+                f"provider {self.name!r} is not configured",
+                provider=self.name,
+            )
         return super().stream(
             model,
             messages,

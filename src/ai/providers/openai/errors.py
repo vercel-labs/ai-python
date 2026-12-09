@@ -10,17 +10,6 @@ from . import _sdk
 if TYPE_CHECKING:
     import openai
 
-_STATUS_ERROR_MAP: dict[str, type[ai_errors.ProviderAPIError]] = {
-    "BadRequestError": ai_errors.ProviderBadRequestError,
-    "AuthenticationError": ai_errors.ProviderAuthenticationError,
-    "PermissionDeniedError": ai_errors.ProviderPermissionDeniedError,
-    "NotFoundError": ai_errors.ProviderNotFoundError,
-    "ConflictError": ai_errors.ProviderConflictError,
-    "UnprocessableEntityError": ai_errors.ProviderUnprocessableEntityError,
-    "RateLimitError": ai_errors.ProviderRateLimitError,
-    "InternalServerError": ai_errors.ProviderInternalServerError,
-}
-
 
 def map_error(
     exc: openai.OpenAIError,
@@ -36,7 +25,6 @@ def map_error(
             exc,
             provider=provider,
             model_id=model_id,
-            is_retryable=True,
         )
     if isinstance(exc, openai_sdk.APIConnectionError):
         return _provider_error(
@@ -44,7 +32,6 @@ def map_error(
             exc,
             provider=provider,
             model_id=model_id,
-            is_retryable=True,
         )
     if isinstance(exc, openai_sdk.APIResponseValidationError):
         return _provider_error(
@@ -53,19 +40,25 @@ def map_error(
             provider=provider,
             model_id=model_id,
         )
-    if isinstance(exc, openai_sdk.APIStatusError):
-        return _map_status_error(
-            exc,
-            provider=provider,
-            model_id=model_id,
-        )
     if isinstance(exc, openai_sdk.APIError):
-        return _provider_error(
-            ai_errors.ProviderAPIError,
-            exc,
-            provider=provider,
-            model_id=model_id,
-        )
+        status = getattr(exc, "status_code", None)
+        cls: type[ai_errors.ProviderAPIError]
+        match exc.code:
+            case "rate_limit_exceeded":
+                cls = ai_errors.ProviderRateLimitError
+            case _ if status == 404 and model_id is not None:
+                cls = ai_errors.ProviderModelNotFoundError
+            case _ if isinstance(status, int):
+                cls = ai_errors.http_status_to_provider_status_error_class(
+                    status
+                )
+            case "invalid_api_key":
+                cls = ai_errors.ProviderAuthenticationError
+            case _ if exc.type == "invalid_request_error":
+                cls = ai_errors.ProviderBadRequestError
+            case _:
+                cls = ai_errors.ProviderInternalServerError
+        return _provider_error(cls, exc, provider=provider, model_id=model_id)
     return _provider_error(
         ai_errors.ProviderAPIError,
         exc,
@@ -74,36 +67,16 @@ def map_error(
     )
 
 
-def _map_status_error(
-    exc: openai.APIStatusError,
-    *,
-    provider: str | None,
-    model_id: str | None,
-) -> ai_errors.ProviderAPIError:
-    if exc.status_code == 404 and model_id is not None:
-        cls: type[ai_errors.ProviderAPIError] = (
-            ai_errors.ProviderModelNotFoundError
-        )
-    else:
-        cls = _STATUS_ERROR_MAP.get(
-            type(exc).__name__
-        ) or ai_errors.http_status_to_provider_status_error_class(
-            exc.status_code
-        )
-    return _provider_error(cls, exc, provider=provider, model_id=model_id)
-
-
 def _provider_error(
     cls: type[ai_errors.ProviderAPIError],
     exc: openai.OpenAIError,
     *,
     provider: str | None,
     model_id: str | None,
-    is_retryable: bool | None = None,
 ) -> ai_errors.ProviderAPIError:
     body = getattr(exc, "body", None)
     if issubclass(cls, ai_errors.ProviderModelNotFoundError):
-        if model_id is None:  # pragma: no cover - guarded by _map_status_error
+        if model_id is None:  # pragma: no cover - guarded by map_error
             raise RuntimeError(
                 "model_id is required for ProviderModelNotFoundError"
             )
@@ -117,7 +90,6 @@ def _provider_error(
             code=getattr(exc, "code", None),
             param=getattr(exc, "param", None),
             error_type=getattr(exc, "type", None),
-            is_retryable=is_retryable,
         )
     return cls(
         _message(exc),
@@ -128,7 +100,6 @@ def _provider_error(
         code=getattr(exc, "code", None),
         param=getattr(exc, "param", None),
         error_type=getattr(exc, "type", None),
-        is_retryable=is_retryable,
     )
 
 

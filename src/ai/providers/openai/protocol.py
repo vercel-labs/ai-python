@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import AsyncGenerator, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from ... import errors as ai_errors
@@ -550,6 +550,21 @@ def _coerce_params(
     raise TypeError("openai stream params must be InferenceRequestParams")
 
 
+async def _iter_sdk_stream[T](
+    sdk_stream: AsyncIterable[T],
+    *,
+    provider: str,
+) -> AsyncGenerator[T]:
+    """Yield items from an SDK stream, mapping JSON decode errors."""
+    try:
+        async for item in sdk_stream:
+            yield item
+    except json.JSONDecodeError as exc:
+        raise ai_errors.ProviderResponseError(
+            str(exc), provider=provider
+        ) from exc
+
+
 async def stream(
     sdk_client: openai.AsyncOpenAI,
     model: core.model.Model,
@@ -624,7 +639,7 @@ async def stream(
 
         yield types.events.StreamStart()
 
-        async for chunk in sdk_stream:
+        async for chunk in _iter_sdk_stream(sdk_stream, provider=provider):
             if chunk.id:
                 response_id = chunk.id
             if chunk.model:
@@ -734,6 +749,8 @@ async def stream(
                         )
                         tc["started"] = False
 
+        if raw_finish_reason is None:
+            return
         yield types.events.StreamEnd(
             usage=usage,
             finish_reason=finish_reason,
@@ -880,7 +897,7 @@ def _provider_metadata_for_response(
 
 
 def _finish_reason_from_response(
-    response: Mapping[str, Any] | None,
+    response: Mapping[str, Any],
 ) -> str | None:
     """Derive the framework finish reason from a final Responses payload.
 
@@ -888,11 +905,7 @@ def _finish_reason_from_response(
     the terminal status, the incomplete reason, and whether the output
     contains function calls.
     """
-    if response is None:
-        return None
     match response.get("status"):
-        case "failed":
-            return "error"
         case "incomplete":
             details = response.get("incomplete_details")
             reason = (
@@ -1444,7 +1457,7 @@ async def _stream_responses(
         sdk_stream = await sdk_client.responses.create(**api_kwargs)
         yield types.events.StreamStart()
 
-        async for sdk_event in sdk_stream:
+        async for sdk_event in _iter_sdk_stream(sdk_stream, provider=provider):
             data = _event_to_dict(sdk_event)
             event_type = data.get("type")
 
@@ -1456,8 +1469,15 @@ async def _stream_responses(
                     )
                 continue
 
-            if event_type in {"response.completed", "response.incomplete"}:
-                response = data.get("response")
+            response = data.get("response")
+            failed = (
+                isinstance(response, Mapping)
+                and response.get("status") == "failed"
+            )
+            if (
+                event_type in {"response.completed", "response.incomplete"}
+                and not failed
+            ):
                 if isinstance(response, Mapping):
                     usage = _usage_from_response(response) or usage
                     response_metadata = _provider_metadata_for_response(
@@ -1466,25 +1486,53 @@ async def _stream_responses(
                     final_response = response
                 continue
 
-            if event_type == "response.failed":
-                response = data.get("response")
-                if isinstance(response, Mapping):
-                    usage = _usage_from_response(response) or usage
-                    response_metadata = _provider_metadata_for_response(
-                        response
-                    )
-                    final_response = response
-                continue
-
-            if event_type == "error":
-                error = data.get("error")
-                if isinstance(error, Mapping):
-                    message = error.get("message") or error.get("code") or error
+            if event_type in {"error", "response.failed"} or failed:
+                if event_type == "error":
+                    raw_error: object = data
                 else:
-                    message = error or data
-                raise ai_errors.ProviderResponseError(
-                    str(message), provider=provider
+                    raw_error = (
+                        response.get("error")
+                        if isinstance(response, Mapping)
+                        else None
+                    )
+                error = raw_error if isinstance(raw_error, Mapping) else {}
+                message = str(
+                    error.get("message")
+                    or error.get("code")
+                    or "OpenAI response failed"
                 )
+                code = error.get("code")
+                code = code if isinstance(code, str) else None
+                cls: type[ai_errors.ProviderAPIError]
+                match code:
+                    case "invalid_api_key":
+                        cls = ai_errors.ProviderAuthenticationError
+                    case "rate_limit_exceeded":
+                        cls = ai_errors.ProviderRateLimitError
+                    case (
+                        "invalid_prompt"
+                        | "data_residency_mismatch"
+                        | "bio_policy"
+                        | "misalignment_policy_violation"
+                        | "invalid_image"
+                        | "invalid_image_format"
+                        | "invalid_base64_image"
+                        | "invalid_image_url"
+                        | "image_too_large"
+                        | "image_too_small"
+                        | "image_parse_error"
+                        | "image_content_policy_violation"
+                        | "invalid_image_mode"
+                        | "image_file_too_large"
+                        | "image_file_not_found"
+                        | "unsupported_image_media_type"
+                        | "empty_image_file"
+                        | "failed_to_download_image"
+                    ):
+                        cls = ai_errors.ProviderBadRequestError
+                    case _:
+                        cls = ai_errors.ProviderInternalServerError
+                raise cls(message, provider=provider, code=code)
 
             if event_type == "response.output_item.added":
                 item = data.get("item")
@@ -1881,12 +1929,12 @@ async def _stream_responses(
         for block_id in list(reasoning_blocks):
             yield types.events.ReasoningEnd(block_id=block_id)
 
-        response_id = response_model = None
-        if final_response is not None:
-            rid = final_response.get("id")
-            response_id = rid if isinstance(rid, str) else None
-            rmodel = final_response.get("model")
-            response_model = rmodel if isinstance(rmodel, str) else None
+        if final_response is None:
+            return
+        rid = final_response.get("id")
+        response_id = rid if isinstance(rid, str) else None
+        rmodel = final_response.get("model")
+        response_model = rmodel if isinstance(rmodel, str) else None
         yield types.events.StreamEnd(
             usage=usage,
             provider_metadata=response_metadata,
