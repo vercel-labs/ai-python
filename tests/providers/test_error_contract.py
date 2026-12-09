@@ -396,8 +396,12 @@ async def test_gateway_missing_credential(
 # TypeSafe
 _TYPESAFE_BODY = {"error": {"message": "failed"}}
 _TYPESAFE = [
-    Case("typesafe", 401, E.ProviderAuthenticationError, False, retry_after=None, operation="list"),
-    Case("typesafe", 401, E.ProviderAuthenticationError, False, retry_after=None, operation="decide"),
+    Case("typesafe", 401, E.ProviderAuthenticationError, False, retry_after=12, operation="list"),
+    Case("typesafe", 401, E.ProviderAuthenticationError, False, retry_after=12, operation="decide"),
+    Case("typesafe", 429, E.ProviderRateLimitError, True, operation="decide"),
+    Case("typesafe", 503, E.ProviderServiceUnavailableError, True, retry_after=0, operation="decide", headers={"Retry-After": "0"}),
+    Case("typesafe", 404, E.ProviderModelNotFoundError, False, operation="decide"),
+    Case("typesafe", httpx.Response(200, json={"model": "jev-1.13.0"}, headers={"Retry-After": "12"}), E.ProviderResponseError, False, operation="decide"),
 ]
 # fmt: on
 
