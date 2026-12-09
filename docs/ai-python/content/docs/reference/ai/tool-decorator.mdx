@@ -34,6 +34,28 @@ The function name becomes the tool name. The docstring becomes the tool
 description. The function signature becomes a Pydantic validator and JSON
 schema.
 
+## Parameter descriptions
+
+Describe a parameter with `Annotated` and pydantic's `Field`:
+
+```python
+from typing import Annotated
+
+import ai
+from pydantic import Field
+
+
+@ai.tool
+async def get_weather(
+    city: Annotated[str, Field(description="City name")],
+    days: Annotated[int, Field(ge=1, le=7, description="Forecast length")] = 3,
+) -> str:
+    """Get the weather forecast."""
+    return "sunny"
+```
+
+`Field` metadata always survives into the JSON schema.
+
 The decorated callable must return an awaitable or an async iterable. Every
 async iterable tool needs an aggregator. Pass `aggregator=` or annotate the
 return type with an `ai.agents.Aggregate` marker, but do not use both.

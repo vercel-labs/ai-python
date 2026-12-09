@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import copy
 import datetime
 import email.utils
+import pickle
 
 import httpx2 as httpx
 import pytest
 
+import ai
 from ai import errors
 
 
@@ -152,3 +155,16 @@ def test_retry_after_context_and_override(
         error_cls(http_context=errors.HTTPErrorContext(429)).retry_after is None
     )
     assert error_cls().retry_after is None
+
+
+def test_unsupported_provider_error_preserves_message_and_attributes() -> None:
+    """Pickle and deep copy preserve the provider ID and formatted text."""
+    error = ai.UnsupportedProviderError("zzz")
+
+    assert str(error) == "unsupported provider 'zzz'"
+    for restored in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
+        assert type(restored) is type(error)
+        assert str(restored) == str(error)
+        assert restored.args == error.args
+        assert restored.__dict__ == error.__dict__
+        assert restored.provider_id == "zzz"
