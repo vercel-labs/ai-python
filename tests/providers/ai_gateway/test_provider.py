@@ -11,6 +11,8 @@ import pytest
 import ai
 from ai.providers.ai_gateway.client import GatewayClient, errors
 
+from .conftest import SSE_HEADERS
+
 
 def test_url_rewrites_version_segment() -> None:
     client = GatewayClient(base_url="https://gw.test/v4/ai")
@@ -266,3 +268,57 @@ async def test_is_configured_on_vercel_without_api_key(
         assert provider.is_configured() is True
     finally:
         await provider.aclose()
+
+
+@pytest.mark.parametrize("operation", ["stream", "generate"])
+@pytest.mark.parametrize(
+    "auth", ["client", "base_url", "headers", "oidc", "vercel"]
+)
+async def test_stream_preserves_custom_auth_sources(
+    monkeypatch: pytest.MonkeyPatch, operation: str, auth: str
+) -> None:
+    for name in ("AI_GATEWAY_API_KEY", "VERCEL", "VERCEL_OIDC_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    requests: list[httpx.Request] = []
+
+    async def send(
+        self: httpx.AsyncClient, request: httpx.Request, **kwargs: object
+    ) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            headers=SSE_HEADERS,
+            request=request,
+            text='data: {"type":"finish","finishReason":"stop"}\n\n',
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    if auth == "oidc":
+        monkeypatch.setenv("VERCEL_OIDC_TOKEN", "token")
+    if auth == "vercel":
+        monkeypatch.setenv("VERCEL", "1")
+    _set_oidc_token(monkeypatch, lambda: "oidc-token")
+    async with httpx.AsyncClient() as client:
+        provider = ai.get_provider(
+            "vercel",
+            client=client if auth == "client" else None,
+            base_url="https://custom.test" if auth == "base_url" else None,
+            headers={"Authorization": "Bearer header-token"}
+            if auth == "headers"
+            else None,
+        )
+        model = ai.Model(id="test-model", provider=provider)
+        try:
+            if operation == "generate":
+                await ai.generate(model, [ai.user_message("Hi")])
+            else:
+                async with ai.stream(model, [ai.user_message("Hi")]) as stream:
+                    async for _ in stream:
+                        pass
+        finally:
+            await provider.aclose()
+    assert len(requests) == 1
+    if auth in {"oidc", "vercel"}:
+        assert requests[0].headers["Authorization"] == "Bearer oidc-token"
+    if auth == "headers":
+        assert requests[0].headers["Authorization"] == "Bearer header-token"

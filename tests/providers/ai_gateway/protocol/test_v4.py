@@ -252,7 +252,7 @@ def test_file_part_tagged_data() -> None:
 
 
 def test_error_part_raises() -> None:
-    with pytest.raises(client_errors.GatewayResponseError):
+    with pytest.raises(client_errors.GatewayInternalServerError):
         v4._parse_stream_part(
             {"type": "error", "error": "boom"},
             set(),

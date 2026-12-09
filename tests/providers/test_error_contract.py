@@ -330,9 +330,68 @@ _GATEWAY_BODY = {"error": {"type": "rate_limit_exceeded", "message": "failed"}}
 _GATEWAY_TEXT = b'data: {"type":"text-start","id":"t"}\n\ndata: {"type":"text-delta","id":"t","delta":"Hi"}\n\n'
 _GATEWAY_TIMEOUT = httpx.Response(200, headers={"Content-Type": "text/event-stream"}, stream=Body(_GATEWAY_TEXT, httpx.ReadTimeout))
 _GATEWAY = [
-    Case("gateway", 429, E.ProviderRateLimitError, True, retry_after=None),
-    Case("gateway", _GATEWAY_TIMEOUT, E.ProviderTimeoutError, True, retry_after=None, context_status=408, last_event="TextDelta"),
+    Case("gateway", 429, E.ProviderRateLimitError, True),
+    Case("gateway", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text='data: not JSON\n\n'), E.ProviderResponseError, False, retry_after=None, last_event="StreamStart"),
+    Case("gateway", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text='data: {"type":"error","error":{"message":"bad key","type":"authentication_error"}}\n\n'), E.ProviderAuthenticationError, False, retry_after=None, last_event="StreamStart"),
+    Case("gateway", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text='data: {"type":"error","error":{"message":"wait","statusCode":429}}\n\n'), E.ProviderRateLimitError, True, retry_after=None, last_event="StreamStart"),
+    Case("gateway", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text='data: {"type":"error","error":"failed"}\n\n'), E.ProviderInternalServerError, True, retry_after=None, last_event="StreamStart"),
+    Case("gateway", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text='data: {"type":"finish","finishReason":"error"}\n\n'), E.ProviderInternalServerError, True, retry_after=None, last_event="StreamStart"),
+    Case("gateway", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text='data: {"type":"finish","finishReason":"stop"}\n\ndata: {"type":"error","error":"failed"}\n\n'), E.ProviderInternalServerError, True, retry_after=None, last_event="StreamEnd"),
+    Case("gateway", 400, E.ProviderBadRequestError, False, body={"error": {"type": "invalid_request_error", "message": "failed"}}),
+    Case("gateway", 401, E.ProviderAuthenticationError, False, body={"error": {"type": "authentication_error", "message": "failed"}}),
+    Case("gateway", 404, E.ProviderModelNotFoundError, False, body={"error": {"type": "model_not_found", "message": "failed"}}),
+    Case("gateway", 400, E.ProviderBadRequestError, False, body={"error": {"type": "unknown", "message": "failed"}}),
+    Case("gateway", 403, E.ProviderPermissionDeniedError, False, body={"error": {"type": "unknown", "message": "failed"}}),
+    Case("gateway", 503, E.ProviderServiceUnavailableError, True, body={"error": {"type": "unknown", "message": "failed"}}),
+    Case("gateway", 500, E.ProviderAuthenticationError, False, body={"error": {"type": "authentication_error", "message": "failed"}}),
+    Case("gateway", 500, E.ProviderBadRequestError, False, body={"error": {"type": "invalid_request_error", "message": "failed"}}),
+    Case("gateway", 400, E.ProviderRateLimitError, True, body={"error": {"type": "rate_limit_exceeded", "message": "failed"}}),
+    Case("gateway", 404, E.ProviderModelNotFoundError, False, model_id=None, body={"error": {"type": "model_not_found", "message": "failed"}}),
+    Case("gateway", httpx.Response(500, text="not JSON"), E.ProviderInternalServerError, True, retry_after=None, context_status=500),
+    Case("gateway", 429, E.ProviderRateLimitError, True, body="not JSON"),
+    Case("gateway", httpx.ConnectError, E.ProviderConnectionError, True, retry_after=None),
+    Case("gateway", httpx.ReadTimeout, E.ProviderTimeoutError, True, retry_after=None),
+    Case("gateway", _GATEWAY_TIMEOUT, E.ProviderTimeoutError, True, retry_after=None, last_event="TextDelta"),
 ]
+
+
+@pytest.mark.parametrize("operation", ["stream", "generate"])
+@pytest.mark.parametrize("extra_headers", [None, {}, {"Authorization": "Bearer per-request"}])
+async def test_gateway_missing_credential(
+    monkeypatch: pytest.MonkeyPatch, operation: str, extra_headers: dict[str, str] | None
+) -> None:
+    for name in ("AI_GATEWAY_API_KEY", "VERCEL", "VERCEL_OIDC_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    requests: list[httpx.Request] = []
+
+    async def send(self: httpx.AsyncClient, request: httpx.Request, **kwargs: Any) -> httpx.Response:
+        assert extra_headers
+        requests.append(request)
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, request=request, text='data: {"type":"finish","finishReason":"stop"}\n\n')
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    provider = ai.get_provider("vercel")
+    model = ai.Model(id="test-model", provider=provider)
+    params = ai.InferenceRequestParams(extra_headers=extra_headers)
+    try:
+        if operation == "generate":
+            await ai.generate(model, [ai.user_message("Hi")], params=params)
+        else:
+            async with ai.stream(model, [ai.user_message("Hi")], params=params) as stream:
+                async for _ in stream:
+                    pass
+    except errors.ProviderNotConfiguredError as exc:
+        assert not extra_headers
+        assert type(exc) is errors.ProviderNotConfiguredError
+        assert exc.provider == "ai-gateway"
+    else:
+        assert extra_headers
+    finally:
+        await provider.aclose()
+    assert len(requests) == (1 if extra_headers else 0)
+    if extra_headers:
+        assert requests[0].headers["Authorization"] == "Bearer per-request"
+
 
 # TypeSafe
 _TYPESAFE_BODY = {"error": {"message": "failed"}}

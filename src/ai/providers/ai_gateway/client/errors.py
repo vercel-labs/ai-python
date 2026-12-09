@@ -21,6 +21,8 @@ import json
 from typing import TYPE_CHECKING, Any, Self
 
 if TYPE_CHECKING:
+    import httpx2 as httpx
+
     from ._client import AuthMethod
 
 _KEY_URL = "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai%2Fapi-keys"
@@ -38,6 +40,7 @@ class GatewayError(Exception):
     status_code: int
     generation_id: str | None
     is_retryable: bool
+    response: httpx.Response | None = None
     response_body: Any = None
     """Full HTTP error response body from the gateway (parsed JSON when
     possible, else the raw text).
