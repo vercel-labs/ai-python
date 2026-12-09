@@ -1496,7 +1496,11 @@ async def _stream_responses(
                         else None
                     )
                 error = raw_error if isinstance(raw_error, Mapping) else {}
-                message = str(error.get("message") or error.get("code") or data)
+                message = str(
+                    error.get("message")
+                    or error.get("code")
+                    or "OpenAI response failed"
+                )
                 code = error.get("code")
                 code = code if isinstance(code, str) else None
                 cls: type[ai_errors.ProviderAPIError]

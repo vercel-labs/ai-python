@@ -7,10 +7,16 @@ import json
 import httpx2 as httpx
 import openai as openai_sdk
 import pytest
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+    InMemorySpanExporter,
+)
 
 import ai
 from ai import errors
 from ai.providers import openai
+from ai.telemetry import otel
 
 
 @pytest.mark.parametrize("event_type", ["error", "response.failed"])
@@ -174,3 +180,54 @@ async def test_completed_event_with_failed_status(
     assert type(caught.value) is error_cls
     assert caught.value.code == code
     assert caught.value.message == "Provider explanation"
+
+
+async def test_response_failed_without_error_omits_output_content() -> None:
+    marker = "SECRET-OUTPUT"
+    event = {
+        "type": "response.failed",
+        "response": {
+            "status": "failed",
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": marker}],
+                }
+            ],
+        },
+    }
+    body = f"event: response.failed\ndata: {json.dumps(event)}\n\n"
+    exporter = InMemorySpanExporter()
+    tracer_provider = TracerProvider()
+    tracer_provider.add_span_processor(SimpleSpanProcessor(exporter))
+    adapter = otel.OtelAdapter(
+        tracer_provider=tracer_provider, capture_content=False
+    )
+    ai.telemetry.register(adapter)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(
+                    200,
+                    headers={"Content-Type": "text/event-stream"},
+                    text=body,
+                )
+            )
+        ) as client:
+            provider = ai.get_provider("openai", api_key="k", client=client)
+            with pytest.raises(errors.ProviderInternalServerError) as caught:
+                await ai.generate(
+                    ai.Model(id="test-model", provider=provider),
+                    [ai.user_message("Hi")],
+                )
+    finally:
+        ai.telemetry.unregister(adapter)
+    assert type(caught.value) is errors.ProviderInternalServerError
+    assert marker not in str(caught.value)
+    spans = exporter.get_finished_spans()
+    assert spans
+    for span in spans:
+        assert marker not in (span.status.description or "")
+        for value in (span.attributes or {}).values():
+            assert marker not in str(value)
