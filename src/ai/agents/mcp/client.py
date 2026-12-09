@@ -4,8 +4,10 @@ import asyncio
 import contextlib
 import contextvars
 import dataclasses
+import hashlib
 import importlib
 import json
+import weakref
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
@@ -37,7 +39,11 @@ _pool: contextvars.ContextVar[dict[str, _Connection] | None] = (
     contextvars.ContextVar("mcp_connections", default=None)
 )
 
-_pool_lock = asyncio.Lock()
+# Active operations hold each lock alive. Weak values release idle locks
+# and their event loops, including when a contended lock binds to its loop.
+_pool_locks: weakref.WeakValueDictionary[
+    asyncio.AbstractEventLoop, asyncio.Lock
+] = weakref.WeakValueDictionary()
 
 
 def _import_mcp_module(module_name: str) -> Any:
@@ -89,7 +95,8 @@ async def _get_or_create_connection(
             "The connection pool is not initialized."
         )
 
-    async with _pool_lock:
+    lock = _pool_locks.setdefault(asyncio.get_running_loop(), asyncio.Lock())
+    async with lock:
         if key in pool:
             return pool[key].client
 
@@ -201,7 +208,9 @@ async def get_stdio_tools(
     """
     mcp_stdio = _import_mcp_module("mcp.client.stdio")
 
-    connection_key = f"stdio:{command}:{':'.join(args)}"
+    # Digest keeps env secrets out of the key; default=str allows a Path cwd.
+    config = json.dumps([command, args, env, cwd], sort_keys=True, default=str)
+    connection_key = f"stdio:{hashlib.sha256(config.encode()).hexdigest()}"
 
     def transport_factory() -> contextlib.AbstractAsyncContextManager[Any]:
         return cast(
@@ -261,7 +270,9 @@ async def get_http_tools(
 
     mcp_http = _import_mcp_module("mcp.client.streamable_http")
 
-    connection_key = f"http:{url}"
+    # Digest keeps tokens out of the key; default=str would mask httpx.Headers.
+    config = json.dumps([url, headers], sort_keys=True)
+    connection_key = f"http:{hashlib.sha256(config.encode()).hexdigest()}"
 
     def transport_factory() -> contextlib.AbstractAsyncContextManager[Any]:
         http_client = httpx.AsyncClient(headers=headers) if headers else None
@@ -326,7 +337,8 @@ async def close_connections() -> None:
     if pool is None:
         return
 
-    async with _pool_lock:
+    lock = _pool_locks.setdefault(asyncio.get_running_loop(), asyncio.Lock())
+    async with lock:
         if not pool:
             return
 

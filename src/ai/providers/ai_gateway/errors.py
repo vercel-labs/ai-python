@@ -25,7 +25,9 @@ def map_error(exc: client_errors.GatewayError) -> ai_errors.ProviderAPIError:
         exc.__cause__, httpx.TimeoutException
     ):
         cls = ai_errors.ProviderTimeoutError
-    elif isinstance(exc.__cause__, httpx.TransportError):
+    elif isinstance(exc.__cause__, httpx.TransportError) and not isinstance(
+        exc.__cause__, httpx.SSEError
+    ):
         cls = ai_errors.ProviderConnectionError
     elif isinstance(exc, client_errors.GatewayAuthenticationError):
         cls = ai_errors.ProviderAuthenticationError

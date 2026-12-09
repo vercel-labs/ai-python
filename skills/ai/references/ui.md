@@ -27,10 +27,7 @@ async def body():
 
         async def events():
             async for event in stream:
-                if (
-                    isinstance(event, ai.events.HookEvent)
-                    and event.hook.status == "pending"
-                ):
+                if isinstance(event, ai.events.PendingHookEvent):
                     ai.defer_hook(event.hook)
                 yield event
 

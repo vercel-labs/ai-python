@@ -1,8 +1,8 @@
 ---
 name: ai
-description: AI SDK for Python (the `ai` package). Use for Python model calls (LLMs, image, video, speech, embedding, transcription, reranking, or decisions), agents, model interaction tests, tool calling, subagents, approvals, durable execution, telemetry, AI SDK UI backends, and custom providers.
+description: AI SDK for Python (the `ai` package). Use for Python model calls (LLMs, image, video, speech, embedding, transcription, reranking, or decisions), agents, model interaction tests, tool calling, subagents, approvals, durable execution, telemetry, AI SDK UI backends, custom providers, and external coding-agent CLIs (Claude Code, Codex, fx, pi).
 metadata:
-  sdk-version: "0.5.0"
+  sdk-version: "0.10.1"
 ---
 
 # AI SDK for Python
@@ -84,5 +84,6 @@ read the listed local notes before writing code.
 | Telemetry and tracing | `basics/telemetry.md` | — |
 | AI SDK UI backends | `basics/ai-sdk-ui.md` | [ui.md](references/ui.md) |
 | Custom providers | `basics/providers.md` | [custom-provider.md](references/custom-provider.md) |
+| External coding-agent CLIs (experimental) | — | [external.md](references/external.md) |
 
 For exact APIs, use `reference.md` and the relevant `reference/*.md` page.

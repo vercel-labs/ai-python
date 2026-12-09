@@ -11,6 +11,8 @@ import pytest
 import ai
 from ai.providers.ai_gateway.client import GatewayClient, errors
 
+from .conftest import SSE_HEADERS
+
 
 def test_url_rewrites_version_segment() -> None:
     client = GatewayClient(base_url="https://gw.test/v4/ai")
@@ -285,6 +287,7 @@ async def test_stream_preserves_custom_auth_sources(
         requests.append(request)
         return httpx.Response(
             200,
+            headers=SSE_HEADERS,
             request=request,
             text='data: {"type":"finish","finishReason":"stop"}\n\n',
         )
