@@ -17,7 +17,7 @@ from ai.providers.ai_gateway import tools as gateway_tools
 from ai.providers.anthropic import tools as anthropic_tools
 from ai.providers.openai import tools as openai_tools
 
-from .conftest import mock_model, sse, user_msg
+from .conftest import SSE_HEADERS, mock_model, sse, user_msg
 
 
 def _capture_body_handler(captured: dict[str, Any]) -> Any:
@@ -25,6 +25,7 @@ def _capture_body_handler(captured: dict[str, Any]) -> Any:
         captured.update(json.loads(req.content))
         return httpx.Response(
             200,
+            headers=SSE_HEADERS,
             text=sse({"type": "finish", "finishReason": "stop", "usage": {}}),
         )
 

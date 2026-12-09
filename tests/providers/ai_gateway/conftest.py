@@ -10,6 +10,8 @@ import httpx2 as httpx
 import ai
 from ai.types import messages
 
+SSE_HEADERS = {"content-type": "text/event-stream"}
+
 
 def sse(*events: dict[str, Any]) -> str:
     """Build SSE response text from event dicts."""

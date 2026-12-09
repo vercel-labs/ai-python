@@ -8,7 +8,7 @@ import dataclasses
 import functools
 import pickle
 from collections.abc import AsyncGenerator, Callable
-from typing import Any, cast
+from typing import Annotated, Any, cast
 
 import pydantic
 import pytest
@@ -100,6 +100,58 @@ def test_wrapped_callable_schema() -> None:
     props = _schema(fetch)["properties"]
     assert props["url"]["type"] == "string"
     assert {"type": "integer"} in props["timeout"]["anyOf"]
+
+
+def test_annotated_field_description_lands_in_schema() -> None:
+    @ai.tool
+    async def get_weather(
+        city: Annotated[str, pydantic.Field(description="City name")],
+        days: Annotated[
+            int, pydantic.Field(ge=1, le=7, description="Forecast length")
+        ],
+    ) -> str:
+        """Get the weather."""
+        return "sunny"
+
+    props = _schema(get_weather)["properties"]
+    assert props["city"]["description"] == "City name"
+    assert props["days"]["description"] == "Forecast length"
+    assert props["days"]["minimum"] == 1
+    assert props["days"]["maximum"] == 7
+
+
+def test_annotated_inside_optional_is_not_stripped() -> None:
+    @ai.tool
+    async def search(
+        query: str,
+        limit: Annotated[int, pydantic.Field(ge=1, description="Max results")]
+        | None = None,
+    ) -> str:
+        """Search."""
+        return query
+
+    # For `X | None` unions the metadata lives on the non-null branch.
+    prop = _schema(search)["properties"]["limit"]
+    branch = next(b for b in prop["anyOf"] if b.get("type") == "integer")
+    assert branch["description"] == "Max results"
+    assert branch["minimum"] == 1
+
+
+def test_plain_hints_schema_is_byte_identical_to_pre_change_behavior() -> None:
+    @ai.tool
+    async def greet(name: str, count: int = 1) -> str:
+        """Say hello."""
+        return "hi" * count
+
+    assert _schema(greet) == {
+        "properties": {
+            "count": {"default": 1, "title": "Count", "type": "integer"},
+            "name": {"title": "Name", "type": "string"},
+        },
+        "required": ["name"],
+        "title": "greet_Args",
+        "type": "object",
+    }
 
 
 # -- Execution (ToolCall) --------------------------------------------------

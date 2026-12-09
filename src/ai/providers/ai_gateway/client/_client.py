@@ -292,18 +292,14 @@ class GatewayClient:
         self,
         response: httpx.Response,
     ) -> AsyncGenerator[dict[str, Any]]:
-        async for line in response.aiter_lines():
-            line = line.strip()
-            if not line.startswith("data: "):
-                continue
-            payload = line[len("data: ") :]
-            if payload == "[DONE]":
+        async for event in httpx.EventSource(response, max_event_size=None):
+            if event.data == "[DONE]":
                 break
             try:
-                value = json.loads(payload)
+                value = json.loads(event.data)
             except json.JSONDecodeError as exc:
                 raise errors.GatewayResponseError(
-                    "Invalid JSON in Gateway stream", response_body=payload
+                    "Invalid JSON in Gateway stream", response_body=event.data
                 ) from exc
             if isinstance(value, dict):
                 yield value

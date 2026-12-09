@@ -11,6 +11,7 @@ Focus areas:
 from __future__ import annotations
 
 import base64
+import copy
 import json
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -24,7 +25,7 @@ from ai import ops
 from ai.providers.ai_gateway.protocol import _shared
 from ai.types import messages
 
-from ..conftest import mock_model, sse
+from ..conftest import SSE_HEADERS, mock_model, sse
 
 # ---------------------------------------------------------------------------
 # response_format
@@ -47,6 +48,56 @@ def test_response_format_with_output_type() -> None:
 
 def test_response_format_without_output_type() -> None:
     assert _shared.response_format(None) is None
+
+
+# ---------------------------------------------------------------------------
+# parse_finish_reason
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("metadata", [None, {}, {"google": {"safety": "ok"}}])
+def test_finish_reason_preserves_wire_metadata_without_raw(
+    metadata: dict[str, Any] | None,
+) -> None:
+    assert _shared.parse_finish_reason(
+        {"unified": "tool-calls"}, wire_metadata=metadata
+    ) == ("tool_call", metadata or None)
+
+
+def test_finish_reason_merges_metadata_without_mutating_wire() -> None:
+    wire_metadata = {
+        "gateway": {"cost": "0.001183"},
+        "google": {"safety": "ok"},
+    }
+    original = copy.deepcopy(wire_metadata)
+    assert _shared.parse_finish_reason(
+        {"unified": "stop", "raw": "STOP"}, wire_metadata=wire_metadata
+    ) == (
+        "stop",
+        {
+            "gateway": {"cost": "0.001183", "finish_reason": "STOP"},
+            "google": {"safety": "ok"},
+        },
+    )
+    assert wire_metadata == original
+
+
+@pytest.mark.parametrize("wire_reason", ["wire-stop", None])
+def test_finish_reason_wire_value_wins(wire_reason: str | None) -> None:
+    wire_metadata = {"gateway": {"finish_reason": wire_reason}}
+    assert _shared.parse_finish_reason(
+        {"unified": "stop", "raw": "STOP"}, wire_metadata=wire_metadata
+    ) == ("stop", wire_metadata)
+
+
+@pytest.mark.parametrize("gateway", [None, "bad"])
+def test_finish_reason_preserves_non_mapping_gateway(
+    gateway: str | None,
+) -> None:
+    wire_metadata = {"gateway": gateway}
+    assert _shared.parse_finish_reason(
+        {"unified": "stop", "raw": "STOP"}, wire_metadata=wire_metadata
+    ) == ("stop", wire_metadata)
 
 
 # ---------------------------------------------------------------------------
@@ -146,7 +197,11 @@ async def test_image_usage_parsing() -> None:
             200,
             json={
                 "images": [_PNG_B64],
-                "usage": {"inputTokens": 50, "outputTokens": 100},
+                "usage": {
+                    "inputTokens": 50,
+                    "outputTokens": 100,
+                    "gatewayCost": "0.001183",
+                },
             },
         )
 
@@ -158,6 +213,11 @@ async def test_image_usage_parsing() -> None:
     assert result.usage is not None
     assert result.usage.input_tokens == 50
     assert result.usage.output_tokens == 100
+    assert result.usage.raw == {
+        "inputTokens": 50,
+        "outputTokens": 100,
+        "gatewayCost": "0.001183",
+    }
 
 
 async def test_image_provider_metadata_passthrough() -> None:
@@ -438,7 +498,7 @@ async def test_basic_video_generation_base64() -> None:
     """Simple prompt -> one MP4 video back via base64."""
 
     def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text=_MP4_RESULT_SSE)
+        return httpx.Response(200, headers=SSE_HEADERS, text=_MP4_RESULT_SSE)
 
     result = await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
@@ -465,7 +525,7 @@ async def test_video_generation_url() -> None:
     )
 
     def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text=body)
+        return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
     model = mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID)
 
@@ -505,7 +565,7 @@ async def test_multiple_videos() -> None:
     )
 
     def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text=body)
+        return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
     result = await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
@@ -538,7 +598,7 @@ async def test_video_provider_metadata_passthrough() -> None:
     )
 
     def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text=body)
+        return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
     result = await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
@@ -554,7 +614,7 @@ async def test_video_protocol_headers() -> None:
 
     def handler(req: httpx.Request) -> httpx.Response:
         captured.update(dict(req.headers))
-        return httpx.Response(200, text=_MP4_RESULT_SSE)
+        return httpx.Response(200, headers=SSE_HEADERS, text=_MP4_RESULT_SSE)
 
     model = mock_model(
         httpx.MockTransport(handler),
@@ -575,7 +635,7 @@ async def test_video_request_body_forwards_parameters_and_input_image() -> None:
 
     def handler(req: httpx.Request) -> httpx.Response:
         captured_body.update(json.loads(req.content))
-        return httpx.Response(200, text=_MP4_RESULT_SSE)
+        return httpx.Response(200, headers=SSE_HEADERS, text=_MP4_RESULT_SSE)
 
     png_b64 = base64.b64encode(b"\x89PNG").decode()
     await ops.generate_video(
@@ -617,7 +677,7 @@ async def test_video_defaults_omit_unset_parameters() -> None:
 
     def handler(req: httpx.Request) -> httpx.Response:
         captured_body.update(json.loads(req.content))
-        return httpx.Response(200, text=_MP4_RESULT_SSE)
+        return httpx.Response(200, headers=SSE_HEADERS, text=_MP4_RESULT_SSE)
 
     await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
@@ -632,7 +692,7 @@ async def test_url_posts_to_video_model_endpoint() -> None:
 
     def handler(req: httpx.Request) -> httpx.Response:
         captured_url.append(str(req.url))
-        return httpx.Response(200, text=_MP4_RESULT_SSE)
+        return httpx.Response(200, headers=SSE_HEADERS, text=_MP4_RESULT_SSE)
 
     await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
@@ -654,7 +714,7 @@ async def test_video_sse_error_event() -> None:
     )
 
     def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text=body)
+        return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
     with pytest.raises(
         ai.ProviderBadRequestError, match="Content policy"
@@ -670,6 +730,8 @@ async def test_video_sse_error_event() -> None:
 @pytest.mark.parametrize(
     ("status", "error_class", "retryable"),
     [
+        (400, ai.ProviderBadRequestError, False),
+        (408, ai.ProviderStatusError, True),
         (429, ai.ProviderRateLimitError, True),
         (500, ai.ProviderInternalServerError, True),
         (None, ai.ProviderBadRequestError, False),
@@ -687,7 +749,11 @@ async def test_video_sse_error_status(
     with pytest.raises(error_class, match="failed") as caught:
         await ops.generate_video(
             mock_model(
-                httpx.MockTransport(lambda req: httpx.Response(200, text=body)),
+                httpx.MockTransport(
+                    lambda req: httpx.Response(
+                        200, headers=SSE_HEADERS, text=body
+                    )
+                ),
                 model_id=_VIDEO_MODEL_ID,
             ),
             "test",
@@ -721,7 +787,7 @@ async def test_video_empty_sse_stream() -> None:
     """SSE stream with no data events -> raises."""
 
     def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text="")
+        return httpx.Response(200, headers=SSE_HEADERS, text="")
 
     with pytest.raises(
         ai.ProviderResponseError, match="SSE stream ended"
@@ -741,7 +807,7 @@ async def test_video_frame_images_wire_format() -> None:
 
     def handler(req: httpx.Request) -> httpx.Response:
         captured_body.update(json.loads(req.content))
-        return httpx.Response(200, text=_MP4_RESULT_SSE)
+        return httpx.Response(200, headers=SSE_HEADERS, text=_MP4_RESULT_SSE)
 
     await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
@@ -784,7 +850,7 @@ async def test_video_references_wire_format() -> None:
 
     def handler(req: httpx.Request) -> httpx.Response:
         captured_body.update(json.loads(req.content))
-        return httpx.Response(200, text=_MP4_RESULT_SSE)
+        return httpx.Response(200, headers=SSE_HEADERS, text=_MP4_RESULT_SSE)
 
     await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
@@ -821,7 +887,7 @@ async def test_video_frame_images_suppress_references_and_image() -> None:
 
     def handler(req: httpx.Request) -> httpx.Response:
         captured_body.update(json.loads(req.content))
-        return httpx.Response(200, text=_MP4_RESULT_SSE)
+        return httpx.Response(200, headers=SSE_HEADERS, text=_MP4_RESULT_SSE)
 
     result = await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),
@@ -863,7 +929,7 @@ async def test_video_warnings_surface_on_item() -> None:
     )
 
     def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text=body)
+        return httpx.Response(200, headers=SSE_HEADERS, text=body)
 
     result = await ops.generate_video(
         mock_model(httpx.MockTransport(handler), model_id=_VIDEO_MODEL_ID),

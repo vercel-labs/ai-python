@@ -10,7 +10,7 @@ import pytest
 import ai
 from ai.providers.ai_gateway import GatewayV3Protocol, GatewayV4Protocol
 
-from .conftest import sse
+from .conftest import SSE_HEADERS, sse
 
 
 @pytest.mark.parametrize("protocol", [GatewayV3Protocol, GatewayV4Protocol])
@@ -44,7 +44,9 @@ async def test_stream_failure(
 ) -> None:
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(
-            lambda request: httpx.Response(200, text=sse(*parts))
+            lambda request: httpx.Response(
+                200, headers=SSE_HEADERS, text=sse(*parts)
+            )
         )
     ) as client:
         provider = ai.get_provider("vercel", api_key="k", client=client)
@@ -141,7 +143,9 @@ async def test_structured_stream_error(
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(
             lambda request: httpx.Response(
-                200, text=sse({"type": "error", "error": error})
+                200,
+                headers=SSE_HEADERS,
+                text=sse({"type": "error", "error": error}),
             )
         )
     ) as client:
@@ -159,6 +163,47 @@ async def test_structured_stream_error(
 
 
 @pytest.mark.parametrize("protocol", [GatewayV3Protocol, GatewayV4Protocol])
+@pytest.mark.parametrize(
+    ("status", "expected", "retryable"),
+    [
+        (408, ai.ProviderStatusError, True),
+        (400, ai.ProviderBadRequestError, False),
+    ],
+)
+async def test_structured_stream_error_status_retryable(
+    protocol: type[GatewayV3Protocol] | type[GatewayV4Protocol],
+    status: int,
+    expected: type[ai.ProviderAPIError],
+    retryable: bool,
+) -> None:
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                headers=SSE_HEADERS,
+                text=sse(
+                    {
+                        "type": "error",
+                        "error": {"message": "failed", "statusCode": status},
+                    }
+                ),
+            )
+        )
+    ) as client:
+        model = ai.Model(
+            id="test",
+            provider=ai.get_provider("vercel", api_key="k", client=client),
+        ).with_protocol(protocol())
+        with pytest.raises(expected) as caught:
+            async with ai.stream(model, [ai.user_message("Hi")]) as stream:
+                async for _ in stream:
+                    pass
+    assert type(caught.value) is expected
+    assert caught.value.is_retryable is retryable
+    assert caught.value.http_context is None
+
+
+@pytest.mark.parametrize("protocol", [GatewayV3Protocol, GatewayV4Protocol])
 @pytest.mark.parametrize("operation", ["stream", "video"])
 async def test_malformed_stream_frame(
     protocol: type[GatewayV3Protocol] | type[GatewayV4Protocol],
@@ -166,7 +211,9 @@ async def test_malformed_stream_frame(
 ) -> None:
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(
-            lambda request: httpx.Response(200, text="data: not JSON\n\n")
+            lambda request: httpx.Response(
+                200, headers=SSE_HEADERS, text="data: not JSON\n\n"
+            )
         )
     ) as client:
         model = ai.Model(
