@@ -9,8 +9,10 @@ metadata:
 
 Package: `ai`. Requires Python 3.12+. Install with `uv add ai`.
 
-Unprefixed model IDs use AI Gateway and `AI_GATEWAY_API_KEY`. Direct providers
-use `provider:model`, their API key, and an extra:
+Unprefixed model IDs use AI Gateway and `AI_GATEWAY_API_KEY`. Direct xAI uses
+the base package (`XAI_API_KEY`, `ai.get_model("xai:grok-4.7")`). OpenAI- and
+Anthropic-compatible direct providers use `provider:model`, their API key, and
+an extra:
 
 ```bash
 uv add "ai[openai]"     # OPENAI_API_KEY,    ai.get_model("openai:gpt-5")
