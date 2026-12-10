@@ -1,0 +1,38 @@
+{
+  "upload_txt": {
+    "status_code": 200,
+    "body": {
+      "bytes": 59,
+      "created_at": 1796884210,
+      "expires_at": 1796887810,
+      "filename": "probe_sample.txt",
+      "id": "file_b4c0baae-05b6-4457-8285-6e622264ddc6",
+      "object": "file",
+      "purpose": ""
+    }
+  },
+  "get": {
+    "status_code": 200,
+    "body": {
+      "bytes": 59,
+      "created_at": 1796884210,
+      "expires_at": 1796887810,
+      "filename": "probe_sample.txt",
+      "id": "file_b4c0baae-05b6-4457-8285-6e622264ddc6",
+      "object": "file",
+      "purpose": ""
+    }
+  },
+  "content": {
+    "status_code": 200,
+    "body_text": "The secret code in this uploaded text file is COBALT-7742.\n"
+  },
+  "delete": {
+    "status_code": 200,
+    "body": {
+      "id": "file_b4c0baae-05b6-4457-8285-6e622264ddc6",
+      "deleted": true,
+      "object": "file"
+    }
+  }
+}

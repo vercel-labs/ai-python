@@ -1,0 +1,25 @@
+{
+  "status_code": 200,
+  "headers": {
+    "content-type": "application/json",
+    "x-trace-id": "cb3e4744-6abf-4750-af97-9044e6be0aa7"
+  },
+  "body": {
+    "audio": "UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=",
+    "content_type": "audio/wav",
+    "duration": 2.23,
+    "audio_timestamps": {
+      "graph_chars": ["T", "e", "s", "t", "i", "n", "g", "."],
+      "graph_times": [
+        [0.12, 0.14],
+        [0.22, 0.24],
+        [0.28, 0.3],
+        [0.34, 0.36],
+        [0.4, 0.42],
+        [0.42, 0.46],
+        [0.46, 0.5],
+        [1.89, 2.23]
+      ]
+    }
+  }
+}
