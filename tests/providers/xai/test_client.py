@@ -146,7 +146,7 @@ async def test_404_with_and_without_model_id() -> None:
     assert with_id.value.model_id == "grok-99"
 
     with pytest.raises(ai.ProviderNotFoundError) as without_id:
-        await client.request("GET", "/files/missing")
+        await client.request("GET", "/videos/missing")
     assert type(without_id.value) is ai.ProviderNotFoundError
 
 
@@ -257,17 +257,15 @@ async def test_multipart_preserves_field_order_and_raw_bytes_response() -> None:
     client = _client(_handler)
     response = await client.request(
         "POST",
-        "/files",
+        "/stt",
         files=[
-            ("expires_after", (None, "3600")),
-            ("file", ("sample.txt", b"hello", "text/plain")),
+            ("language", (None, "en")),
+            ("file", ("sample.mp3", b"hello", "audio/mpeg")),
         ],
     )
 
     body_text = captured_body.decode("latin1")
-    assert body_text.find('name="expires_after"') < body_text.find(
-        'name="file"'
-    )
+    assert body_text.find('name="language"') < body_text.find('name="file"')
     assert response.content == b"\x00\x01\x02audio-bytes"
 
 

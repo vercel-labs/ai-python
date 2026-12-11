@@ -11,7 +11,6 @@ import pydantic
 from ... import errors as ai_errors
 from .. import base
 from . import client as client_module
-from . import files as files_module
 from . import protocol as protocol_module
 from . import tools as tools_module
 
@@ -225,11 +224,6 @@ class XAIProvider(base.Provider[client_module.XAIClient]):
         Convenience accessor: ``xai.tools.web_search(...)``.
         """
         return tools_module
-
-    @property
-    def files(self) -> files_module.XAIFiles:
-        """Files API helper for uploading and managing files on xAI."""
-        return files_module.XAIFiles(self)
 
     async def list_models(self) -> list[str]:
         """List available model IDs from the xAI ``/models`` endpoint."""

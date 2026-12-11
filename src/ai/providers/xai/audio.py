@@ -97,38 +97,6 @@ def _decode_base64(value: str, *, label: str) -> bytes:
         raise ValueError(f"Invalid base64 data in {label}") from exc
 
 
-async def _file_part_to_bytes(
-    part: messages.FilePart,
-    *,
-    media_type: str | None = None,
-    label: str = "FilePart",
-) -> tuple[bytes, str | None]:
-    """Decode or download a ``FilePart`` to bytes; user media_type wins."""
-    resolved_mt: str | None = (
-        media_type if media_type is not None else part.media_type
-    ) or None
-    if isinstance(part.data, bytes):
-        return part.data, resolved_mt
-    if media.is_downloadable_url(part.data):
-        raw, downloaded_ct = await files.download(part.data)
-        if (
-            not resolved_mt
-            and downloaded_ct
-            and downloaded_ct != "application/octet-stream"
-        ):
-            resolved_mt = downloaded_ct
-        return raw, resolved_mt
-    if part.data.startswith("data:"):
-        data_mt, b64_content = media.split_data_url(part.data)
-        if b64_content is None:
-            raise ValueError(f"Invalid data URL in {label}")
-        raw = _decode_base64(b64_content, label=f"{label} data URL")
-        if not resolved_mt and data_mt:
-            resolved_mt = data_mt
-        return raw, resolved_mt
-    return _decode_base64(part.data, label=label), resolved_mt
-
-
 async def generate_audio(
     client: client_.XAIClient,
     model: model_.Model,
@@ -292,9 +260,28 @@ async def transcribe(
     media_type: str | None = None
     if isinstance(audio, messages.FilePart):
         filename = audio.filename
-        audio_bytes, media_type = await _file_part_to_bytes(
-            audio, label="audio FilePart"
-        )
+        media_type = audio.media_type or None
+        if isinstance(audio.data, bytes):
+            audio_bytes = audio.data
+        elif media.is_downloadable_url(audio.data):
+            audio_bytes, downloaded_ct = await files.download(audio.data)
+            if (
+                not media_type
+                and downloaded_ct
+                and downloaded_ct != "application/octet-stream"
+            ):
+                media_type = downloaded_ct
+        elif audio.data.startswith("data:"):
+            data_mt, b64_content = media.split_data_url(audio.data)
+            if b64_content is None:
+                raise ValueError("Invalid data URL in audio FilePart")
+            audio_bytes = _decode_base64(
+                b64_content, label="audio FilePart data URL"
+            )
+            if not media_type and data_mt:
+                media_type = data_mt
+        else:
+            audio_bytes = _decode_base64(audio.data, label="audio FilePart")
     else:
         audio_bytes = audio
 

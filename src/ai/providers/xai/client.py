@@ -93,7 +93,7 @@ class XAIClient:
 
         Supports JSON bodies (*json*), form/multipart bodies (*data*, *files* —
         pass a list of ``(name, value)`` tuples to preserve field order as
-        required by ``/files`` and ``/stt``), raw bytes responses (read via
+        required by ``/stt``), raw bytes responses (read via
         ``response.content``), query parameters (*params*), extra *headers*,
         and per-call *timeout*.
 

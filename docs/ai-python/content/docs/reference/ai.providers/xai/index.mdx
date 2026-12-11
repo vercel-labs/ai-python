@@ -1,8 +1,8 @@
 ---
 title: "ai.providers.xai"
-description: Configure xAI models, authentication, Responses parameters, provider tools, media operations, and files.
+description: Configure xAI models, authentication, Responses parameters, provider tools, and media operations.
 type: reference
-summary: Use xAI Grok language, image, video, speech, transcription, and Files APIs.
+summary: Use xAI Grok language, image, video, speech, and transcription APIs.
 ---
 
 `ai.providers.xai` implements the first-party xAI provider. It uses an internal
@@ -271,28 +271,25 @@ For non-image files (such as PDFs or text files), the provider sends
 `input_file`:
 
 - Inline bytes or base64 data are sent directly as `file_data` with `filename`
-  (no Files API upload required).
+  (no upload required).
 - An `http(s)` URL sends `file_url`.
-- When `part.provider_metadata["xai"]["file_id"]` is set (for example from
-  `provider.files.upload`), the provider sends `file_id`.
+- When `part.provider_metadata["xai"]["file_id"]` is set, the provider sends
+  `file_id`.
 
 When you pass a PDF input (inline, by URL, or by `file_id`), the xAI API runs
 an internal document search that arrives in the stream as a provider-executed
 tool with `tool_name="document_search"`.
 
 ```python
-from ai.providers import xai
-
-provider = xai.XAIProvider()
-uploaded = await provider.files.upload(
+doc_part = ai.file_part(
     b"Project codename: COBALT-7742\n",
-    filename="notes.txt",
     media_type="text/plain",
+    filename="notes.txt",
 )
 
 async with ai.stream(
-    ai.Model(id="grok-4.7", provider=provider),
-    [ai.user_message("What is the project codename?", uploaded)],
+    ai.get_model("xai:grok-4.7"),
+    [ai.user_message("What is the project codename?", doc_part)],
 ) as stream:
     async for _ in stream:
         pass
@@ -544,42 +541,39 @@ The returned `Transcription` populates `text`, `segments` (from word timing),
 the raw `words` list is stored in `result.provider_metadata["xai"]["words"]`
 alongside `trace_id`.
 
-## Files API (`provider.files`)
+## Uploaded files
 
-`XAIProvider.files` exposes `XAIFiles` for managing files on xAI `/files`:
+This provider has no file upload API. Inline bytes, base64 data, and `http(s)`
+URLs work in `FilePart` without an upload. To send a file that you uploaded
+yourself with a plain HTTP call, pass its ID in
+`provider_metadata["xai"]["file_id"]`:
 
 ```python
-from ai.providers import xai
+import os
 
-provider = xai.XAIProvider()
+import httpx2
 
-uploaded = await provider.files.upload(
-    b"Hello from xAI Files.",
-    filename="hello.txt",
-    media_type="text/plain",
-    expires_after=3600,
-)
-meta = await provider.files.get(uploaded)
-content = await provider.files.download(uploaded)
-deleted = await provider.files.delete(uploaded)
+import ai
+
+auth = {"Authorization": f"Bearer {os.environ['XAI_API_KEY']}"}
+async with httpx2.AsyncClient(base_url="https://api.x.ai/v1", headers=auth) as http:
+    upload = await http.post(
+        "/files", files={"file": ("report.pdf", pdf_bytes, "application/pdf")}
+    )
+    file_id = upload.raise_for_status().json()["id"]
+
+    part = ai.messages.FilePart(
+        data=b"",  # not sent when a file id is set
+        media_type="application/pdf",
+        provider_metadata={"xai": {"file_id": file_id}},
+    )
+    model = ai.get_model("xai:grok-4.7")
+    answer = await ai.generate(
+        model, [ai.user_message("Summarize this file.", part)]
+    )
+
+    await http.delete(f"/files/{file_id}")
 ```
-
-Methods:
-
-- `upload(file, *, filename=None, media_type=None, expires_after=None) -> FilePart`:
-  Accepts `bytes` or a `FilePart`. Returns a `FilePart` that keeps the original
-  `data` and attaches `provider_metadata["xai"]["file_id"]` (plus `bytes`,
-  `created_at`, `expires_at`, `purpose`, `status` when returned), so the part
-  sends by `file_id` on xAI and stays portable to other providers.
-- `get(file) -> XAIFile`: Fetches metadata (`id`, `filename`, `bytes`,
-  `created_at`, `expires_at`, `purpose`, `status`).
-- `download(file) -> bytes`: Downloads raw file bytes from
-  `GET /files/{id}/content`.
-- `delete(file) -> bool`: Deletes the file and returns the `deleted` flag.
-
-`get`, `download`, and `delete` accept either a file ID string or a `FilePart`
-carrying `provider_metadata["xai"]["file_id"]`. `XAIFiles` does not include a
-`list` method.
 
 ## Errors
 
@@ -627,6 +621,3 @@ all four xAI error body formats (`{"code", "error"}`, `{"error": "..."}`,
 - `XAIResponsesProtocol`
 - `XAIParams`
 - `tools`
-
-`ai.providers.xai.files` also defines `XAIFiles` (returned by `provider.files`)
-and `XAIFile`.
