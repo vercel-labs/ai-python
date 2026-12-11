@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 
 def map_error(
-    exc: anthropic.AnthropicError | httpx.TransportError | ssl.SSLError,
+    exc: anthropic.AnthropicError | httpx.RequestError | ssl.SSLError,
     *,
     provider: str | None = None,
     model_id: str | None = None,
@@ -106,7 +106,7 @@ def _map_status_error(
 
 def _provider_error(
     cls: type[ai_errors.ProviderAPIError],
-    exc: anthropic.AnthropicError | httpx.TransportError | ssl.SSLError,
+    exc: anthropic.AnthropicError | httpx.RequestError | ssl.SSLError,
     *,
     provider: str | None,
     model_id: str | None,
@@ -144,7 +144,7 @@ def _provider_error(
 
 
 def _http_context(
-    exc: anthropic.AnthropicError | httpx.TransportError | ssl.SSLError,
+    exc: anthropic.AnthropicError | httpx.RequestError | ssl.SSLError,
 ) -> ai_errors.HTTPErrorContext | None:
     status_code = getattr(exc, "status_code", None)
     if not isinstance(status_code, int) or status_code < 400:
@@ -174,7 +174,7 @@ def _body_value(body: object | None, key: str) -> str | None:
 
 
 def _message(
-    exc: anthropic.AnthropicError | httpx.TransportError | ssl.SSLError,
+    exc: anthropic.AnthropicError | httpx.RequestError | ssl.SSLError,
 ) -> str:
     message: Any = getattr(exc, "message", None)
     if isinstance(message, str) and message:

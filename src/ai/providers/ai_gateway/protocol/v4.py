@@ -12,8 +12,6 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any, Literal
 
-import httpx2 as httpx
-
 from .... import errors as ai_errors
 from .... import models, ops, types
 from ... import base, history_utils
@@ -545,9 +543,6 @@ async def stream(
                     yield event
     except gateway_client.errors.GatewayError as exc:
         raise errors.map_error(exc) from exc
-    except httpx.TimeoutException as exc:
-        timeout_error = gateway_client.errors.GatewayTimeoutError()
-        raise errors.map_error(timeout_error) from exc
     except ai_errors.ProviderAPIError:
         raise
     except Exception as exc:

@@ -1,11 +1,13 @@
-"""Provider error contract through real SDKs and mock HTTP transports."""
+"""Provider error contract through real SDKs and HTTP transports."""
 # ruff: noqa: E501
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import ssl
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any, cast
 
 import httpx2 as httpx
@@ -700,6 +702,9 @@ async def test_anthropic_wrong_params_type(
     [
         ("SSLV3_ALERT_BAD_RECORD_MAC", E.ProviderConnectionError, True),
         (ssl.SSLEOFError, E.ProviderConnectionError, True),
+        (ssl.SSLSyscallError, E.ProviderConnectionError, True),
+        (ssl.SSLZeroReturnError, E.ProviderConnectionError, True),
+        (ssl.SSLWantWriteError, E.ProviderConnectionError, True),
         (httpx.ReadError, E.ProviderConnectionError, True),
         (httpx.RemoteProtocolError, E.ProviderConnectionError, True),
         (httpx.ReadTimeout, E.ProviderTimeoutError, True),
@@ -709,6 +714,7 @@ async def test_anthropic_wrong_params_type(
         ("WRONG_VERSION_NUMBER", E.ProviderResponseError, False),
         (httpx.LocalProtocolError, E.ProviderResponseError, False),
         (httpx.SSEError, E.ProviderResponseError, False),
+        (httpx.DecodingError, E.ProviderResponseError, False),
     ],
 )
 async def test_midstream_transport_error(
@@ -765,3 +771,134 @@ async def test_midstream_transport_error(
     while cause is not None and cause is not original:
         cause = cause.__cause__
     assert cause is original
+
+
+@pytest.mark.parametrize(
+    ("provider_name", "protocol"),
+    [
+        ("vercel", GatewayV3Protocol()),
+        ("vercel", GatewayV4Protocol()),
+        ("openai", openai.OpenAIChatCompletionsProtocol()),
+        ("openai", None),
+        ("anthropic", None),
+    ],
+    ids=["gateway-v3", "gateway-v4", "chat", "responses", "anthropic"],
+)
+async def test_https_stream_read_timeout(
+    provider_name: str, protocol: ai.ProviderProtocol[Any] | None
+) -> None:
+    pem = Path(__file__).with_name("fixtures") / "loopback-tls.pem"
+    server_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_tls.load_cert_chain(pem)
+
+    async def stall(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        try:
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                b"Transfer-Encoding: chunked\r\n\r\n"
+            )
+            await writer.drain()
+            await reader.read()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    server = await asyncio.start_server(stall, "127.0.0.1", 0, ssl=server_tls)
+    async with server:
+        port = server.sockets[0].getsockname()[1]
+        async with httpx.AsyncClient(
+            verify=ssl.create_default_context(cafile=str(pem)),
+            timeout=httpx.Timeout(5, read=0.2),
+            trust_env=False,
+        ) as client:
+            provider = ai.get_provider(
+                provider_name,
+                api_key="test-key",
+                base_url=f"https://127.0.0.1:{port}",
+                client=client,
+            )
+            model = ai.Model(id="test-model", provider=provider)
+            if protocol is not None:
+                model = model.with_protocol(protocol)
+            with pytest.raises(E.ProviderTimeoutError) as caught:
+                async with ai.stream(model, [ai.user_message("Hi")]) as stream:
+                    async for _ in stream:
+                        pass
+
+    assert caught.value.is_retryable is True
+    cause = caught.value.__cause__
+    while cause is not None and not isinstance(cause, httpx.ReadTimeout):
+        cause = cause.__cause__
+    assert isinstance(cause, httpx.ReadTimeout)
+    context = cause.__context__
+    while context is not None and not isinstance(context, ssl.SSLWantReadError):
+        context = context.__context__
+    assert isinstance(context, ssl.SSLWantReadError)
+
+
+@pytest.mark.parametrize("operation", ["decide", "list"])
+@pytest.mark.parametrize(
+    ("failure", "wrapper", "expected"),
+    [
+        (
+            ssl.SSLCertVerificationError,
+            httpx.ConnectError,
+            E.ProviderResponseError,
+        ),
+        (ssl.SSLEOFError, httpx.ReadError, E.ProviderConnectionError),
+        (
+            "SSLV3_ALERT_BAD_RECORD_MAC",
+            httpx.ReadError,
+            E.ProviderConnectionError,
+        ),
+        (ssl.SSLCertVerificationError, None, E.ProviderResponseError),
+        (ssl.SSLEOFError, None, E.ProviderConnectionError),
+        (ssl.SSLWantReadError, httpx.ReadTimeout, E.ProviderTimeoutError),
+    ],
+)
+async def test_typesafe_transport_error(
+    operation: str,
+    failure: str | type[ssl.SSLError],
+    wrapper: type[httpx.TransportError] | None,
+    expected: type[E.ProviderAPIError],
+) -> None:
+    import typesafe_sdk
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if isinstance(failure, str):
+            original = ssl.SSLError(
+                ssl.SSL_ERROR_SSL, f"[SSL: {failure}] TLS failure"
+            )
+            original.reason = failure
+        else:
+            original = failure("TLS failure")
+        if wrapper is None:
+            raise original
+        raise wrapper("request failed", request=request) from original
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler)
+    ) as client:
+        provider = typesafe.TypeSafeProvider(
+            client=typesafe_sdk.AsyncTypeSafeClient(
+                api_key="test-key",
+                http_client=client,
+                retry=typesafe_sdk.RetryPolicy(max_retries=0),
+            )
+        )
+        with pytest.raises(expected) as caught:
+            if operation == "list":
+                await provider.list_models()
+            else:
+                await decisions.decide(
+                    ai.Model(id="test-model", provider=provider),
+                    "state",
+                    {"q": decisions.PredicateQuestion(instructions="?")},
+                )
+    assert type(caught.value) is expected
+    assert caught.value.is_retryable is issubclass(
+        expected, E.ProviderConnectionError
+    )

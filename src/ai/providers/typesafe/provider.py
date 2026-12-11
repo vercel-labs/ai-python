@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ssl
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 import pydantic
@@ -117,7 +118,7 @@ class TypeSafeProvider(base.Provider[TypeSafeClient]):
         typesafe = _sdk.import_sdk(provider=self.name)
         try:
             response = await self.client.models.list()
-        except typesafe.TypeSafeError as exc:
+        except (typesafe.TypeSafeError, ssl.SSLError) as exc:
             raise errors.map_error(exc, provider=self.name) from exc
         return sorted(model.name for model in response.models)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import ssl
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -108,7 +109,7 @@ class TypeSafeSystemOneProtocol(base.ProviderProtocol[TypeSafeClient]):
                 ),
                 extra_body=options,
             )
-        except typesafe.TypeSafeError as exc:
+        except (typesafe.TypeSafeError, ssl.SSLError) as exc:
             raise errors.map_error(
                 exc, provider=provider, model_id=model.id
             ) from exc

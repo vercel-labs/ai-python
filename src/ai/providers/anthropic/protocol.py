@@ -931,6 +931,7 @@ async def stream(
     except (
         anthropic_sdk.AnthropicError,
         httpx.TransportError,
+        httpx.DecodingError,
         ssl.SSLError,
     ) as exc:
         raise errors.map_error(

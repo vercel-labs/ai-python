@@ -10,7 +10,22 @@ from .. import errors
 
 
 def _is_transient_tls(exc: ssl.SSLError) -> bool:
-    return isinstance(exc, ssl.SSLEOFError) or getattr(exc, "reason", None) in {
+    if isinstance(
+        exc,
+        ssl.SSLWantReadError
+        | ssl.SSLWantWriteError
+        | ssl.SSLEOFError
+        | ssl.SSLSyscallError
+        | ssl.SSLZeroReturnError,
+    ):
+        return True
+    reason = getattr(exc, "reason", None)
+    # TypeSafe's redacted exception copy keeps the message but not SSL.reason.
+    if reason is None and exc.args and isinstance(exc.args[0], str):
+        prefix, bracket, _ = exc.args[0].partition("]")
+        if bracket and prefix.startswith("[SSL: "):
+            reason = prefix.removeprefix("[SSL: ")
+    return reason in {
         "DECRYPTION_FAILED_OR_BAD_RECORD_MAC",
         "SSLV3_ALERT_BAD_RECORD_MAC",
         "UNEXPECTED_EOF_WHILE_READING",
@@ -23,13 +38,14 @@ def transport_error_class(
     default: type[errors.ProviderConnectionError] | None = None,
 ) -> type[errors.ProviderAPIError] | None:
     """Classify a transport error, including SDK connection wrappers."""
-    if default is None:
-        if isinstance(exc, httpx.TimeoutException):
-            default = errors.ProviderTimeoutError
-        elif isinstance(exc, httpx.TransportError | ssl.SSLError):
-            default = errors.ProviderConnectionError
-        else:
+    if isinstance(exc, httpx.TimeoutException):
+        default = errors.ProviderTimeoutError
+    elif default is None:
+        if not isinstance(
+            exc, httpx.TransportError | httpx.DecodingError | ssl.SSLError
+        ):
             return None
+        default = errors.ProviderConnectionError
 
     seen: set[int] = set()
     pending = [exc]
