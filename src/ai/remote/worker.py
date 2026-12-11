@@ -1,9 +1,9 @@
-"""Run functions in another Python process.
+"""Worker process for :mod:`ai.remote`.
 
-``python -m ai.remote.worker`` runs a runner, and ``Runner``
-talks to one, started by ``ai.remote.local`` or ``ai.remote.vercel``.
+``python -m ai.remote.worker`` runs a worker, and :class:`ai.remote.Runner`
+talks to one.
 
-The runner reads requests from stdin and writes replies to stdout. Each request
+The worker reads requests from stdin and writes replies to stdout. Each request
 is a pickled ``(request_id, command)`` pair, with the command pickled
 separately inside it, so a command that fails to unpickle can still be
 answered. Commands:
@@ -12,7 +12,7 @@ answered. Commands:
   functions pickled by reference to ``__main__`` resolve.
 * ``("run", func, args)`` calls ``func(*args)``. If that
   returns an awaitable, such as from a coroutine function, it runs as a task on
-  the runner's event loop, concurrently with other requests.
+  the worker's event loop, concurrently with other requests.
 * ``("iter", id, func, args)`` calls ``func(*args)`` and
   keeps the result, a sync or async generator or any iterable, under ``id``.
 * ``("next", id)`` advances iterator ``id``, replying ``("yield", value)`` or,
@@ -29,7 +29,7 @@ answered. Commands:
   running. Cancelled requests get no reply.
 
 Sync functions run on the event loop's thread, so they run one at a time and
-block other requests while they do. They also run in the runner's root
+block other requests while they do. They also run in the worker's root
 context, so context variables they set are seen by every later request; async
 functions run in a copy of it.
 
@@ -39,7 +39,7 @@ Every other request but ``stream`` gets exactly one reply, the JSON
 arrive as requests finish, in any order. Each is framed as an 8-byte big-endian
 length followed by the JSON.
 
-Replies are JSON and not pickles because the runner may be running code that
+Replies are JSON and not pickles because the worker may be running code that
 isn't trusted, and unpickling runs code. So results come back as plain JSON
 data, to be validated into whatever type the caller expects, and an exception
 comes back as a builtin exception of the same name if there is one and as a
@@ -80,7 +80,7 @@ def _load_main(path: str) -> None:
 
 
 class _Server:
-    """Handles requests on the runner's event loop."""
+    """Handles requests on the worker's event loop."""
 
     def __init__(self, out: IO[bytes]) -> None:
         self._out = out
@@ -339,7 +339,7 @@ async def _serve(stdin: IO[bytes], out: IO[bytes]) -> None:
 
 
 def main() -> None:
-    """Run a runner on this process's stdin and stdout."""
+    """Run a worker on this process's stdin and stdout."""
     stdin = sys.stdin.buffer
     out = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
     # Anything the called functions print goes to stderr, keeping stdout

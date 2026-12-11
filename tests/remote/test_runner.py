@@ -4,17 +4,22 @@ import asyncio
 import contextlib
 import functools
 import gc
+import subprocess
+import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Generator
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import anyio
 import pydantic
 import pytest
 
-from ai.remote import _protocol, local
-from ai.remote import _runner as runner_
+from ai import remote
+from ai.remote import _protocol, _runner
 
-# Runner-side state, read back with ``w.run``.
+if TYPE_CHECKING:
+    from anyio.abc import ByteReceiveStream, ByteSendStream
+
+# Worker-side state, read back with ``w.run``.
 _produced = [0]
 _closed: list[str] = []
 
@@ -108,14 +113,14 @@ def reset() -> None:
 
 # Not a fixture: the runner has to be closed in the task that opened it.
 @contextlib.asynccontextmanager
-async def _runner() -> AsyncIterator[runner_.Runner]:
-    async with local.local_runner(main_path=__file__) as w:
+async def _open_runner() -> AsyncIterator[remote.Runner]:
+    async with remote.LocalRunner(main_path=__file__) as w:
         await w.run(reset)
         yield w
 
 
 async def test_run() -> None:
-    async with _runner() as w:
+    async with _open_runner() as w:
         assert await w.run(functools.partial(int, base=16), "ff") == 255
         assert await w.run(asyncio.sleep, 0, "slept") == "slept"
         with pytest.raises(ZeroDivisionError):
@@ -123,22 +128,22 @@ async def test_run() -> None:
 
 
 async def test_results_are_json() -> None:
-    async with _runner() as w:
+    async with _open_runner() as w:
         result = await w.run(point)
         assert result == {"x": 1, "y": 2}
         assert Point.model_validate(result) == point()
         async with w.iterate(map, str, [1, 2]) as it:
             assert [x async for x in it] == ["1", "2"]
         # Not JSON, and it wouldn't be unpickled here if it were sent.
-        with pytest.raises(_protocol.RemoteError, match="serialize"):
+        with pytest.raises(remote.RemoteError, match="serialize"):
             await w.run(object)
         assert await w.run(int, "7") == 7
 
 
 async def test_errors() -> None:
-    async with _runner() as w:
+    async with _open_runner() as w:
         with pytest.raises(
-            _protocol.RemoteError, match="UnbuiltinError: nope"
+            remote.RemoteError, match="UnbuiltinError: nope"
         ) as e:
             await w.run(unbuiltin)
         assert "in unbuiltin" in e.value.__notes__[0]
@@ -149,7 +154,7 @@ async def test_errors() -> None:
 
 @pytest.mark.parametrize("free_running", [False, True])
 async def test_iterate(free_running: bool) -> None:
-    async with _runner() as w:
+    async with _open_runner() as w:
         async with w.iterate(gen, 5, free_running=free_running) as it:
             assert [x async for x in it] == [0, 1, 2, 3, 4]
         async with w.iterate(agen, 4, free_running=free_running) as it:
@@ -162,7 +167,7 @@ async def test_iterate(free_running: bool) -> None:
 
 @pytest.mark.parametrize("free_running", [False, True])
 async def test_close_early(free_running: bool) -> None:
-    async with _runner() as w:
+    async with _open_runner() as w:
         async with w.iterate(endless, free_running=free_running) as it:
             async for x in it:
                 if x == 3:
@@ -174,7 +179,7 @@ async def test_close_early(free_running: bool) -> None:
 
 @pytest.mark.parametrize("free_running", [False, True])
 async def test_abandoned(free_running: bool) -> None:
-    async with _runner() as w:
+    async with _open_runner() as w:
         it = w.iterate(endless, free_running=free_running)
         await it.__anext__()
         del it
@@ -186,8 +191,8 @@ async def test_abandoned(free_running: bool) -> None:
 
 
 async def test_close_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(runner_, "_CLOSE_TIMEOUT", 0.1)
-    async with _runner() as w:
+    monkeypatch.setattr(_runner, "_CLOSE_TIMEOUT", 0.1)
+    async with _open_runner() as w:
         it = w.iterate(stuck)
         assert await it.__anext__() == 1
         with anyio.fail_after(5), pytest.raises(TimeoutError):
@@ -196,7 +201,7 @@ async def test_close_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def test_cancel_while_stepping_into_slow_cleanup() -> None:
-    async with _runner() as w:
+    async with _open_runner() as w:
         with anyio.move_on_after(0.3) as scope:
             async with w.iterate(slow_to_close) as it:
                 async for _ in it:
@@ -206,7 +211,7 @@ async def test_cancel_while_stepping_into_slow_cleanup() -> None:
 
 
 async def test_cancel_while_waiting() -> None:
-    async with _runner() as w:
+    async with _open_runner() as w:
         with anyio.move_on_after(0.1):
             async with w.iterate(agen, 100, 1.0, free_running=True) as it:
                 async for _ in it:
@@ -215,7 +220,7 @@ async def test_cancel_while_waiting() -> None:
 
 
 async def test_free_running_doesnt_wait_to_be_asked() -> None:
-    async with _runner() as w:
+    async with _open_runner() as w:
         # Asked for one at a time, the rest would take at least 0.2s.
         async with w.iterate(agen, 5, 0.05, free_running=True) as it:
             assert await it.__anext__() == 0
@@ -226,7 +231,7 @@ async def test_free_running_doesnt_wait_to_be_asked() -> None:
 
 @pytest.mark.parametrize("window", [1, 2, 4, 7])
 async def test_window(window: int) -> None:
-    async with _runner() as w:
+    async with _open_runner() as w:
         seen = []
         async with w.iterate(fast, 200, free_running=True, window=window) as it:
             async for x in it:
@@ -238,42 +243,57 @@ async def test_window(window: int) -> None:
 
 
 def test_window_must_be_positive() -> None:
-    w = local.local_runner()
+    w = remote.LocalRunner()
     with pytest.raises(ValueError, match="window"):
         w.iterate(fast, 1, free_running=True, window=0)
 
 
-@contextlib.asynccontextmanager
-async def _scripted_process(
-    output: list[bytes],
-) -> AsyncIterator[runner_.Process]:
-    """A runner that answers its first request with ``output``, all at once."""
-    send, receive = anyio.create_memory_object_stream[bytes](len(output))
+class _ScriptedRunner(remote.Runner):
+    """A worker that answers its first request with ``output``, all at once."""
 
-    class Stdin:
-        async def send(self, data: bytes) -> None:
-            while output:
-                send.send_nowait(output.pop(0))
+    def __init__(
+        self,
+        output: list[bytes],
+        *,
+        max_reply_bytes: int = _runner.DEFAULT_MAX_REPLY_BYTES,
+        max_buffered_bytes: int = _runner.DEFAULT_MAX_BUFFERED_BYTES,
+    ) -> None:
+        super().__init__(
+            max_reply_bytes=max_reply_bytes,
+            max_buffered_bytes=max_buffered_bytes,
+        )
+        self._output = output
 
-    class Scripted:
-        stdin = Stdin()
-        stdout = receive
+    @contextlib.asynccontextmanager
+    async def connect(
+        self,
+    ) -> AsyncIterator[tuple[ByteSendStream, ByteReceiveStream]]:
+        output = self._output
+        send, receive = anyio.create_memory_object_stream[bytes](len(output))
 
-        async def exit_message(self) -> str:
-            await anyio.sleep_forever()
-            raise AssertionError
+        class Stdin:
+            async def send(self, data: bytes) -> None:
+                while output:
+                    send.send_nowait(output.pop(0))
 
-    try:
-        yield cast("runner_.Process", Scripted())
-    finally:
-        send.close()
-        receive.close()
+        try:
+            yield (
+                cast("ByteSendStream", Stdin()),
+                cast("ByteReceiveStream", receive),
+            )
+        finally:
+            send.close()
+            receive.close()
+
+    async def exit_message(self) -> str:
+        await anyio.sleep_forever()
+        raise AssertionError
 
 
 async def test_items_beyond_credit_fail_the_stream() -> None:
     window = 4
     flood = [_protocol.encode_reply(0, "ok", ["yield", i]) for i in range(100)]
-    async with runner_.Runner(_scripted_process(flood)) as w:
+    async with _ScriptedRunner(flood) as w:
         seen = []
         async with w.iterate(gen, 0, free_running=True, window=window) as it:
             with pytest.raises(RuntimeError, match="credit"):
@@ -286,17 +306,16 @@ async def test_items_beyond_credit_fail_the_stream() -> None:
 
 async def test_oversized_reply_closes_the_runner() -> None:
     reply = _protocol.encode_reply(0, "ok", "x" * 100)
-    process = _scripted_process([reply])
-    async with runner_.Runner(process, max_reply_bytes=50) as w:
+    async with _ScriptedRunner([reply], max_reply_bytes=50) as w:
         for _ in range(2):
             with pytest.raises(ValueError, match="limit is 50"):
                 await w.run(produced)
 
 
 async def test_stuck_runner_is_killed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(runner_, "_CLOSE_TIMEOUT", 0.5)
+    monkeypatch.setattr(_runner, "_CLOSE_TIMEOUT", 0.5)
     with anyio.fail_after(10):
-        async with local.local_runner(
+        async with remote.LocalRunner(
             main_path=__file__, max_reply_bytes=50
         ) as w:
             with pytest.raises(ValueError, match="limit is 50"):
@@ -307,9 +326,7 @@ async def test_stream_over_buffered_bytes_budget_fails() -> None:
     flood = [
         _protocol.encode_reply(0, "ok", ["yield", "x" * 60]) for _ in range(10)
     ]
-    async with runner_.Runner(
-        _scripted_process(flood), max_buffered_bytes=100
-    ) as w:
+    async with _ScriptedRunner(flood, max_buffered_bytes=100) as w:
         async with w.iterate(gen, 0, free_running=True, window=16) as it:
             with pytest.raises(RuntimeError, match="buffered"):
                 async for _ in it:
@@ -319,7 +336,7 @@ async def test_stream_over_buffered_bytes_budget_fails() -> None:
 
 
 async def test_stream_within_buffered_bytes_budget_when_consumed() -> None:
-    async with local.local_runner(
+    async with remote.LocalRunner(
         main_path=__file__, max_buffered_bytes=100
     ) as w:
         async with w.iterate(
@@ -331,7 +348,7 @@ async def test_stream_within_buffered_bytes_budget_when_consumed() -> None:
 
 
 async def test_single_item_larger_than_buffered_bytes_budget_passes() -> None:
-    async with local.local_runner(
+    async with remote.LocalRunner(
         main_path=__file__, max_buffered_bytes=50
     ) as w:
         async with w.iterate(
@@ -340,3 +357,37 @@ async def test_single_item_larger_than_buffered_bytes_budget_passes() -> None:
             items = [x async for x in it]
         assert items == ["x" * 200]
         assert w._buffered_bytes == 0
+
+
+class _MinimalRunner(remote.Runner):
+    """Subclass implementing only ``connect()``."""
+
+    @contextlib.asynccontextmanager
+    async def connect(
+        self,
+    ) -> AsyncIterator[tuple[ByteSendStream, ByteReceiveStream]]:
+        async with await anyio.open_process(
+            [sys.executable, "-m", "ai.remote.worker"]
+        ) as proc:
+            assert proc.stdin is not None and proc.stdout is not None
+            try:
+                yield proc.stdin, proc.stdout
+            finally:
+                await proc.stdin.aclose()
+                await proc.wait()
+
+
+async def test_custom_runner_subclass_only_implements_connect() -> None:
+    async with _MinimalRunner() as w:
+        assert await w.run(functools.partial(int, base=16), "ff") == 255
+
+
+def test_import_ai_defers_optional_remote_dependencies() -> None:
+    code = (
+        "import ai, sys; "
+        "assert 'anyio' not in sys.modules; "
+        "assert 'vercel' not in sys.modules; "
+        "cls = ai.remote.LocalRunner; "
+        "assert cls.__name__ == 'LocalRunner'"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
