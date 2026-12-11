@@ -10,6 +10,8 @@ Examples are grouped by the main API surface they demonstrate.
 - `external/` contains examples that use coding-agent CLIs (Claude Code, Codex,
   fx, pi) where a model goes (experimental; run with
   `run-examples.py --external`).
+- `sandbox/` contains examples for `ai.remote.RemoteAgent`, `Runner` file
+  transfer, and Vercel Sandbox lifecycle, snapshots, and egress key injection.
 
 Provider-specific model examples live under `models/<provider>/`, such as
 `models/gateway/`, `models/openai/`, `models/anthropic/`, and `models/typesafe/`.
@@ -23,6 +25,7 @@ Provider-specific model examples live under `models/<provider>/`, such as
 | [models/gateway](models/gateway/) | [Web search](models/gateway/builtin_web_search_gateway.py), [decisions](models/gateway/decisions.py), [Jev Python AST](models/gateway/jev_python_ast.py), [model parameters](models/gateway/model_params.py), [streaming](models/gateway/stream.py) | [Providers](https://ai-python.dev/docs/basics/providers) |
 | [models/openai](models/openai/) | [Image decisions](models/openai/decisions_images.py), [explicit client](models/openai/explicit_client.py), [Chat Completions](models/openai/openai_chat_completions.py), [streaming](models/openai/stream.py) | [Providers](https://ai-python.dev/docs/basics/providers) |
 | [models/anthropic](models/anthropic/), [models/typesafe](models/typesafe/) | [Anthropic web search](models/anthropic/builtin_web_search.py), [Anthropic streaming](models/anthropic/stream.py), [TypeSafe image decisions](models/typesafe/decisions_images.py) | [Providers](https://ai-python.dev/docs/basics/providers) |
+| [sandbox](sandbox/) | [Files copy](sandbox/files_copy.py), [Git patch](sandbox/files_git_patch.py), [Vercel basic](sandbox/vercel_basic.py), [reconnect](sandbox/vercel_reconnect.py), [key injection](sandbox/vercel_key_injection.py), [CLI snapshot](sandbox/vercel_cli_snapshot.py), [Vercel files](sandbox/vercel_files.py), [Claude Code](sandbox/vercel_claude_code.py) | [Sandbox README](sandbox/README.md) |
 
 Single-file examples use the root environment: `uv run examples/agents/basic.py`.
 Live examples need the API keys named in their source. Follow each app's README

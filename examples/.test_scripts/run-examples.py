@@ -90,6 +90,14 @@ EXTERNAL_SAMPLES: list[Sample] = [
     Sample("external/custom_loop.py", timeout=300.0),
     Sample("external/until_done.py", timeout=600.0),
     Sample("external/handoff.py", timeout=600.0),
+    Sample("external/remote_agent_handoff.py", timeout=600.0),
+    Sample("external/remote_steering.py", timeout=600.0),
+    Sample("external/list_sessions.py", timeout=300.0),
+]
+
+SANDBOX_SAMPLES: list[Sample] = [
+    Sample("sandbox/files_copy.py", timeout=120.0),
+    Sample("sandbox/files_git_patch.py", timeout=120.0),
 ]
 
 BROKEN_SAMPLES: list[Sample] = []
@@ -123,6 +131,7 @@ KNOWN_SAMPLES = [
     *VIDEO_SAMPLES,
     *AUDIO_SAMPLES,
     *EXTERNAL_SAMPLES,
+    *SANDBOX_SAMPLES,
     *BROKEN_SAMPLES,
     *E2E_TESTS,
 ]
@@ -273,6 +282,11 @@ def main() -> None:
         help="include external harness samples (real claude/codex CLIs)",
     )
     parser.add_argument(
+        "--sandbox",
+        action="store_true",
+        help="include local sandbox runner samples",
+    )
+    parser.add_argument(
         "--broken", action="store_true", help="include broken samples"
     )
     parser.add_argument(
@@ -315,6 +329,7 @@ def main() -> None:
         or args.video
         or args.audio
         or args.external
+        or args.sandbox
         or args.broken
         or args.e2e
     )
@@ -337,6 +352,8 @@ def main() -> None:
         samples.extend(AUDIO_SAMPLES)
     if not args.examples and (args.external or args.all):
         samples.extend(EXTERNAL_SAMPLES)
+    if not args.examples and (args.sandbox or args.all):
+        samples.extend(SANDBOX_SAMPLES)
     if not args.examples and (args.broken or args.all):
         samples.extend(BROKEN_SAMPLES)
     if not args.examples and (args.e2e or args.all):
