@@ -1,4 +1,4 @@
-"""Wire format and error handling shared between client and runner."""
+"""Wire format and error handling shared between runner and worker."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ WORKER_MODULE = "ai.remote.worker"
 
 
 class RemoteError(Exception):
-    """An exception raised in the runner that has no builtin type."""
+    """An exception raised in the worker that has no builtin type."""
 
 
 def encode_reply(request_id: int, status: str, value: Any) -> bytes:
