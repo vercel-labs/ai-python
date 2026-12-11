@@ -16,7 +16,7 @@ from collections.abc import (
 )
 from typing import Any, Protocol
 
-__all__ = ["RemoteIterator", "Runner", "use_runner"]
+__all__ = ["RemoteIterator", "RunnerLike", "use_runner"]
 
 
 class RemoteIterator(Protocol):
@@ -31,7 +31,7 @@ class RemoteIterator(Protocol):
     async def __aexit__(self, *exc_info: object) -> None: ...
 
 
-class Runner(Protocol):
+class RunnerLike(Protocol):
     """Runs functions somewhere else.
 
     Arguments and the functions themselves are pickled.  Only
@@ -40,7 +40,7 @@ class Runner(Protocol):
     they come rather than waiting to be asked for each; ``ai.remote``
     always asks for that.
 
-    The runner may be running code that isn't trusted, so nothing it
+    The worker may be running code that isn't trusted, so nothing it
     sends is unpickled: results and items come back as JSON data, to be
     validated into the type the caller expects.
     """
@@ -57,18 +57,18 @@ class Runner(Protocol):
     ) -> RemoteIterator: ...
 
 
-_runner: contextvars.ContextVar[Runner | None] = contextvars.ContextVar(
+_runner: contextvars.ContextVar[RunnerLike | None] = contextvars.ContextVar(
     "ai_runner", default=None
 )
 
-# Set in the runner, where everything runs in place.
+# Set in the worker, where everything runs in place.
 _in_runner: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "ai_in_runner", default=False
 )
 
 
 @contextlib.asynccontextmanager
-async def use_runner(runner: Runner) -> AsyncIterator[None]:
+async def use_runner(runner: RunnerLike) -> AsyncIterator[None]:
     """Make *runner* the ambient runner until exit.
 
     This doesn't start or stop it.

@@ -1,4 +1,4 @@
-"""Run functions in a Vercel sandbox, in an ``ai.remote`` runner.
+"""Run functions in a Vercel sandbox, in an :mod:`ai.remote` worker.
 
 Needs the ``sandbox`` extra: ``pip install 'ai[sandbox]'``.
 """
@@ -6,7 +6,6 @@ Needs the ``sandbox`` extra: ``pip install 'ai[sandbox]'``.
 from __future__ import annotations
 
 import base64
-import dataclasses
 import importlib.metadata
 import os
 import posixpath
@@ -25,12 +24,19 @@ import anyio
 from anyio.abc import ByteReceiveStream, ByteSendStream
 from vercel.sandbox import SandboxApiError, SandboxStdinError
 
+from .. import _protocol, _runner, _util
+
 if TYPE_CHECKING:
     from vercel.sandbox import Command, Sandbox
 
-from .. import _runner as runner_
-from .._runner import Process, Runner
-from .._util import protected
+__all__ = [
+    "Base64ByteReceiveStream",
+    "VercelSandboxRunner",
+    "project_paths",
+    "sync_dir",
+    "sync_paths",
+    "sync_workspace",
+]
 
 type StrPath = str | PathLike[str]
 
@@ -180,7 +186,7 @@ def _remote_main(main_path: StrPath | None, src_dir: StrPath) -> str | None:
 
 
 # Sandbox command output doesn't yet pass arbitrary bytes through intact, so
-# the runner's stdout is piped through this, which base64-encodes each chunk
+# the worker's stdout is piped through this, which base64-encodes each chunk
 # onto its own line.
 _BASE64_CHUNK = 65536
 _BASE64_ENCODER = f"""\
@@ -192,23 +198,23 @@ while data := sys.stdin.buffer.read1({_BASE64_CHUNK}):
 
 
 def _uv_args() -> list[str]:
-    runner = ["python", "-m", runner_._MODULE]
-    return ["uv", "run", "--python", _python_version(), *runner]
+    worker = ["python", "-m", _protocol.WORKER_MODULE]
+    return ["uv", "run", "--python", _python_version(), *worker]
 
 
 def _python_version() -> str:
     return f"{sys.version_info.major}.{sys.version_info.minor}"
 
 
-def _runner_script() -> str:
-    runner = shlex.join(_uv_args())
+def _worker_script() -> str:
+    worker = shlex.join(_uv_args())
     encoder = shlex.join(
         [
             *["uv", "run", "--no-project", "--python", _python_version()],
             *["python", "-c", _BASE64_ENCODER],
         ]
     )
-    return f"set -o pipefail; {runner} | {encoder}"
+    return f"set -o pipefail; {worker} | {encoder}"
 
 
 class Base64ByteReceiveStream(ByteReceiveStream):
@@ -224,7 +230,7 @@ class Base64ByteReceiveStream(ByteReceiveStream):
         while not self._data:
             line, newline, rest = self._lines.partition(b"\n")
             if len(line) > 2 * _BASE64_CHUNK:
-                raise ValueError("runner sent an overlong base64 line")
+                raise ValueError("worker sent an overlong base64 line")
             if newline:
                 self._lines = rest
             elif self._eof:
@@ -245,117 +251,114 @@ class Base64ByteReceiveStream(ByteReceiveStream):
         await self._stream.aclose()
 
 
-@dataclasses.dataclass
-class _CommandProcess:
-    stdin: ByteSendStream
-    stdout: ByteReceiveStream
-    cmd: Command
-    stderr: bytearray
-    stderr_done: anyio.Event
-
-    async def exit_message(self) -> str:
-        returncode = await self.cmd.wait()
-        await self.stderr_done.wait()
-        text = self.stderr.decode(errors="replace")
-        return f"runner exited with {returncode}\n{text}"
-
-
 _STDERR_TAIL = 65536
 
 
-@asynccontextmanager
-async def sandbox_process(
-    box: Sandbox,
-    *,
-    src_dir: StrPath = ".",
-    target_dir: str = "workspace",
-    env: dict[str, str] | None = None,
-) -> AsyncIterator[Process]:
-    """Start a runner in a sandbox on a copy of ``src_dir``, with uv.
+class VercelSandboxRunner(_runner.Runner):
+    """A runner backed by a worker in a Vercel sandbox, run with ``uv run``.
 
-    The copy is made by ``sync_workspace``.
+    ``src_dir`` is a uv project that depends on ``ai`` and is copied to the
+    sandbox with :func:`sync_workspace`.  ``main_path`` is a local path
+    inside it, loaded as ``__main__`` in the worker so that functions
+    defined there can be sent; it defaults to the local ``__main__``, when
+    that's inside ``src_dir``.
     """
-    sync_env = await sync_workspace(box, src_dir, target_dir)
-    cmd = await box.create_command(
-        "bash",
-        ["-c", _runner_script()],
-        cwd=target_dir,
-        env={**sync_env, **(env or {})},
-        stdin=subprocess.PIPE,
-    )
-    assert cmd.stdin is not None and cmd.stdout is not None
-    raw_stderr = cmd.stderr
-    assert raw_stderr is not None
-    stdout = Base64ByteReceiveStream(cmd.stdout)
-    stderr = bytearray()
-    stderr_done = anyio.Event()
 
-    # The sandbox client buffers stderr until it's read, so it's read as it
-    # comes, and only its end is kept.
-    async def keep_stderr_tail() -> None:
+    def __init__(
+        self,
+        box: Sandbox,
+        main_path: StrPath | None = None,
+        *,
+        src_dir: StrPath = ".",
+        target_dir: str = "workspace",
+        env: dict[str, str] | None = None,
+        max_reply_bytes: int = _runner.DEFAULT_MAX_REPLY_BYTES,
+    ) -> None:
+        super().__init__(
+            _remote_main(main_path, src_dir),
+            max_reply_bytes=max_reply_bytes,
+        )
+        self._box = box
+        self._src_dir = src_dir
+        self._target_dir = target_dir
+        self._env = env
+        self._cmd: Command | None = None
+        self._stderr = bytearray()
+        self._stderr_done = anyio.Event()
+
+    @asynccontextmanager
+    async def connect(
+        self,
+    ) -> AsyncIterator[tuple[ByteSendStream, ByteReceiveStream]]:
+        """Sync workspace, start the worker in the sandbox, stop on exit."""
+        sync_env = await sync_workspace(
+            self._box, self._src_dir, self._target_dir
+        )
+        cmd = await self._box.create_command(
+            "bash",
+            ["-c", _worker_script()],
+            cwd=self._target_dir,
+            env={**sync_env, **(self._env or {})},
+            stdin=subprocess.PIPE,
+        )
+        assert cmd.stdin is not None and cmd.stdout is not None
+        raw_stderr = cmd.stderr
+        assert raw_stderr is not None
+        stdout = Base64ByteReceiveStream(cmd.stdout)
+        stderr = bytearray()
+        stderr_done = anyio.Event()
+        self._cmd = cmd
+        self._stderr = stderr
+        self._stderr_done = stderr_done
+
+        # The sandbox client buffers stderr until it's read, so it's read as it
+        # comes, and only its end is kept.
+        async def keep_stderr_tail() -> None:
+            try:
+                with suppress(Exception):
+                    async for chunk in raw_stderr:
+                        stderr.extend(chunk)
+                        del stderr[:-_STDERR_TAIL]
+            finally:
+                stderr_done.set()
+
+        task_group = anyio.create_task_group()
+        await task_group.__aenter__()
+        task_group.start_soon(keep_stderr_tail)
         try:
-            with suppress(Exception):
-                async for chunk in raw_stderr:
-                    stderr.extend(chunk)
-                    del stderr[:-_STDERR_TAIL]
-        finally:
-            stderr_done.set()
-
-    task_group = anyio.create_task_group()
-    await task_group.__aenter__()
-    task_group.start_soon(keep_stderr_tail)
-    try:
-        try:
-            yield _CommandProcess(cmd.stdin, stdout, cmd, stderr, stderr_done)
-        except BaseException:
-            await protected(cmd.kill())
-            raise
-        stdin = cmd.stdin
-
-        async def stop() -> None:
-            await stdin.aclose()
-            with anyio.move_on_after(runner_._CLOSE_TIMEOUT) as scope:
-                await cmd.wait()
-            if scope.cancelled_caught:
-                await cmd.kill()
-
-        try:
-            await protected(stop())
-        except (SandboxApiError, SandboxStdinError) as exc:
-            # The sandbox may have stopped, as at its execution time limit.
-            if not _session_gone(exc):
+            try:
+                yield cmd.stdin, stdout
+            except BaseException:
+                await _util.protected(cmd.kill())
                 raise
-        await stdout.aclose()
-    finally:
-        task_group.cancel_scope.cancel()
-        await task_group.__aexit__(None, None, None)
-        await raw_stderr.aclose()
+            stdin = cmd.stdin
 
+            async def stop() -> None:
+                await stdin.aclose()
+                with anyio.move_on_after(_runner._CLOSE_TIMEOUT) as scope:
+                    await cmd.wait()
+                if scope.cancelled_caught:
+                    await cmd.kill()
 
-def sandbox_runner(
-    box: Sandbox,
-    main_path: StrPath | None = None,
-    *,
-    src_dir: StrPath = ".",
-    target_dir: str = "workspace",
-    env: dict[str, str] | None = None,
-    max_reply_bytes: int = runner_.DEFAULT_MAX_REPLY_BYTES,
-) -> Runner:
-    """Make a sandbox runner, running a copy of ``src_dir`` with ``uv run``.
+            try:
+                await _util.protected(stop())
+            except (SandboxApiError, SandboxStdinError) as exc:
+                # The sandbox may have stopped, as at its execution time limit.
+                if not _session_gone(exc):
+                    raise
+            await stdout.aclose()
+        finally:
+            task_group.cancel_scope.cancel()
+            await task_group.__aexit__(None, None, None)
+            await raw_stderr.aclose()
 
-    ``src_dir`` is a uv project that depends on ``ai``.  ``main_path``
-    is a local path inside it, loaded as ``__main__`` in the runner so
-    that functions defined there can be sent; it defaults to the local
-    ``__main__``, when that's inside ``src_dir``.
-    """
-    process = sandbox_process(
-        box, src_dir=src_dir, target_dir=target_dir, env=env
-    )
-    return Runner(
-        process,
-        _remote_main(main_path, src_dir),
-        max_reply_bytes=max_reply_bytes,
-    )
+    async def exit_message(self) -> str:
+        if self._cmd is None:
+            return await super().exit_message()
+        returncode = await self._cmd.wait()
+        await self._stderr_done.wait()
+        text = self._stderr.decode(errors="replace")
+        return f"worker exited with {returncode}\n{text}"
 
 
 def _session_gone(exc: SandboxApiError | SandboxStdinError) -> bool:
