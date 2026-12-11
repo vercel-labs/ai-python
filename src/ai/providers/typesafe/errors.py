@@ -2,19 +2,13 @@
 
 from __future__ import annotations
 
-import ssl
-from typing import TYPE_CHECKING
-
 from ... import errors as ai_errors
 from .. import _transport_errors
 from . import _sdk
 
-if TYPE_CHECKING:
-    import typesafe_sdk
-
 
 def map_error(
-    exc: typesafe_sdk.TypeSafeError | ssl.SSLError,
+    exc: Exception,
     *,
     provider: str | None = None,
     model_id: str | None = None,
@@ -30,11 +24,10 @@ def map_error(
         if isinstance(exc, typesafe.TypeSafeAPIConnectionError)
         else None
     )
-    transport_class = _transport_errors.transport_error_class(
-        exc, default=default
-    )
-    if transport_class is not None:
-        return transport_class(message, provider=provider)
+    transport = _transport_errors.classify_transport_error(exc, default=default)
+    if transport is not None:
+        cls, is_retryable = transport
+        return cls(message, provider=provider, is_retryable=is_retryable)
     if not isinstance(exc, typesafe.TypeSafeAPIError):
         # Client-side SDK failures, such as an invalid request body.
         return ai_errors.ProviderAPIError(message, provider=provider)

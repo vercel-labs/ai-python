@@ -20,8 +20,9 @@ def map_error(exc: client_errors.GatewayError) -> ai_errors.ProviderAPIError:
         else None
     )
     cls: type[ai_errors.ProviderAPIError]
-    transport_class = (
-        _transport_errors.transport_error_class(exc.__cause__)
+    is_retryable: bool | None = None
+    transport = (
+        _transport_errors.classify_transport_error(exc.__cause__)
         if isinstance(exc, client_errors.GatewayResponseError)
         and response is None
         and exc.__cause__ is not None
@@ -29,8 +30,8 @@ def map_error(exc: client_errors.GatewayError) -> ai_errors.ProviderAPIError:
     )
     if isinstance(exc, client_errors.GatewayTimeoutError):
         cls = ai_errors.ProviderTimeoutError
-    elif transport_class is not None:
-        cls = transport_class
+    elif transport is not None:
+        cls, is_retryable = transport
     elif isinstance(exc, client_errors.GatewayAuthenticationError):
         cls = ai_errors.ProviderAuthenticationError
     elif isinstance(exc, client_errors.GatewayInvalidRequestError):
@@ -60,6 +61,7 @@ def map_error(exc: client_errors.GatewayError) -> ai_errors.ProviderAPIError:
         http_context=context,
         body=exc.response_body,
         error_type=exc.type,
+        is_retryable=is_retryable,
     )
 
 

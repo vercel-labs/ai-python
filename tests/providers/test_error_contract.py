@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, cast
 
+import anyio
 import httpx2 as httpx
 import pytest
 
@@ -701,18 +702,21 @@ async def test_anthropic_wrong_params_type(
     ("failure", "expected", "retryable"),
     [
         ("SSLV3_ALERT_BAD_RECORD_MAC", E.ProviderConnectionError, True),
+        ("TLSV1_ALERT_INTERNAL_ERROR", E.ProviderConnectionError, True),
         (ssl.SSLEOFError, E.ProviderConnectionError, True),
         (ssl.SSLSyscallError, E.ProviderConnectionError, True),
         (ssl.SSLZeroReturnError, E.ProviderConnectionError, True),
         (ssl.SSLWantWriteError, E.ProviderConnectionError, True),
+        (anyio.EndOfStream, E.ProviderConnectionError, True),
         (httpx.ReadError, E.ProviderConnectionError, True),
         (httpx.RemoteProtocolError, E.ProviderConnectionError, True),
         (httpx.ReadTimeout, E.ProviderTimeoutError, True),
-        (ssl.SSLCertVerificationError, E.ProviderResponseError, False),
-        ("cert-cause", E.ProviderResponseError, False),
-        ("cert-context", E.ProviderResponseError, False),
-        ("WRONG_VERSION_NUMBER", E.ProviderResponseError, False),
-        (httpx.LocalProtocolError, E.ProviderResponseError, False),
+        (ssl.SSLCertVerificationError, E.ProviderConnectionError, False),
+        ("cert-cause", E.ProviderConnectionError, False),
+        ("cert-context", E.ProviderConnectionError, False),
+        ("WRONG_VERSION_NUMBER", E.ProviderConnectionError, False),
+        (httpx.LocalProtocolError, E.ProviderConnectionError, False),
+        (httpx.UnsupportedProtocol, E.ProviderConnectionError, False),
         (httpx.SSEError, E.ProviderResponseError, False),
         (httpx.DecodingError, E.ProviderResponseError, False),
     ],
@@ -841,38 +845,65 @@ async def test_https_stream_read_timeout(
 
 @pytest.mark.parametrize("operation", ["decide", "list"])
 @pytest.mark.parametrize(
-    ("failure", "wrapper", "expected"),
+    ("failure", "wrapper", "expected", "retryable"),
     [
         (
             ssl.SSLCertVerificationError,
             httpx.ConnectError,
-            E.ProviderResponseError,
+            E.ProviderConnectionError,
+            False,
         ),
-        (ssl.SSLEOFError, httpx.ReadError, E.ProviderConnectionError),
+        (
+            "WRONG_VERSION_NUMBER",
+            httpx.ConnectError,
+            E.ProviderConnectionError,
+            False,
+        ),
+        (ssl.SSLEOFError, httpx.ReadError, E.ProviderConnectionError, True),
         (
             "SSLV3_ALERT_BAD_RECORD_MAC",
             httpx.ReadError,
             E.ProviderConnectionError,
+            True,
         ),
-        (ssl.SSLCertVerificationError, None, E.ProviderResponseError),
-        (ssl.SSLEOFError, None, E.ProviderConnectionError),
-        (ssl.SSLWantReadError, httpx.ReadTimeout, E.ProviderTimeoutError),
+        (
+            "TLSV1_ALERT_INTERNAL_ERROR",
+            httpx.ReadError,
+            E.ProviderConnectionError,
+            True,
+        ),
+        (
+            ssl.SSLCertVerificationError,
+            None,
+            E.ProviderConnectionError,
+            False,
+        ),
+        (ssl.SSLEOFError, None, E.ProviderConnectionError, True),
+        (anyio.EndOfStream, None, E.ProviderConnectionError, True),
+        (
+            ssl.SSLWantReadError,
+            httpx.ReadTimeout,
+            E.ProviderTimeoutError,
+            True,
+        ),
     ],
 )
 async def test_typesafe_transport_error(
     operation: str,
-    failure: str | type[ssl.SSLError],
+    failure: str | type[Exception],
     wrapper: type[httpx.TransportError] | None,
     expected: type[E.ProviderAPIError],
+    retryable: bool,
 ) -> None:
     import typesafe_sdk
 
     def handler(request: httpx.Request) -> httpx.Response:
         if isinstance(failure, str):
-            original = ssl.SSLError(
+            tls = ssl.SSLError(
                 ssl.SSL_ERROR_SSL, f"[SSL: {failure}] TLS failure"
             )
-            original.reason = failure
+            tls.reason = failure
+            original: Exception = tls
         else:
             original = failure("TLS failure")
         if wrapper is None:
@@ -899,6 +930,54 @@ async def test_typesafe_transport_error(
                     {"q": decisions.PredicateQuestion(instructions="?")},
                 )
     assert type(caught.value) is expected
-    assert caught.value.is_retryable is issubclass(
-        expected, E.ProviderConnectionError
-    )
+    assert caught.value.is_retryable is retryable
+
+
+@pytest.mark.parametrize(
+    "provider_name", ["vercel", "openai", "anthropic", "typesafe"]
+)
+@pytest.mark.parametrize(
+    ("wrapper", "cause_cls", "expected"),
+    [
+        (httpx.ReadTimeout, TimeoutError, E.ProviderTimeoutError),
+        (httpx.ConnectError, ConnectionRefusedError, E.ProviderConnectionError),
+    ],
+)
+async def test_transport_error_in_except_block_ignores_outer_context(
+    provider_name: str,
+    wrapper: type[httpx.TransportError],
+    cause_cls: type[Exception],
+    expected: type[E.ProviderAPIError],
+) -> None:
+    import typesafe_sdk
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        try:
+            raise cause_cls("fallback failed")
+        except cause_cls as cause:
+            raise wrapper("fallback failed", request=request) from cause
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler)
+    ) as client:
+        if provider_name == "typesafe":
+            provider: ai.Provider[Any] = typesafe.TypeSafeProvider(
+                client=typesafe_sdk.AsyncTypeSafeClient(
+                    api_key="test-key",
+                    http_client=client,
+                    retry=typesafe_sdk.RetryPolicy(max_retries=0),
+                )
+            )
+        else:
+            provider = ai.get_provider(
+                provider_name, api_key="k", client=client
+            )
+
+        try:
+            raise ssl.SSLCertVerificationError("primary bad certificate")
+        except ssl.SSLCertVerificationError:
+            with pytest.raises(expected) as caught:
+                await provider.list_models()
+
+    assert type(caught.value) is expected
+    assert caught.value.is_retryable is True

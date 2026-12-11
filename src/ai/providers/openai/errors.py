@@ -21,7 +21,7 @@ def map_error(
     """Map an OpenAI SDK exception to the public provider hierarchy."""
     openai_sdk = _sdk.import_sdk(provider=provider or "openai")
     if isinstance(exc, openai_sdk.APIConnectionError):
-        cls = _transport_errors.transport_error_class(
+        transport = _transport_errors.classify_transport_error(
             exc,
             default=(
                 ai_errors.ProviderTimeoutError
@@ -29,8 +29,15 @@ def map_error(
                 else ai_errors.ProviderConnectionError
             ),
         )
-        assert cls is not None
-        return _provider_error(cls, exc, provider=provider, model_id=model_id)
+        assert transport is not None
+        cls, is_retryable = transport
+        return _provider_error(
+            cls,
+            exc,
+            provider=provider,
+            model_id=model_id,
+            is_retryable=is_retryable,
+        )
     if isinstance(exc, openai_sdk.APIResponseValidationError):
         return _provider_error(
             ai_errors.ProviderResponseError,
@@ -70,6 +77,7 @@ def _provider_error(
     *,
     provider: str | None,
     model_id: str | None,
+    is_retryable: bool | None = None,
 ) -> ai_errors.ProviderAPIError:
     body = getattr(exc, "body", None)
     if issubclass(cls, ai_errors.ProviderModelNotFoundError):
@@ -87,6 +95,7 @@ def _provider_error(
             code=getattr(exc, "code", None),
             param=getattr(exc, "param", None),
             error_type=getattr(exc, "type", None),
+            is_retryable=is_retryable,
         )
     return cls(
         _message(exc),
@@ -97,6 +106,7 @@ def _provider_error(
         code=getattr(exc, "code", None),
         param=getattr(exc, "param", None),
         error_type=getattr(exc, "type", None),
+        is_retryable=is_retryable,
     )
 
 

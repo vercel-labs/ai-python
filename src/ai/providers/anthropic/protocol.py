@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import base64
 import json
-import ssl
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import httpx2 as httpx
@@ -18,7 +17,7 @@ from ... import errors as ai_errors
 from ... import types
 from ...models.core import params as params_
 from ...types import events
-from .. import base, history_utils
+from .. import _transport_errors, base, history_utils
 from . import _sdk, errors
 from . import tools as anthropic_tools
 
@@ -928,11 +927,10 @@ async def stream(
         raise ai_errors.ProviderResponseError(
             str(exc), provider=provider
         ) from exc
-    except (
+    except _transport_errors.transport_exceptions(
         anthropic_sdk.AnthropicError,
         httpx.TransportError,
         httpx.DecodingError,
-        ssl.SSLError,
     ) as exc:
         raise errors.map_error(
             exc,
