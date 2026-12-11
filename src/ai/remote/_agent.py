@@ -16,15 +16,11 @@ from ..agents import agent as agent_
 from ..agents import hooks as hooks_
 from ..agents import runner as runner_
 from ..agents import runtime as runtime_
-from ..agents.runner import RemoteIterator, Runner, use_runner
 from ..types import events
 from ..types import messages as messages_
 
 __all__ = [
     "RemoteAgent",
-    "RemoteIterator",
-    "Runner",
-    "use_runner",
     "with_resolved_key",
 ]
 
@@ -33,7 +29,7 @@ def with_resolved_key(model: models.Model) -> models.Model:
     """Copy *model* with its API key read now, so it pickles along.
 
     Otherwise the provider reads its key's env var when it's called,
-    and a runner may not have it.
+    and a worker may not have it.
     """
     key = model.provider.api_key
     if key is None:
@@ -50,7 +46,7 @@ class _Added:
 
 
 class _SyncingContext(agents.Context):
-    """The runner's copy of the context, reporting each ``add`` at once.
+    """The worker's copy of the context, reporting each ``add`` at once.
 
     The ``_Added`` goes on the runtime's queue, which is merged into the
     event stream ahead of the loop's own events, so it comes back while
@@ -77,7 +73,7 @@ _registries: dict[str, hooks_.HookRegistry] = {}
 async def _remote_loop(
     agent: RemoteAgent, context: agents.Context, key: str
 ) -> AsyncGenerator[events.AgentEvent | _Added | dict[str, Any]]:
-    """Run in the runner: the agent's loop.
+    """Run in the worker: the agent's loop.
 
     Tools put partial results on the runtime, so this runs its own, to
     merge them in.
@@ -85,7 +81,7 @@ async def _remote_loop(
     context.__class__ = _SyncingContext
     runner_._in_runner.set(True)
     registry = _registries[key] = hooks_.HookRegistry()
-    # Left set: this generator's context is the runner's, not the run's.
+    # Left set: this generator's context is the worker's, not the run's.
     hooks_._hook_registry.set(registry)
     agent_._current_agent.set(agent)
     try:
@@ -119,10 +115,10 @@ class _HookBridge:
 
     A stand-in is a live hook in this run's registry, so the caller
     resolves or cancels it as usual; the outcome is then passed on to
-    the hook in the runner.
+    the hook in the worker.
     """
 
-    def __init__(self, runner: Runner, key: str) -> None:
+    def __init__(self, runner: runner_.RunnerLike, key: str) -> None:
         self._runner = runner
         self._key = key
         self._registry = hooks_.get_hook_registry()
@@ -132,7 +128,7 @@ class _HookBridge:
         self._pending: set[str] = set()
 
     def forward(self, event: events.HookEvent) -> bool:
-        """Note a hook event from the runner; return whether to yield it.
+        """Note a hook event from the worker; return whether to yield it.
 
         A cancellation made here was already reported here.
         """
@@ -140,7 +136,7 @@ class _HookBridge:
         if hook.status != "pending":
             if hook.hook_id not in self._pending:
                 raise RuntimeError(
-                    f"runner hook {hook.hook_id!r} is {hook.status} "
+                    f"worker hook {hook.hook_id!r} is {hook.status} "
                     "but was never pending"
                 )
             self._pending.remove(hook.hook_id)
@@ -150,7 +146,7 @@ class _HookBridge:
             )
         if hook.hook_id in self._registry._live_hooks:
             raise RuntimeError(
-                f"runner hook {hook.hook_id!r} is already pending here"
+                f"worker hook {hook.hook_id!r} is already pending here"
             )
         self._pending.add(hook.hook_id)
         future: asyncio.Future[dict[str, Any]] = asyncio.Future()
@@ -203,7 +199,7 @@ class _HookBridge:
 class RemoteAgent(agents.Agent):
     """An agent that runs its loop in the ambient runner, if there is one.
 
-    Override ``loop`` as usual; it's the loop that runs in the runner.
+    Override ``loop`` as usual; it's the loop that runs in the worker.
     """
 
     async def _loop(
