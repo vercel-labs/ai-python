@@ -290,7 +290,7 @@ async def test_speech_with_timestamps_invalid_json_raises_response_error() -> (
 
 
 @pytest.mark.parametrize("codec", ["pcm", "mulaw", "alaw"])
-async def test_speech_raw_codec_records_sent_sample_rate_in_metadata(
+async def test_speech_raw_codec_does_not_echo_sample_rate_in_metadata(
     codec: str,
 ) -> None:
     model = _make_model(
@@ -305,7 +305,7 @@ async def test_speech_raw_codec_records_sent_sample_rate_in_metadata(
         ),
     )
 
-    assert result.provider_metadata == {"xai": {"sample_rate": 16000}}
+    assert result.provider_metadata is None
 
 
 async def test_speech_non_raw_codec_and_omitted_sample_rate_omit_metadata() -> (

@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import base64
 import collections
 import dataclasses
 import json
 import mimetypes
-import urllib.parse
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -48,9 +46,6 @@ _SUB_TOOL_FAMILIES: dict[str, str] = {
     "x_thread_fetch": "x_search",
     "code_execution": "code_execution",
     "code_interpreter": "code_execution",
-    "document_search": "document_search",
-    "pdf_search": "document_search",
-    "pdf_browse": "document_search",
 }
 
 _FINISH_REASONS: dict[str, str] = {
@@ -90,7 +85,6 @@ class _BuiltinState:
     tool_call_id: str
     tool_name: str
     item_id: str | None = None
-    sub_tool_name: str | None = None
     code_buffer: str = ""
     delta_emitted: bool = False
     closed: bool = False
@@ -128,7 +122,9 @@ def _meta(**fields: Any) -> dict[str, Any] | None:
 
 def _file_part_to_xai(part: types.messages.FilePart) -> dict[str, Any]:
     media_type = (
-        "image/jpeg" if part.media_type == "image/*" else part.media_type
+        (types.media.detect_image_media_type(part.data) or "image/jpeg")
+        if part.media_type == "image/*"
+        else part.media_type
     )
     xai_meta = _xai_metadata(part)
 
@@ -155,20 +151,6 @@ def _file_part_to_xai(part: types.messages.FilePart) -> dict[str, Any]:
         part.data
     ):
         return {"type": "input_file", "file_url": part.data}
-
-    if media_type.startswith("text/"):
-        if isinstance(part.data, bytes):
-            text_content = part.data.decode("utf-8")
-        elif part.data.startswith("data:"):
-            header, _, payload = part.data.partition(",")
-            text_content = (
-                base64.b64decode(payload).decode("utf-8")
-                if ";base64" in header
-                else urllib.parse.unquote(payload)
-            )
-        else:
-            text_content = base64.b64decode(part.data).decode("utf-8")
-        return {"type": "input_text", "text": text_content}
 
     filename = (
         part.filename
@@ -363,7 +345,7 @@ def _tools_to_xai(
             raise ValueError(f"unsupported xAI provider tool {tool_id!r}")
         wire_tools.append({"type": wire_type, **cfg.args})
         family = tool_id.removeprefix("xai.")
-        registered_families[family] = tool.name
+        registered_families.setdefault(family, tool.name)
         provider_tool_names.add(tool.name)
 
     return wire_tools, registered_families, provider_tool_names
@@ -577,10 +559,47 @@ def _web_search_result(
 ) -> tuple[Any, bool]:
     is_error = item.get("status") == "failed"
     action = item.get("action")
-    return (
-        {"action": dict(action) if isinstance(action, Mapping) else action},
-        is_error,
+    if not isinstance(action, Mapping):
+        return {}, is_error
+    action_type = action.get("type")
+    mapped_action: dict[str, Any]
+    if action_type == "search":
+        mapped_action = {"type": "search"}
+        if isinstance(action.get("query"), str):
+            mapped_action["query"] = action["query"]
+        queries = action.get("queries")
+        if isinstance(queries, list) and all(
+            isinstance(q, str) for q in queries
+        ):
+            mapped_action["queries"] = list(queries)
+    elif action_type == "open_page":
+        mapped_action = {"type": "open_page"}
+        if isinstance(action.get("url"), str):
+            mapped_action["url"] = action["url"]
+    elif action_type == "find_in_page":
+        mapped_action = {"type": "find_in_page"}
+        if isinstance(action.get("url"), str):
+            mapped_action["url"] = action["url"]
+        if isinstance(action.get("pattern"), str):
+            mapped_action["pattern"] = action["pattern"]
+    else:
+        return {}, is_error
+    raw_sources = action.get("sources")
+    sources = (
+        [
+            {"type": "url", "url": src["url"]}
+            for src in raw_sources
+            if isinstance(src, Mapping)
+            and src.get("type") == "url"
+            and isinstance(src.get("url"), str)
+        ]
+        if isinstance(raw_sources, list)
+        else []
     )
+    payload: dict[str, Any] = {"action": mapped_action}
+    if sources:
+        payload["sources"] = sources
+    return payload, is_error
 
 
 def _custom_tool_args(item: Mapping[str, Any], _state: _BuiltinState) -> str:
@@ -708,18 +727,16 @@ def _resolve_builtin_name(
     item_type: str,
     item: Mapping[str, Any],
     registered_families: Mapping[str, str],
-) -> tuple[str, str | None]:
+) -> str:
     raw_name = item.get("name")
     sub_name = raw_name if isinstance(raw_name, str) and raw_name else None
     if item_type == "custom_tool_call":
-        family = _SUB_TOOL_FAMILIES.get(sub_name or "", sub_name or "custom")
-        return registered_families.get(family, family), sub_name
+        family = _SUB_TOOL_FAMILIES.get(sub_name or "", sub_name or "")
+        return registered_families.get(family, family)
     if item_type == "mcp_call":
-        return f"mcp.{sub_name}" if sub_name else "mcp", sub_name
+        return registered_families.get("mcp") or sub_name or "mcp"
     spec = _BUILTIN_SPECS[item_type]
-    return registered_families.get(
-        spec.default_family, spec.default_family
-    ), sub_name
+    return registered_families.get(spec.default_family, spec.default_family)
 
 
 def _extract_url_citation(ann: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -912,11 +929,11 @@ async def stream(
             if isinstance(enc, str) and enc:
                 encrypted_content = enc
             if not state.delta_emitted:
-                summaries = item.get("summary")
-                if isinstance(summaries, list):
+                raw_blocks = item.get("summary") or item.get("content")
+                if isinstance(raw_blocks, list):
                     summary_text = "\n\n".join(
                         s["text"]
-                        for s in summaries
+                        for s in raw_blocks
                         if isinstance(s, Mapping)
                         and isinstance(s.get("text"), str)
                         and s["text"]
@@ -995,12 +1012,8 @@ async def stream(
         call_meta = _meta(
             item_id=state.item_id,
             raw_item=dict(item) if item is not None else None,
-            sub_tool_name=state.sub_tool_name,
         )
-        light_meta = _meta(
-            item_id=state.item_id,
-            sub_tool_name=state.sub_tool_name,
-        )
+        light_meta = _meta(item_id=state.item_id)
         out.append(
             types.events.BuiltinToolEnd(
                 tool_call_id=state.tool_call_id,
@@ -1109,15 +1122,12 @@ async def stream(
             if isinstance(call_id, str) and call_id
             else (item_id or f"bt:{idx}")
         )
-        tool_name, sub_name = _resolve_builtin_name(
-            item_type, item, registered_families
-        )
+        tool_name = _resolve_builtin_name(item_type, item, registered_families)
         state = _BuiltinState(
             item_type=item_type,
             tool_call_id=tool_call_id,
             tool_name=tool_name,
             item_id=item_id,
-            sub_tool_name=sub_name,
         )
         if item_id is not None:
             builtin_by_item[item_id] = state
@@ -1127,10 +1137,7 @@ async def stream(
         return state, types.events.BuiltinToolStart(
             tool_call_id=tool_call_id,
             tool_name=tool_name,
-            provider_metadata=_meta(
-                item_id=item_id,
-                sub_tool_name=sub_name,
-            ),
+            provider_metadata=_meta(item_id=item_id),
         )
 
     async with client.stream_events(

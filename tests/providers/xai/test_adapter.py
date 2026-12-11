@@ -552,7 +552,7 @@ async def test_multimodal_and_file_inputs() -> None:
     )
 
 
-async def test_inline_text_file_parts_become_input_text() -> None:
+async def test_inline_text_file_parts_become_input_file() -> None:
     import base64
 
     raw_bytes = messages_.FilePart(
@@ -587,24 +587,49 @@ async def test_inline_text_file_parts_become_input_text() -> None:
             )
         ]
     )
-    assert body["input"][0]["content"] == [
-        {"type": "input_text", "text": "hello bytes"},
-        {"type": "input_text", "text": "# Heading"},
-        {"type": "input_text", "text": "from data uri"},
-        {"type": "input_file", "file_url": "https://example.com/notes.txt"},
-        {"type": "input_file", "file_id": "file_txt_1"},
-    ]
-
-
-async def test_inline_text_plain_data_uri_is_percent_decoded() -> None:
-    part = messages_.FilePart(
-        data="data:text/plain,hello%20there",
-        media_type="text/plain",
+    content = body["input"][0]["content"]
+    assert content[0] == {
+        "type": "input_file",
+        "filename": "notes.txt",
+        "file_data": "data:text/plain;base64,"
+        + base64.b64encode(b"hello bytes").decode("ascii"),
+    }
+    assert content[1]["type"] == "input_file"
+    assert content[1]["filename"].startswith("file")
+    assert content[1]["file_data"] == (
+        "data:text/markdown;base64,"
+        + base64.b64encode(b"# Heading").decode("ascii")
     )
-    body, _ = await _send([messages_.Message(role="user", parts=[part])])
-    assert body["input"][0]["content"] == [
-        {"type": "input_text", "text": "hello there"},
-    ]
+    assert content[2] == {
+        "type": "input_file",
+        "filename": "file.txt",
+        "file_data": "data:text/plain;base64,"
+        + base64.b64encode(b"from data uri").decode("ascii"),
+    }
+    assert content[3] == {
+        "type": "input_file",
+        "file_url": "https://example.com/notes.txt",
+    }
+    assert content[4] == {"type": "input_file", "file_id": "file_txt_1"}
+
+
+async def test_image_wildcard_detects_magic_bytes_or_falls_back_to_jpeg() -> (
+    None
+):
+    png_part = messages_.FilePart(
+        data=b"\x89PNG\r\n\x1a\nrest",
+        media_type="image/*",
+    )
+    unknown_part = messages_.FilePart(
+        data=b"not-a-known-header",
+        media_type="image/*",
+    )
+    body, _ = await _send(
+        [messages_.Message(role="user", parts=[png_part, unknown_part])]
+    )
+    content = body["input"][0]["content"]
+    assert content[0]["image_url"].startswith("data:image/png;base64,")
+    assert content[1]["image_url"].startswith("data:image/jpeg;base64,")
 
 
 @pytest.mark.parametrize("detail", ["low", "high", "auto"])

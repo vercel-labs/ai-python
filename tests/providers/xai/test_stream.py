@@ -393,11 +393,19 @@ async def test_web_search_sources_citations_tco_and_b1_metadata() -> None:
     assert len(bt_returns) == 1
     assert bt_returns[0].tool_name == "web_search"
     assert bt_returns[0].is_error is False
-    assert list(bt_returns[0].result.keys()) == ["action"]
-    assert bt_returns[0].result["action"]["type"] == "search"
-    assert len(bt_returns[0].result["action"]["sources"]) >= 1
+    assert set(bt_returns[0].result.keys()) == {"action", "sources"}
+    assert bt_returns[0].result["action"] == {
+        "type": "search",
+        "query": "Python Software Foundation official website",
+    }
+    assert len(bt_returns[0].result["sources"]) >= 1
+    assert all(
+        set(s.keys()) == {"type", "url"} and s["type"] == "url"
+        for s in bt_returns[0].result["sources"]
+    )
     assert bt_returns[0].provider_metadata is not None
     assert "raw_item" not in bt_returns[0].provider_metadata["xai"]
+    assert "sub_tool_name" not in bt_returns[0].provider_metadata["xai"]
     assert bt_returns[0].provider_metadata["xai"]["item_id"].startswith("ws_")
 
     assert len(reasonings) == 1
@@ -443,12 +451,17 @@ async def test_x_search_custom_tool_call_and_tco_reasoning() -> None:
 
     assert len(bt_calls) == 3
     assert all(c.tool_name == "x_search" for c in bt_calls)
-    sub_names = [
-        c.provider_metadata["xai"]["sub_tool_name"]
+    assert all(
+        c.provider_metadata is not None
+        and "sub_tool_name" not in c.provider_metadata["xai"]
+        for c in bt_calls
+    )
+    raw_names = [
+        c.provider_metadata["xai"]["raw_item"]["name"]
         for c in bt_calls
         if c.provider_metadata
     ]
-    assert sub_names == [
+    assert raw_names == [
         "x_keyword_search",
         "x_user_search",
         "x_keyword_search",
@@ -459,7 +472,7 @@ async def test_x_search_custom_tool_call_and_tco_reasoning() -> None:
     assert len(reasonings) == 3
 
 
-async def test_document_search_custom_tool_call() -> None:
+async def test_pdf_search_custom_tool_call_keeps_wire_name() -> None:
     sse = (FIXTURES / "responses_document_search.sse").read_bytes()
     model = _make_model(sse)
 
@@ -478,11 +491,14 @@ async def test_document_search_custom_tool_call() -> None:
         if isinstance(p, messages_.BuiltinToolReturnPart)
     ]
     assert len(bt_calls) == 1
-    assert bt_calls[0].tool_name == "document_search"
+    assert bt_calls[0].tool_name == "pdf_search"
     assert bt_calls[0].provider_metadata is not None
-    assert bt_calls[0].provider_metadata["xai"]["sub_tool_name"] == "pdf_search"
+    assert "sub_tool_name" not in bt_calls[0].provider_metadata["xai"]
+    assert bt_calls[0].provider_metadata["xai"]["raw_item"]["name"] == (
+        "pdf_search"
+    )
     assert len(bt_returns) == 1
-    assert bt_returns[0].tool_name == "document_search"
+    assert bt_returns[0].tool_name == "pdf_search"
     assert bt_returns[0].result == {}
     assert bt_returns[0].is_error is False
     assert s.text == "EMERALD-9918"
@@ -592,25 +608,28 @@ async def test_mcp_empty_error_is_success_and_synthetic_error_is_failure() -> (
         if isinstance(p, messages_.BuiltinToolReturnPart)
     ]
     assert len(bt_calls) == 1
-    assert bt_calls[0].tool_name == "mcp.read_wiki_structure"
+    assert bt_calls[0].tool_name == "mcp"
     assert bt_calls[0].provider_metadata is not None
+    assert "sub_tool_name" not in bt_calls[0].provider_metadata["xai"]
+    assert "server_label" not in bt_calls[0].provider_metadata["xai"]
     assert (
-        bt_calls[0].provider_metadata["xai"]["sub_tool_name"]
+        bt_calls[0].provider_metadata["xai"]["raw_item"]["name"]
         == "read_wiki_structure"
     )
-    assert "server_label" not in bt_calls[0].provider_metadata["xai"]
     assert (
         bt_calls[0].provider_metadata["xai"]["raw_item"]["server_label"]
         == "deepwiki"
     )
     assert len(bt_returns) == 1
-    assert bt_returns[0].tool_name == "mcp.read_wiki_structure"
+    assert bt_returns[0].tool_name == "mcp"
     assert bt_returns[0].provider_metadata is not None
+    assert "sub_tool_name" not in bt_returns[0].provider_metadata["xai"]
     assert "server_label" not in bt_returns[0].provider_metadata["xai"]
     assert bt_returns[0].is_error is False
     assert "Available pages" in bt_returns[0].result["output"]
 
-    # Synthetic non-empty mcp_call.error -> is_error=True
+    # Synthetic non-empty mcp_call.error with no registered mcp tool falls back
+    # to the remote tool wire name ("read") and sets is_error=True.
     async with ai.stream(model, [ai.user_message("Docs")]) as s2:
         async for _ in s2:
             pass
@@ -620,7 +639,7 @@ async def test_mcp_empty_error_is_success_and_synthetic_error_is_failure() -> (
         if isinstance(p, messages_.BuiltinToolReturnPart)
     ]
     assert len(err_returns) == 1
-    assert err_returns[0].tool_name == "mcp.read"
+    assert err_returns[0].tool_name == "read"
     assert err_returns[0].is_error is True
     assert err_returns[0].result["error"] == "boom"
 
@@ -700,7 +719,7 @@ async def test_synthetic_unknown_events_and_item_types_are_ignored() -> None:
     assert msg.text == "ok"
 
 
-async def test_pdf_browse_maps_to_document_search_family() -> None:
+async def test_pdf_browse_keeps_wire_name() -> None:
     sse = (
         b"event: response.output_item.done\n"
         b'data: {"type":"response.output_item.done","output_index":0,"item":'
@@ -721,11 +740,109 @@ async def test_pdf_browse_maps_to_document_search_family() -> None:
         p for p in msg.parts if isinstance(p, messages_.BuiltinToolReturnPart)
     ]
     assert len(bt_calls) == 1
-    assert bt_calls[0].tool_name == "document_search"
+    assert bt_calls[0].tool_name == "pdf_browse"
     assert bt_calls[0].provider_metadata is not None
-    assert bt_calls[0].provider_metadata["xai"]["sub_tool_name"] == "pdf_browse"
+    assert "sub_tool_name" not in bt_calls[0].provider_metadata["xai"]
+    assert bt_calls[0].provider_metadata["xai"]["raw_item"]["name"] == (
+        "pdf_browse"
+    )
     assert len(bt_returns) == 1
-    assert bt_returns[0].tool_name == "document_search"
+    assert bt_returns[0].tool_name == "pdf_browse"
+
+
+async def test_web_search_result_action_variants_and_fallback() -> None:
+    sse = (
+        b"event: response.output_item.done\n"
+        b'data: {"type":"response.output_item.done","output_index":0,"item":'
+        b'{"id":"ws_1","type":"web_search_call","status":"completed",'
+        b'"action":{"type":"open_page","url":"https://x.ai",'
+        b'"sources":[{"type":"url","url":"https://x.ai"},'
+        b'{"type":"other","url":"ignored"}]}}}\n\n'
+        b"event: response.output_item.done\n"
+        b'data: {"type":"response.output_item.done","output_index":1,"item":'
+        b'{"id":"ws_2","type":"web_search_call","status":"completed",'
+        b'"action":{"type":"find_in_page","url":"https://x.ai",'
+        b'"pattern":"grok"}}}\n\n'
+        b"event: response.output_item.done\n"
+        b'data: {"type":"response.output_item.done","output_index":2,"item":'
+        b'{"id":"ws_3","type":"web_search_call","status":"completed",'
+        b'"action":{"type":"search","queries":["a","b"]}}}\n\n'
+        b"event: response.output_item.done\n"
+        b'data: {"type":"response.output_item.done","output_index":3,"item":'
+        b'{"id":"ws_4","type":"web_search_call","status":"completed",'
+        b'"action":{"type":"unknown_action"}}}\n\n'
+        b"event: response.completed\n"
+        b'data: {"type":"response.completed","response":{"id":"r1",'
+        b'"model":"grok-4.7","status":"completed","output":[]}}\n\n'
+    )
+    model = _make_model(sse)
+    msg = await ai.generate(
+        model, [ai.user_message("Search")], tools=[xai.tools.web_search()]
+    )
+
+    bt_returns = [
+        p for p in msg.parts if isinstance(p, messages_.BuiltinToolReturnPart)
+    ]
+    assert [r.result for r in bt_returns] == [
+        {
+            "action": {"type": "open_page", "url": "https://x.ai"},
+            "sources": [{"type": "url", "url": "https://x.ai"}],
+        },
+        {
+            "action": {
+                "type": "find_in_page",
+                "url": "https://x.ai",
+                "pattern": "grok",
+            }
+        },
+        {"action": {"type": "search", "queries": ["a", "b"]}},
+        {},
+    ]
+
+
+async def test_mcp_custom_tool_name_and_reasoning_content_fallback() -> None:
+    sse = (
+        b"event: response.output_item.done\n"
+        b'data: {"type":"response.output_item.done","output_index":0,"item":'
+        b'{"id":"rs_1","type":"reasoning","summary":[],'
+        b'"content":[{"type":"reasoning_text","text":"raw cot"}],'
+        b'"encrypted_content":"enc_1"}}\n\n'
+        b"event: response.output_item.done\n"
+        b'data: {"type":"response.output_item.done","output_index":1,"item":'
+        b'{"id":"mcp_1","type":"mcp_call","status":"completed","name":"lookup",'
+        b'"server_label":"docs","arguments":"{}","output":"ok","error":""}}\n\n'
+        b"event: response.completed\n"
+        b'data: {"type":"response.completed","response":{"id":"r1",'
+        b'"model":"grok-4.7","status":"completed","output":[]}}\n\n'
+    )
+    custom_mcp = ai.Tool(
+        kind="provider",
+        name="docs_mcp",
+        tool_config=ai.types.tools.ToolConfig(
+            id="xai.mcp",
+            args={
+                "server_url": "https://example.com/mcp",
+                "server_label": "docs",
+            },
+        ),
+    )
+    model = _make_model(sse)
+    msg = await ai.generate(
+        model, [ai.user_message("Check docs")], tools=[custom_mcp]
+    )
+
+    reasonings = [
+        p for p in msg.parts if isinstance(p, messages_.ReasoningPart)
+    ]
+    assert len(reasonings) == 1
+    assert reasonings[0].text == "raw cot"
+    bt_calls = [
+        p for p in msg.parts if isinstance(p, messages_.BuiltinToolCallPart)
+    ]
+    assert len(bt_calls) == 1
+    assert bt_calls[0].tool_name == "docs_mcp"
+    assert bt_calls[0].provider_metadata is not None
+    assert bt_calls[0].provider_metadata["xai"]["raw_item"]["name"] == "lookup"
 
 
 async def test_partial_image_and_logprobs_are_ignored() -> None:
@@ -910,3 +1027,112 @@ async def test_closing_stream_mid_response_closes_http_body() -> None:
         pass
     await asyncio.sleep(0)
     assert closed == ["closed"]
+
+
+async def test_multiple_mcp_tools_use_first_registered_name() -> None:
+    sse = (
+        b"event: response.output_item.done\n"
+        b'data: {"type":"response.output_item.done","output_index":0,"item":'
+        b'{"id":"mcp_1","type":"mcp_call","status":"completed","name":"lookup",'
+        b'"server_label":"b","arguments":"{}","output":"ok","error":""}}\n\n'
+        b"event: response.completed\n"
+        b'data: {"type":"response.completed","response":{"id":"r1",'
+        b'"model":"grok-4.7","status":"completed","output":[]}}\n\n'
+    )
+    first = xai.tools.mcp(
+        server_url="https://a.example/mcp", server_label="a"
+    ).model_copy(update={"name": "srv_a"})
+    second = xai.tools.mcp(
+        server_url="https://b.example/mcp", server_label="b"
+    ).model_copy(update={"name": "srv_b"})
+    model = _make_model(sse)
+    msg = await ai.generate(
+        model, [ai.user_message("Use MCP")], tools=[first, second]
+    )
+
+    bt_calls = [
+        p for p in msg.parts if isinstance(p, messages_.BuiltinToolCallPart)
+    ]
+    assert len(bt_calls) == 1
+    assert bt_calls[0].tool_name == "srv_a"
+
+
+async def test_custom_tool_call_without_name_uses_empty_string() -> None:
+    sse = (
+        b"event: response.output_item.done\n"
+        b'data: {"type":"response.output_item.done","output_index":0,"item":'
+        b'{"id":"ctc_1","call_id":"as_1","type":"custom_tool_call",'
+        b'"input":"{}","status":"completed"}}\n\n'
+        b"event: response.completed\n"
+        b'data: {"type":"response.completed","response":{"id":"r1",'
+        b'"model":"grok-4.7","status":"completed","output":[]}}\n\n'
+    )
+    model = _make_model(sse)
+    events: list[ai.events.Event] = []
+    async with ai.stream(model, [ai.user_message("hi")]) as stream:
+        async for event in stream:
+            events.append(event)
+
+    starts = [e for e in events if isinstance(e, ai.events.BuiltinToolStart)]
+    ends = [e for e in events if isinstance(e, ai.events.BuiltinToolEnd)]
+    results = [e for e in events if isinstance(e, ai.events.BuiltinToolResult)]
+    assert len(starts) == 1
+    assert starts[0].tool_name == ""
+    assert len(ends) == 1
+    assert ends[0].tool_call.tool_name == ""
+    assert len(results) == 1
+    assert results[0].result.tool_name == ""
+
+
+async def test_builtin_tool_start_omits_sub_tool_name() -> None:
+    sse = (
+        b"event: response.output_item.added\n"
+        b'data: {"type":"response.output_item.added","output_index":0,"item":'
+        b'{"id":"ctc_1","call_id":"as_1","type":"custom_tool_call",'
+        b'"name":"x_keyword_search","input":"","status":"in_progress"}}\n\n'
+        b"event: response.output_item.done\n"
+        b'data: {"type":"response.output_item.done","output_index":0,"item":'
+        b'{"id":"ctc_1","call_id":"as_1","type":"custom_tool_call",'
+        b'"name":"x_keyword_search","input":"{}","status":"completed"}}\n\n'
+        b"event: response.completed\n"
+        b'data: {"type":"response.completed","response":{"id":"r1",'
+        b'"model":"grok-4.7","status":"completed","output":[]}}\n\n'
+    )
+    model = _make_model(sse)
+    starts: list[ai.events.BuiltinToolStart] = []
+    async with ai.stream(
+        model, [ai.user_message("Search X")], tools=[xai.tools.x_search()]
+    ) as stream:
+        async for event in stream:
+            if isinstance(event, ai.events.BuiltinToolStart):
+                starts.append(event)
+
+    assert len(starts) == 1
+    assert starts[0].provider_metadata is not None
+    assert "sub_tool_name" not in starts[0].provider_metadata["xai"]
+
+
+async def test_web_search_result_sources_keep_only_type_and_url() -> None:
+    sse = (
+        b"event: response.output_item.done\n"
+        b'data: {"type":"response.output_item.done","output_index":0,"item":'
+        b'{"id":"ws_1","type":"web_search_call","status":"completed",'
+        b'"action":{"type":"search","query":"xai","sources":['
+        b'{"type":"url","url":"https://x.ai","title":"xAI","extra":1}]}}}\n\n'
+        b"event: response.completed\n"
+        b'data: {"type":"response.completed","response":{"id":"r1",'
+        b'"model":"grok-4.7","status":"completed","output":[]}}\n\n'
+    )
+    model = _make_model(sse)
+    msg = await ai.generate(
+        model, [ai.user_message("Search")], tools=[xai.tools.web_search()]
+    )
+
+    bt_returns = [
+        p for p in msg.parts if isinstance(p, messages_.BuiltinToolReturnPart)
+    ]
+    assert len(bt_returns) == 1
+    assert bt_returns[0].result == {
+        "action": {"type": "search", "query": "xai"},
+        "sources": [{"type": "url", "url": "https://x.ai"}],
+    }

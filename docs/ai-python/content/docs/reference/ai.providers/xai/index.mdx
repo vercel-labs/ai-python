@@ -275,17 +275,15 @@ messages = [ai.user_message("Describe this image.", image_part)]
 
 For non-image files:
 
-- Inline `text/*` data (bytes, base64, or `data:` URI — base64- or
-  percent-decoded as UTF-8) is sent as `input_text`.
-- Other inline file types (such as PDFs) are sent as `input_file` with
-  `file_data` and `filename` (no upload required).
+- Inline files (PDF, `text/*`, JSON, and other media types) are sent as
+  `input_file` with `file_data` and `filename` (no upload required).
 - An `http(s)` URL sends `input_file` with `file_url`.
 - When `part.provider_metadata["xai"]["file_id"]` is set, the provider sends
   `input_file` with `file_id`.
 
-When you pass a PDF input (inline, by URL, or by `file_id`), the xAI API runs
-an internal document search that arrives in the stream as a provider-executed
-tool with `tool_name="document_search"`.
+When you pass a PDF input (inline, by URL, or by `file_id`), the xAI API may
+run an internal tool such as `pdf_search` or `pdf_browse`; it arrives in the
+stream as a provider-executed tool with its wire name as `tool_name`.
 
 ```python
 doc_part = ai.file_part(
@@ -369,7 +367,7 @@ edit_result = await ai.ops.generate_image(
 | Option | Description |
 | --- | --- |
 | `response_format` | `"b64_json"` (default) or `"url"` (downloaded automatically). |
-| `aspect_ratio` | Fallback when `ImageParams.aspect_ratio` is not set. |
+| `aspect_ratio` | Fallback when `ImageParams.aspect_ratio` is not set (prefer `ImageParams.aspect_ratio`). |
 | `resolution` | Output resolution (for example `"1k"`, `"1.5k"`, `"2k"`). |
 | `quality` | Output quality (for example `"low"`, `"medium"`, `"auto"`). |
 | `output_format` | Output image format. |
@@ -429,11 +427,13 @@ through to the API body unchanged):
 - `mode`: `"edit-video"`, `"extend-video"`, or `"reference-to-video"`.
 - `video_url`: Required for `"edit-video"` and `"extend-video"` (`https://` URL
   or `data:` video URI).
-- `reference_image_urls`: Sequence of 1 to 7 image URLs for reference-to-video.
+- `reference_image_urls`: Sequence of 1 to 7 image URLs for reference-to-video
+  (prefer `VideoPrompt.references` for normalized image/audio inputs).
 - `reference_voice_ids`: Sequence of up to 3 voice IDs for reference-to-video.
 - `keyframes`: Sequence of up to 4 mappings (`{"image_url": ..., "timestamp_seconds": ...}`).
-- `resolution`: `"480p"`, `"720p"`, or `"1080p"`. (`VideoParams.resolution` also
-  maps `"1920x1080"`, `"1280x720"`, `"854x480"`, and `"640x480"`.)
+- `resolution`: Native xAI label (`"480p"`, `"720p"`, or `"1080p"`). Use
+  `VideoParams.resolution` for standard `WxH` dimensions (`"1920x1080"`,
+  `"1280x720"`, `"854x480"`, `"640x480"`).
 - `storage_options`: Dict with required `filename`, optional `expires_after`
   (`1`–`2592000`), and optional `public_url` (`bool` or `{"expires_after": 3600..2592000}`).
 - `user`: End-user identifier (omitted on extensions).
@@ -509,9 +509,7 @@ API body unchanged):
   `audio_timestamps` in `result.provider_metadata["xai"]`.
 
 When xAI returns an `x-trace-id` header, it is saved in
-`result.provider_metadata["xai"]["trace_id"]`. For raw codecs (`"pcm"`,
-`"mulaw"`, `"alaw"`), when `sample_rate` is sent, it is also saved in
-`result.provider_metadata["xai"]["sample_rate"]`.
+`result.provider_metadata["xai"]["trace_id"]`.
 
 ## Speech transcription
 
@@ -550,12 +548,63 @@ The returned `Transcription` populates `text`, `segments` (from word timing),
 the raw `words` list is stored in `result.provider_metadata["xai"]["words"]`
 alongside `trace_id`.
 
-## Uploaded files
+## Errors
 
-This provider has no file upload API. Inline bytes, base64 data, and `http(s)`
-URLs work in `FilePart` without an upload. To send a file that you uploaded
-yourself with a plain HTTP call, pass its ID in
-`provider_metadata["xai"]["file_id"]`:
+The provider maps HTTP, transport, and SSE errors to the standard `ai.errors`
+hierarchy:
+
+| Condition | Python error |
+| --- | --- |
+| Missing `XAI_API_KEY` and no `Authorization` header | `ProviderNotConfiguredError` |
+| Wrong API key (xAI returns HTTP 400 starting with `"Incorrect API key"`) | `ProviderAuthenticationError` |
+| HTTP 401 | `ProviderAuthenticationError` |
+| HTTP 404 with a model ID | `ProviderModelNotFoundError` |
+| Other HTTP 4xx / 5xx status codes | Matching `ProviderStatusError` subclass with `http_context` and `retry_after` |
+| Transport timeout or video poll timeout | `ProviderTimeoutError` (video poll timeout has `is_retryable=False`) |
+| Other transport failure | `ProviderConnectionError` |
+| Malformed SSE JSON, invalid JSON body, or blocked media moderation | `ProviderResponseError` |
+| Stream `error` or `response.failed` event | Mapped `ProviderStatusError` subclass |
+
+`request_id` is read from `x-request-id` or `x-trace-id`. The provider parses
+all four xAI error body formats (`{"code", "error"}`, `{"error": "..."}`,
+`{"error": {"message", ...}}`, and plain-text 422 responses from `/tts` and
+`/videos/*`).
+
+## Not in the provider
+
+These xAI features do not fit the normalized framework primitives and are easy
+to call directly with `httpx2` using `Authorization: Bearer $XAI_API_KEY`:
+
+- **File upload** (`POST /files`, `DELETE /files/{id}`): inline bytes, base64,
+  and `http(s)` URLs work in `FilePart` without an upload; to reuse an uploaded
+  file, upload it directly (recipe below) and pass
+  `provider_metadata["xai"]["file_id"]`.
+- **List of voices** (`GET /tts/voices`): call
+  `GET https://api.x.ai/v1/tts/voices` directly for the voice IDs and metadata.
+- **Model details** (`GET /language-models`, `GET /image-generation-models`,
+  `GET /video-generation-models`): call
+  `GET https://api.x.ai/v1/language-models` directly for aliases, context
+  length, pricing, and supported reasoning efforts.
+- **Batch API** (`/batches`): call `POST` / `GET https://api.x.ai/v1/batches`
+  directly (`ai` has no batch primitive).
+- **Video delivery to an upload URL** (`output.upload_url`): call
+  `POST https://api.x.ai/v1/videos/generations` directly with
+  `{"output": {"upload_url": "https://..."}}` (the adapter returns videos as
+  files and rejects `output`).
+- **Realtime voice and streaming transcription**: not available (requires
+  WebSocket; `ai` has no realtime or streaming-transcription primitive and
+  `httpx2` has no WebSocket client).
+- **Direct Responses extras** (`GET/DELETE /responses/{id}`, token `logprobs`
+  output, `stream: false`, and unexposed wire tools such as `shell` or
+  `tool_search`): call `https://api.x.ai/v1/responses` directly.
+- **Omitted / unavailable APIs**: `view_image` and `view_x_video` tools are
+  rejected by xAI with HTTP 422 (use `enable_image_understanding` /
+  `enable_video_understanding` instead); xAI has no embeddings, rerank, or
+  decisions endpoints (`embed`, `rerank`, `decide` raise
+  `NotImplementedError`); Chat Completions was removed in `@ai-sdk/xai` 5.0 and
+  this provider targets the Responses API.
+
+### Example: upload a file directly
 
 ```python
 import os
@@ -583,46 +632,6 @@ async with httpx2.AsyncClient(base_url="https://api.x.ai/v1", headers=auth) as h
 
     await http.delete(f"/files/{file_id}")
 ```
-
-## Errors
-
-The provider maps HTTP, transport, and SSE errors to the standard `ai.errors`
-hierarchy:
-
-| Condition | Python error |
-| --- | --- |
-| Missing `XAI_API_KEY` and no `Authorization` header | `ProviderNotConfiguredError` |
-| Wrong API key (xAI returns HTTP 400 starting with `"Incorrect API key"`) | `ProviderAuthenticationError` |
-| HTTP 401 | `ProviderAuthenticationError` |
-| HTTP 404 with a model ID | `ProviderModelNotFoundError` |
-| Other HTTP 4xx / 5xx status codes | Matching `ProviderStatusError` subclass with `http_context` and `retry_after` |
-| Transport timeout or video poll timeout | `ProviderTimeoutError` (video poll timeout has `is_retryable=False`) |
-| Other transport failure | `ProviderConnectionError` |
-| Malformed SSE JSON, invalid JSON body, or blocked media moderation | `ProviderResponseError` |
-| Stream `error` or `response.failed` event | Mapped `ProviderStatusError` subclass |
-
-`request_id` is read from `x-request-id` or `x-trace-id`. The provider parses
-all four xAI error body formats (`{"code", "error"}`, `{"error": "..."}`,
-`{"error": {"message", ...}}`, and plain-text 422 responses from `/tts` and
-`/videos/*`).
-
-## Not supported
-
-- `view_image` and `view_x_video` tools: the live xAI API rejects both as tool
-  types (HTTP 422). Use `enable_image_understanding` on `web_search` or
-  `x_search`, and `enable_video_understanding` on `x_search`.
-- Realtime voice, realtime client secrets (`POST /realtime/client_secrets`),
-  and streaming WebSocket transcription: `ai-python` has no realtime or
-  streaming-transcription primitive, and `httpx2` has no WebSocket client.
-- Batch API: `ai-python` has no batch primitive.
-- Embeddings: xAI has no embedding model; `embed` keeps the base
-  `NotImplementedError`.
-- Static model capability catalog: becomes stale as xAI ships models; query
-  `GET /language-models` or rely on API validation.
-- Chat Completions: removed in `@ai-sdk/xai` 5.0; this provider targets the
-  xAI Responses API.
-- Video direct upload (`output.upload_url`): the adapter returns the video as a
-  file; for delivery to your own bucket, call the xAI API directly.
 
 ## API reference
 

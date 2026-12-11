@@ -27,7 +27,6 @@ _CODEC_MEDIA_TYPES: dict[str, str] = {
     "mulaw": "audio/mulaw",
     "alaw": "audio/alaw",
 }
-_RAW_CODECS: frozenset[str] = frozenset({"pcm", "mulaw", "alaw"})
 _TTS_OUTPUT_FORMAT_KEYS: frozenset[str] = frozenset({"sample_rate", "bit_rate"})
 
 _AUDIO_EXTENSIONS: dict[str, str] = {
@@ -163,8 +162,6 @@ async def generate_audio(
     trace_id = response.headers.get("x-trace-id")
     if trace_id:
         xai_metadata["trace_id"] = trace_id
-    if codec in _RAW_CODECS and "sample_rate" in output_format:
-        xai_metadata["sample_rate"] = output_format["sample_rate"]
 
     if options.get("with_timestamps") is True:
         try:

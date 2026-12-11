@@ -147,16 +147,22 @@ async with ai.stream(
             print(event.chunk, end="", flush=True)
 ```
 
-`tool_name` uses the factory name (`web_search`, `x_search`, `code_execution`,
-`file_search`, `image_generation`), or `mcp.<tool_name>` for remote MCP calls.
-When xAI invokes a sub-tool through
-`custom_tool_call` (`x_keyword_search`, `x_user_search`, `x_semantic_search`,
-`x_thread_fetch` for `x_search`; `web_search_with_snippets`, `browse_page` for
-`web_search`), `tool_name` maps back to the family name and the sub-tool name
-is recorded in `provider_metadata["xai"]["sub_tool_name"]`. When a PDF input
-triggers internal document search (`document_search`, `pdf_search`, or
-`pdf_browse`), it arrives as a provider-executed tool with
-`tool_name="document_search"`.
+`tool_name` uses the registered tool name (`web_search`, `x_search`,
+`code_execution`, `file_search`, `image_generation`, `mcp`); with more than one
+`mcp` tool, all MCP calls get the name of the first registered one (use
+`raw_item["server_label"]` to tell them apart). When xAI invokes a sub-tool
+through `custom_tool_call` (`x_keyword_search`, `x_user_search`,
+`x_semantic_search`, `x_thread_fetch` for `x_search`;
+`web_search_with_snippets`, `browse_page` for `web_search`), `tool_name` maps
+back to the family name and the wire sub-tool name stays reachable in
+`provider_metadata["xai"]["raw_item"]["name"]` on `BuiltinToolEnd.tool_call`
+and `BuiltinToolCallPart` (not on `BuiltinToolStart`); the same holds for
+remote tool names on `mcp_call`. When a PDF input triggers an unregistered
+internal tool (`pdf_search`, `pdf_browse`), it arrives as a provider-executed
+tool with its wire name as `tool_name`.
+
+For `web_search`, `BuiltinToolResult.result` has the shape
+`{"action": ..., "sources": [...]}` (with `sources` present when returned).
 
 Passing a provider tool whose `tool_config.id` does not start with `"xai."`
 raises `ValueError`.
