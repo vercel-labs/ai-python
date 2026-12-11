@@ -1,0 +1,24 @@
+{
+  "status_code": 200,
+  "headers": {
+    "content-type": "application/json",
+    "x-trace-id": "337441d0-ae0f-43f9-8d1d-c6d4c13366ba"
+  },
+  "body": {
+    "text": "Hello from xAI live probe, the secret number is 42.",
+    "language": "en",
+    "duration": 4.2,
+    "words": [
+      {"text": "Hello", "start": 0.121, "end": 0.322},
+      {"text": "from", "start": 0.462, "end": 0.603},
+      {"text": "xAI", "start": 0.804, "end": 1.246},
+      {"text": "live", "start": 1.326, "end": 1.608},
+      {"text": "probe,", "start": 1.668, "end": 2.07},
+      {"text": "the", "start": 2.411, "end": 2.492},
+      {"text": "secret", "start": 2.552, "end": 2.833},
+      {"text": "number", "start": 2.874, "end": 3.135},
+      {"text": "is", "start": 3.195, "end": 3.276},
+      {"text": "42.", "start": 3.356, "end": 3.939}
+    ]
+  }
+}

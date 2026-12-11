@@ -403,6 +403,42 @@ _TYPESAFE = [
     Case("typesafe", 404, E.ProviderModelNotFoundError, False, operation="decide"),
     Case("typesafe", httpx.Response(200, json={"model": "jev-1.13.0"}, headers={"Retry-After": "12"}), E.ProviderResponseError, False, operation="decide"),
 ]
+
+# xAI Responses
+_XAI_BODY = {"code": "invalid-argument", "error": "failed"}
+_XAI_READ = httpx.Response(200, headers={"Content-Type": "text/event-stream"}, stream=Body(b'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","item_id":"msg_1","delta":"Hi"}\n\n', httpx.ReadError))
+_XAI_TIMEOUT = httpx.Response(200, headers={"Content-Type": "text/event-stream"}, stream=Body(b'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","item_id":"msg_1","delta":"Hi"}\n\n', httpx.ReadTimeout))
+_XAI = [Case("xai", *row) for row in _HTTP] + [
+    Case("xai", 400, E.ProviderAuthenticationError, False, body={"code": "invalid-argument", "error": "Incorrect API key provided."}),
+    Case("xai", 404, E.ProviderNotFoundError, False, model_id=None),
+    Case("xai", httpx.Response(422, text="missing field `input`", headers={"Retry-After": "12"}), E.ProviderUnprocessableEntityError, False, context_status=422),
+    Case("xai", 503, E.ProviderServiceUnavailableError, True),
+    Case("xai", 504, E.ProviderDeadlineExceededError, True),
+    Case("xai", 529, E.ProviderOverloadedError, True),
+    Case("xai", 401, E.ProviderAuthenticationError, False, operation="generate"),
+    Case("xai", 429, E.ProviderRateLimitError, True, retry_after=1.5, headers={"retry-after-ms": "1500"}),
+    Case("xai", httpx.ConnectError, E.ProviderConnectionError, True, retry_after=None),
+    Case("xai", httpx.ReadTimeout, E.ProviderTimeoutError, True, retry_after=None),
+    Case("xai", _XAI_READ, E.ProviderConnectionError, True, retry_after=None, last_event="TextDelta"),
+    Case("xai", _XAI_TIMEOUT, E.ProviderTimeoutError, True, retry_after=None, last_event="TextDelta"),
+    Case("xai", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","code":"invalid_api_key","message":"failed"}\n\n'), E.ProviderAuthenticationError, False, retry_after=None, last_event="StreamStart"),
+    Case("xai", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","code":"permission_error","message":"failed"}\n\n'), E.ProviderPermissionDeniedError, False, retry_after=None, last_event="StreamStart"),
+    Case("xai", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","code":"rate_limit_exceeded","message":"failed"}\n\n'), E.ProviderRateLimitError, True, retry_after=None, last_event="StreamStart"),
+    Case("xai", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","code":"insufficient_quota","message":"failed"}\n\n'), E.ProviderRateLimitError, False, retry_after=None, last_event="StreamStart"),
+    Case("xai", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","code":"overloaded_error","message":"failed"}\n\n'), E.ProviderOverloadedError, True, retry_after=None, last_event="StreamStart"),
+    Case("xai", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","code":"timeout_error","message":"failed"}\n\n'), E.ProviderDeadlineExceededError, True, retry_after=None, last_event="StreamStart"),
+    Case("xai", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","code":"model_not_found","message":"failed"}\n\n'), E.ProviderModelNotFoundError, False, retry_after=None, last_event="StreamStart"),
+    Case("xai", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","code":"context_length_exceeded","message":"failed"}\n\n'), E.ProviderBadRequestError, False, retry_after=None, last_event="StreamStart"),
+    Case("xai", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","code":"server_error","message":"failed"}\n\n'), E.ProviderInternalServerError, True, retry_after=None, last_event="StreamStart"),
+    Case("xai", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: error\ndata: {"type":"error","code":"future_error","message":"failed"}\n\n'), E.ProviderInternalServerError, True, retry_after=None, last_event="StreamStart"),
+    Case("xai", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: response.failed\ndata: {"type":"response.failed","response":{"status":"failed","error":{"code":"invalid_request_error","message":"failed"}}}\n\n'), E.ProviderBadRequestError, False, retry_after=None, last_event="StreamStart"),
+    Case("xai", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: response.failed\ndata: {"type":"response.failed","response":{"status":"failed"}}\n\n'), E.ProviderInternalServerError, True, retry_after=None, last_event="StreamStart"),
+    Case("xai", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: response.completed\ndata: {"type":"response.completed","response":{"status":"failed"}}\n\n'), E.ProviderInternalServerError, True, retry_after=None, last_event="StreamStart"),
+    Case("xai", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","item_id":"msg_1","delta":"Hi"}\n\nevent: error\ndata: {"type":"error","message":"failed"}\n\n'), E.ProviderInternalServerError, True, retry_after=None, last_event="TextDelta"),
+    Case("xai", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","item_id":"msg_1","delta":"Hi"}\n\n'), E.ProviderIncompleteResponseError, True, retry_after=None, last_event="TextEnd"),
+    Case("xai", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b""), E.ProviderIncompleteResponseError, True, retry_after=None, last_event="StreamStart"),
+    Case("xai", httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=b"data: {bad json\n\n"), E.ProviderResponseError, False, retry_after=None, last_event="StreamStart"),
+]
 # fmt: on
 
 
@@ -416,6 +452,7 @@ _TYPESAFE = [
             (_ANTHROPIC, _ANTHROPIC_BODY),
             (_GATEWAY, _GATEWAY_BODY),
             (_TYPESAFE, _TYPESAFE_BODY),
+            (_XAI, _XAI_BODY),
         ]
         for case in cases
     ],
@@ -668,3 +705,131 @@ async def test_anthropic_wrong_params_type(
                 async for _ in stream:
                     pass
         assert type(caught.value) is TypeError
+
+
+async def test_xai_wrong_stream_params_type() -> None:
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda _: pytest.fail("no request expected")
+        )
+    ) as client:
+        provider = ai.get_provider("xai", api_key="k", client=client)
+        params: Any = {"temperature": 0}
+        with pytest.raises(
+            TypeError,
+            match=r"^xai stream params must be InferenceRequestParams$",
+        ) as caught:
+            async with ai.stream(
+                ai.Model(id="test-model", provider=provider),
+                [ai.user_message("Hi")],
+                params=params,
+            ) as stream:
+                async for _ in stream:
+                    pass
+        assert type(caught.value) is TypeError
+
+
+@pytest.mark.parametrize("operation", ["stream", "generate"])
+@pytest.mark.parametrize(
+    "config",
+    ["default", "http_client", "base_url", "env_base_url", "other_header"],
+)
+async def test_xai_missing_key(
+    operation: str, config: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    monkeypatch.delenv("XAI_BASE_URL", raising=False)
+    if config == "env_base_url":
+        monkeypatch.setenv("XAI_BASE_URL", "http://127.0.0.1:1234/v1")
+
+    async def no_send(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("missing credentials must fail before HTTP send")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", no_send)
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda _: pytest.fail("no request expected")
+        )
+    ) as client:
+        provider = ai.get_provider(
+            "xai",
+            base_url="http://127.0.0.1:1234/v1"
+            if config == "base_url"
+            else None,
+            client=client if config == "http_client" else None,
+            headers={"X-Org": "o"} if config == "other_header" else None,
+        )
+        model = ai.Model(id="test-model", provider=provider)
+        try:
+            with pytest.raises(E.ProviderNotConfiguredError) as caught:
+                if operation == "generate":
+                    await ai.generate(model, [ai.user_message("Hi")])
+                else:
+                    async with ai.stream(
+                        model, [ai.user_message("Hi")]
+                    ) as stream:
+                        async for _ in stream:
+                            pass
+        finally:
+            await provider.aclose()
+    assert caught.value.provider == "xai"
+    assert caught.value.is_retryable is False
+
+
+@pytest.mark.parametrize("operation", ["stream", "generate"])
+@pytest.mark.parametrize(
+    "custom",
+    ["headers", "lower_headers", "request_headers", "client_headers", "env"],
+)
+async def test_xai_custom_auth_without_key(
+    operation: str, custom: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    monkeypatch.delenv("XAI_BASE_URL", raising=False)
+    if custom == "env":
+        monkeypatch.setenv("XAI_API_KEY", "token")
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            401, json={"code": "unauthenticated", "error": "mock rejection"}
+        )
+
+    client_headers = (
+        {"Authorization": "Bearer token"} if custom == "client_headers" else {}
+    )
+    async with httpx.AsyncClient(
+        headers=client_headers,
+        transport=httpx.MockTransport(handler),
+    ) as client:
+        provider = ai.get_provider(
+            "xai",
+            client=client,
+            headers={
+                "authorization"
+                if custom == "lower_headers"
+                else "Authorization": "Bearer token"
+            }
+            if custom in {"headers", "lower_headers"}
+            else None,
+        )
+        model = ai.Model(id="test-model", provider=provider)
+        params = (
+            ai.InferenceRequestParams(
+                extra_headers={"Authorization": "Bearer token"}
+            )
+            if custom == "request_headers"
+            else None
+        )
+        with pytest.raises(E.ProviderAuthenticationError):
+            if operation == "generate":
+                await ai.generate(model, [ai.user_message("Hi")], params=params)
+            else:
+                async with ai.stream(
+                    model, [ai.user_message("Hi")], params=params
+                ) as stream:
+                    async for _ in stream:
+                        pass
+    assert len(requests) == 1
+    assert requests[0].headers["authorization"] == "Bearer token"

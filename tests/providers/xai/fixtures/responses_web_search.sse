@@ -1,0 +1,189 @@
+event: response.created
+data: {"sequence_number":0,"type":"response.created","response":{"created_at":1796884193,"completed_at":null,"id":"129bf73b-99b7-9d7b-a586-13d28845c41d","max_output_tokens":256,"model":"grok-4.20-0309-non-reasoning","object":"response","output":[],"parallel_tool_calls":true,"previous_response_id":null,"reasoning":{"effort":null,"summary":null},"temperature":0.7,"text":{"format":{"type":"text"}},"tool_choice":"auto","tools":[{"type":"web_search"}],"top_p":0.95,"usage":null,"user":null,"incomplete_details":null,"status":"in_progress","store":false,"metadata":{"system_fingerprint":"fp_ea6d9c906b"},"background":false,"service_tier":"default","truncation":"disabled","top_logprobs":0,"presence_penalty":0.0,"frequency_penalty":0.0,"prompt_cache_key":null,"max_tool_calls":null,"safety_identifier":null,"error":null,"instructions":null}}
+
+event: response.in_progress
+data: {"sequence_number":1,"type":"response.in_progress","response":{"created_at":1796884193,"completed_at":null,"id":"129bf73b-99b7-9d7b-a586-13d28845c41d","max_output_tokens":256,"model":"grok-4.20-0309-non-reasoning","object":"response","output":[],"parallel_tool_calls":true,"previous_response_id":null,"reasoning":{"effort":null,"summary":null},"temperature":0.7,"text":{"format":{"type":"text"}},"tool_choice":"auto","tools":[{"type":"web_search"}],"top_p":0.95,"usage":null,"user":null,"incomplete_details":null,"status":"in_progress","store":false,"metadata":{"system_fingerprint":"fp_ea6d9c906b"},"background":false,"service_tier":"default","truncation":"disabled","top_logprobs":0,"presence_penalty":0.0,"frequency_penalty":0.0,"prompt_cache_key":null,"max_tool_calls":null,"safety_identifier":null,"error":null,"instructions":null}}
+
+event: response.output_item.added
+data: {"sequence_number":2,"type":"response.output_item.added","item":{"id":"ws_129bf73b-99b7-9d7b-a586-13d28845c41d_call-e668eb17-de7a-4a14-9cd9-08375d46cfa4-0","type":"web_search_call","status":"in_progress","action":{"type":"search","query":"","sources":[]}},"output_index":0}
+
+event: response.web_search_call.in_progress
+data: {"sequence_number":3,"type":"response.web_search_call.in_progress","item_id":"ws_129bf73b-99b7-9d7b-a586-13d28845c41d_call-e668eb17-de7a-4a14-9cd9-08375d46cfa4-0","output_index":0}
+
+event: response.web_search_call.searching
+data: {"sequence_number":4,"type":"response.web_search_call.searching","item_id":"ws_129bf73b-99b7-9d7b-a586-13d28845c41d_call-e668eb17-de7a-4a14-9cd9-08375d46cfa4-0","output_index":0}
+
+event: response.web_search_call.completed
+data: {"sequence_number":5,"type":"response.web_search_call.completed","item_id":"ws_129bf73b-99b7-9d7b-a586-13d28845c41d_call-e668eb17-de7a-4a14-9cd9-08375d46cfa4-0","output_index":0}
+
+event: response.output_item.done
+data: {"sequence_number":6,"type":"response.output_item.done","item":{"id":"ws_129bf73b-99b7-9d7b-a586-13d28845c41d_call-e668eb17-de7a-4a14-9cd9-08375d46cfa4-0","type":"web_search_call","status":"completed","action":{"type":"search","query":"Python Software Foundation official website","sources":[{"type":"url","url":"https://python-software-foundation.gitbook.io/psf"},{"type":"url","url":"https://www.python.org/?adobe_mc=MCMID%253D14000893784186094640990814905405683999%257CMCORGID%253DA8833BC75245AF9E0A490D4D%252540AdobeOrg%257CTS%253D1764028801"},{"type":"url","url":"https://python-software-foundation.gitbook.io/psf/governance-trademarks-and-policies"},{"type":"url","url":"https://github.com/psf"},{"type":"url","url":"https://www.python.org/psf/about"}]}},"output_index":0}
+
+event: response.output_item.added
+data: {"sequence_number":7,"type":"response.output_item.added","item":{"id":"tco_129bf73b-99b7-9d7b-a586-13d28845c41d_call-e668eb17-de7a-4a14-9cd9-08375d46cfa4-0","summary":[],"type":"reasoning","status":"completed","encrypted_content":"tco_129bf73b-99b7-9d7b-a586-13d28845c41d_call-e668eb17-de7a-4a14-9cd9-08375d46cfa4-0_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"},"output_index":1}
+
+event: response.output_item.done
+data: {"sequence_number":8,"type":"response.output_item.done","item":{"id":"tco_129bf73b-99b7-9d7b-a586-13d28845c41d_call-e668eb17-de7a-4a14-9cd9-08375d46cfa4-0","summary":[],"type":"reasoning","status":"completed","encrypted_content":"tco_129bf73b-99b7-9d7b-a586-13d28845c41d_call-e668eb17-de7a-4a14-9cd9-08375d46cfa4-0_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"},"output_index":1}
+
+event: response.output_item.added
+data: {"sequence_number":9,"type":"response.output_item.added","item":{"content":[],"id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","role":"assistant","type":"message","status":"in_progress"},"output_index":2}
+
+event: response.content_part.added
+data: {"sequence_number":10,"type":"response.content_part.added","content_index":0,"item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"part":{"type":"output_text","text":"","logprobs":[],"annotations":[]}}
+
+event: response.output_text.delta
+data: {"sequence_number":11,"type":"response.output_text.delta","content_index":0,"delta":"The","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":12,"type":"response.output_text.delta","content_index":0,"delta":" Python","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":13,"type":"response.output_text.delta","content_index":0,"delta":" Software","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":14,"type":"response.output_text.delta","content_index":0,"delta":" Foundation","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":15,"type":"response.output_text.delta","content_index":0,"delta":" website","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":16,"type":"response.output_text.delta","content_index":0,"delta":" is","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":17,"type":"response.output_text.delta","content_index":0,"delta":" at","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":18,"type":"response.output_text.delta","content_index":0,"delta":" https","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":19,"type":"response.output_text.delta","content_index":0,"delta":"://","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":20,"type":"response.output_text.delta","content_index":0,"delta":"www","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":21,"type":"response.output_text.delta","content_index":0,"delta":".python","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":22,"type":"response.output_text.delta","content_index":0,"delta":".org","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":23,"type":"response.output_text.delta","content_index":0,"delta":"/ps","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":24,"type":"response.output_text.delta","content_index":0,"delta":"f","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":25,"type":"response.output_text.delta","content_index":0,"delta":".","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":26,"type":"response.output_text.delta","content_index":0,"delta":" One","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":27,"type":"response.output_text.delta","content_index":0,"delta":" fact","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":28,"type":"response.output_text.delta","content_index":0,"delta":" from","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":29,"type":"response.output_text.delta","content_index":0,"delta":" it","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":30,"type":"response.output_text.delta","content_index":0,"delta":" is","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":31,"type":"response.output_text.delta","content_index":0,"delta":" that","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":32,"type":"response.output_text.delta","content_index":0,"delta":" the","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":33,"type":"response.output_text.delta","content_index":0,"delta":" PSF","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":34,"type":"response.output_text.delta","content_index":0,"delta":" awarded","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":35,"type":"response.output_text.delta","content_index":0,"delta":" $","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":36,"type":"response.output_text.delta","content_index":0,"delta":"655","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":37,"type":"response.output_text.delta","content_index":0,"delta":",","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":38,"type":"response.output_text.delta","content_index":0,"delta":"000","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":39,"type":"response.output_text.delta","content_index":0,"delta":" USD","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":40,"type":"response.output_text.delta","content_index":0,"delta":" in","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":41,"type":"response.output_text.delta","content_index":0,"delta":" grants","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":42,"type":"response.output_text.delta","content_index":0,"delta":" to","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":43,"type":"response.output_text.delta","content_index":0,"delta":" ","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":44,"type":"response.output_text.delta","content_index":0,"delta":"257","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":45,"type":"response.output_text.delta","content_index":0,"delta":" groups","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":46,"type":"response.output_text.delta","content_index":0,"delta":" or","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":47,"type":"response.output_text.delta","content_index":0,"delta":" individuals","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":48,"type":"response.output_text.delta","content_index":0,"delta":" in","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":49,"type":"response.output_text.delta","content_index":0,"delta":" ","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":50,"type":"response.output_text.delta","content_index":0,"delta":"61","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":51,"type":"response.output_text.delta","content_index":0,"delta":" countries","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":52,"type":"response.output_text.delta","content_index":0,"delta":" in","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":53,"type":"response.output_text.delta","content_index":0,"delta":" ","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":54,"type":"response.output_text.delta","content_index":0,"delta":"202","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":55,"type":"response.output_text.delta","content_index":0,"delta":"4","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":56,"type":"response.output_text.delta","content_index":0,"delta":".","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":57,"type":"response.output_text.delta","content_index":0,"delta":"[[1]](https://www.python.org/psf/about)","item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"logprobs":[]}
+
+event: response.output_text.annotation.added
+data: {"sequence_number":58,"type":"response.output_text.annotation.added","annotation":{"type":"url_citation","url":"https://www.python.org/psf/about","start_index":190,"end_index":229,"title":"1"},"annotation_index":0,"content_index":0,"item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2}
+
+event: response.output_text.done
+data: {"sequence_number":59,"type":"response.output_text.done","content_index":0,"item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"text":"The Python Software Foundation website is at https://www.python.org/psf. One fact from it is that the PSF awarded $655,000 USD in grants to 257 groups or individuals in 61 countries in 2024.[[1]](https://www.python.org/psf/about)","logprobs":[]}
+
+event: response.content_part.done
+data: {"sequence_number":60,"type":"response.content_part.done","content_index":0,"item_id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","output_index":2,"part":{"type":"output_text","text":"The Python Software Foundation website is at https://www.python.org/psf. One fact from it is that the PSF awarded $655,000 USD in grants to 257 groups or individuals in 61 countries in 2024.[[1]](https://www.python.org/psf/about)","logprobs":[],"annotations":[{"type":"url_citation","url":"https://www.python.org/psf/about","start_index":190,"end_index":229,"title":"1"}]}}
+
+event: response.output_item.done
+data: {"sequence_number":61,"type":"response.output_item.done","item":{"content":[{"type":"output_text","text":"The Python Software Foundation website is at https://www.python.org/psf. One fact from it is that the PSF awarded $655,000 USD in grants to 257 groups or individuals in 61 countries in 2024.[[1]](https://www.python.org/psf/about)","logprobs":[],"annotations":[{"type":"url_citation","url":"https://www.python.org/psf/about","start_index":190,"end_index":229,"title":"1"}]}],"id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","role":"assistant","type":"message","status":"completed"},"output_index":2}
+
+event: response.completed
+data: {"sequence_number":62,"type":"response.completed","response":{"created_at":1796884193,"completed_at":1796884194,"id":"129bf73b-99b7-9d7b-a586-13d28845c41d","max_output_tokens":256,"model":"grok-4.20-0309-non-reasoning","object":"response","output":[{"id":"ws_129bf73b-99b7-9d7b-a586-13d28845c41d_call-e668eb17-de7a-4a14-9cd9-08375d46cfa4-0","type":"web_search_call","status":"completed","action":{"type":"search","query":"Python Software Foundation official website","sources":[{"type":"url","url":"https://github.com/psf"},{"type":"url","url":"https://python-software-foundation.gitbook.io/psf/governance-trademarks-and-policies"},{"type":"url","url":"https://python-software-foundation.gitbook.io/psf"},{"type":"url","url":"https://www.python.org/?adobe_mc=MCMID%253D14000893784186094640990814905405683999%257CMCORGID%253DA8833BC75245AF9E0A490D4D%252540AdobeOrg%257CTS%253D1764028801"},{"type":"url","url":"https://www.python.org/psf/about"}]}},{"id":"tco_129bf73b-99b7-9d7b-a586-13d28845c41d_call-e668eb17-de7a-4a14-9cd9-08375d46cfa4-0","summary":[],"type":"reasoning","status":"completed","encrypted_content":"tco_129bf73b-99b7-9d7b-a586-13d28845c41d_call-e668eb17-de7a-4a14-9cd9-08375d46cfa4-0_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"},{"content":[{"type":"output_text","text":"The Python Software Foundation website is at https://www.python.org/psf. One fact from it is that the PSF awarded $655,000 USD in grants to 257 groups or individuals in 61 countries in 2024.[[1]](https://www.python.org/psf/about)","logprobs":[],"annotations":[{"type":"url_citation","url":"https://www.python.org/psf/about","start_index":190,"end_index":229,"title":"1"}]}],"id":"msg_129bf73b-99b7-9d7b-a586-13d28845c41d","role":"assistant","type":"message","status":"completed"}],"parallel_tool_calls":true,"previous_response_id":null,"reasoning":{"effort":null,"summary":null},"temperature":0.7,"text":{"format":{"type":"text"}},"tool_choice":"auto","tools":[{"type":"web_search"}],"top_p":0.95,"usage":{"input_tokens":3681,"input_tokens_details":{"cached_tokens":128},"output_tokens":76,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":3757,"num_sources_used":0,"num_server_side_tools_used":1,"cost_in_usd_ticks":96568500,"server_side_tool_usage_details":{"web_search_calls":1,"x_search_calls":0,"x_posts_fetched":0,"x_users_fetched":0,"code_interpreter_calls":0,"file_search_calls":0,"mcp_calls":0,"document_search_calls":0,"image_generation_calls":0},"context_details":{"input_tokens":2794,"output_tokens":61}},"user":null,"incomplete_details":null,"status":"completed","store":false,"metadata":{"system_fingerprint":"fp_ea6d9c906b"},"background":false,"service_tier":"default","truncation":"disabled","top_logprobs":0,"presence_penalty":0.0,"frequency_penalty":0.0,"prompt_cache_key":null,"max_tool_calls":null,"safety_identifier":null,"error":null,"instructions":null}}
+

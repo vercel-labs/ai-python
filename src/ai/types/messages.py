@@ -95,6 +95,10 @@ class FilePart(pydantic.BaseModel):
       base-64 text.
     * **bytes** -- raw binary data (will be base-64 encoded when serialized
       to JSON for providers that need it).
+
+    ``provider_metadata`` holds provider-specific data in both directions;
+    an adapter writes its key on a part that it returns and reads its key
+    from a part in a request.
     """
 
     model_config = pydantic.ConfigDict(frozen=True)
