@@ -2,44 +2,39 @@
 
 from __future__ import annotations
 
+import ssl
 from typing import TYPE_CHECKING, Any, cast
 
-import httpx2 as httpx
-
 from ... import errors as ai_errors
+from .. import _transport_errors
 from . import _sdk
 
 if TYPE_CHECKING:
     import anthropic
+    import httpx2 as httpx
 
 
 def map_error(
-    exc: anthropic.AnthropicError | httpx.TransportError,
+    exc: anthropic.AnthropicError | httpx.TransportError | ssl.SSLError,
     *,
     provider: str | None = None,
     model_id: str | None = None,
 ) -> ai_errors.ProviderAPIError:
     """Map an Anthropic SDK exception to the public provider hierarchy."""
     anthropic_sdk = _sdk.import_sdk(provider=provider or "anthropic")
-    if isinstance(exc, anthropic_sdk.APITimeoutError) or isinstance(
-        exc, httpx.TimeoutException
-    ):
+    default = (
+        ai_errors.ProviderTimeoutError
+        if isinstance(exc, anthropic_sdk.APITimeoutError)
+        else ai_errors.ProviderConnectionError
+        if isinstance(exc, anthropic_sdk.APIConnectionError)
+        else None
+    )
+    transport_class = _transport_errors.transport_error_class(
+        exc, default=default
+    )
+    if transport_class is not None:
         return _provider_error(
-            ai_errors.ProviderTimeoutError,
-            exc,
-            provider=provider,
-            model_id=model_id,
-            is_retryable=True,
-        )
-    if isinstance(exc, anthropic_sdk.APIConnectionError) or isinstance(
-        exc, httpx.TransportError
-    ):
-        return _provider_error(
-            ai_errors.ProviderConnectionError,
-            exc,
-            provider=provider,
-            model_id=model_id,
-            is_retryable=True,
+            transport_class, exc, provider=provider, model_id=model_id
         )
     if isinstance(exc, anthropic_sdk.APIResponseValidationError):
         return _provider_error(
@@ -111,7 +106,7 @@ def _map_status_error(
 
 def _provider_error(
     cls: type[ai_errors.ProviderAPIError],
-    exc: anthropic.AnthropicError | httpx.TransportError,
+    exc: anthropic.AnthropicError | httpx.TransportError | ssl.SSLError,
     *,
     provider: str | None,
     model_id: str | None,
@@ -149,7 +144,7 @@ def _provider_error(
 
 
 def _http_context(
-    exc: anthropic.AnthropicError | httpx.TransportError,
+    exc: anthropic.AnthropicError | httpx.TransportError | ssl.SSLError,
 ) -> ai_errors.HTTPErrorContext | None:
     status_code = getattr(exc, "status_code", None)
     if not isinstance(status_code, int) or status_code < 400:
@@ -178,7 +173,9 @@ def _body_value(body: object | None, key: str) -> str | None:
     return None
 
 
-def _message(exc: anthropic.AnthropicError | httpx.TransportError) -> str:
+def _message(
+    exc: anthropic.AnthropicError | httpx.TransportError | ssl.SSLError,
+) -> str:
     message: Any = getattr(exc, "message", None)
     if isinstance(message, str) and message:
         return message

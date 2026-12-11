@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import dataclasses
+import ssl
 from collections.abc import AsyncIterator
 from typing import Any, cast
 
@@ -14,6 +15,7 @@ import ai
 from ai import errors
 from ai.ops import experimental as decisions
 from ai.providers import openai, typesafe
+from ai.providers.ai_gateway import GatewayV3Protocol, GatewayV4Protocol
 
 E = errors
 
@@ -668,3 +670,98 @@ async def test_anthropic_wrong_params_type(
                 async for _ in stream:
                     pass
         assert type(caught.value) is TypeError
+
+
+@pytest.mark.parametrize(
+    ("provider_name", "protocol", "frame"),
+    [
+        ("vercel", GatewayV3Protocol(), _GATEWAY_TEXT),
+        ("vercel", GatewayV4Protocol(), _GATEWAY_TEXT),
+        (
+            "openai",
+            openai.OpenAIChatCompletionsProtocol(),
+            b'data: {"id":"chat_1","object":"chat.completion.chunk","created":0,"model":"test-model","choices":[{"index":0,"delta":{"content":"Hi"}}]}\n\n',
+        ),
+        (
+            "openai",
+            None,
+            b'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"Hi","item_id":"msg_1","output_index":0,"content_index":0,"sequence_number":1}\n\n',
+        ),
+        (
+            "anthropic",
+            None,
+            b'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"test-model","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":0}}}\n\nevent: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\nevent: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}\n\n',
+        ),
+    ],
+    ids=["gateway-v3", "gateway-v4", "chat", "responses", "anthropic"],
+)
+@pytest.mark.parametrize(
+    ("failure", "expected", "retryable"),
+    [
+        ("SSLV3_ALERT_BAD_RECORD_MAC", E.ProviderConnectionError, True),
+        (ssl.SSLEOFError, E.ProviderConnectionError, True),
+        (httpx.ReadError, E.ProviderConnectionError, True),
+        (httpx.RemoteProtocolError, E.ProviderConnectionError, True),
+        (httpx.ReadTimeout, E.ProviderTimeoutError, True),
+        (ssl.SSLCertVerificationError, E.ProviderResponseError, False),
+        ("cert-cause", E.ProviderResponseError, False),
+        ("cert-context", E.ProviderResponseError, False),
+        ("WRONG_VERSION_NUMBER", E.ProviderResponseError, False),
+        (httpx.LocalProtocolError, E.ProviderResponseError, False),
+        (httpx.SSEError, E.ProviderResponseError, False),
+    ],
+)
+async def test_midstream_transport_error(
+    provider_name: str,
+    protocol: ai.ProviderProtocol[Any] | None,
+    frame: bytes,
+    failure: str | type[Exception],
+    expected: type[E.ProviderAPIError],
+    retryable: bool,
+) -> None:
+    if failure in ("cert-cause", "cert-context"):
+        original: Exception = httpx.ConnectError("TLS connection failed")
+        cert = ssl.SSLCertVerificationError("invalid certificate")
+        if failure == "cert-cause":
+            original.__cause__ = cert
+        else:
+            original.__context__ = cert
+    elif isinstance(failure, str):
+        tls = ssl.SSLError(ssl.SSL_ERROR_SSL, f"[SSL: {failure}] TLS failure")
+        tls.reason = failure
+        original = tls
+    else:
+        original = failure("interrupted stream")
+
+    class InterruptedBody(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield frame
+            raise original
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                200,
+                headers={"Content-Type": "text/event-stream"},
+                stream=InterruptedBody(),
+            )
+        )
+    ) as client:
+        provider = ai.get_provider(provider_name, api_key="k", client=client)
+        model = ai.Model(id="test-model", provider=provider)
+        if protocol is not None:
+            model = model.with_protocol(protocol)
+        saw_text = False
+        with pytest.raises(expected) as caught:
+            async with ai.stream(model, [ai.user_message("Hi")]) as stream:
+                async for event in stream:
+                    if isinstance(event, ai.types.events.TextDelta):
+                        saw_text = True
+
+    assert saw_text
+    assert type(caught.value) is expected
+    assert caught.value.is_retryable is retryable
+    cause = caught.value.__cause__
+    while cause is not None and cause is not original:
+        cause = cause.__cause__
+    assert cause is original

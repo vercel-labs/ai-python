@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import ssl
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
@@ -153,7 +154,7 @@ class GatewayClient:
             )
         except httpx.TimeoutException as exc:
             raise errors.GatewayTimeoutError() from exc
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, ssl.SSLError) as exc:
             raise errors.GatewayResponseError(
                 message=f"Gateway request failed: {exc}",
             ) from exc
@@ -178,7 +179,7 @@ class GatewayClient:
             )
         except httpx.TimeoutException as exc:
             raise errors.GatewayTimeoutError() from exc
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, ssl.SSLError) as exc:
             raise errors.GatewayResponseError(
                 message=f"Gateway request failed: {exc}",
             ) from exc
@@ -270,7 +271,7 @@ class GatewayClient:
                 yield response
         except httpx.TimeoutException as exc:
             raise errors.GatewayTimeoutError() from exc
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, ssl.SSLError) as exc:
             raise errors.GatewayResponseError(
                 message=f"Gateway request failed: {exc}",
             ) from exc

@@ -554,7 +554,8 @@ async def stream(
         response_error = gateway_client.errors.GatewayResponseError(
             message=f"Unexpected error during streaming: {exc}",
         )
-        raise errors.map_error(response_error) from exc
+        response_error.__cause__ = exc
+        raise errors.map_error(response_error) from response_error
 
 
 # ---------------------------------------------------------------------------

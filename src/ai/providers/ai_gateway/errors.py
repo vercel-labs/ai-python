@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import httpx2 as httpx
-
 from ... import errors as ai_errors
+from .. import _transport_errors
 from .client import errors as client_errors
 
 
@@ -21,14 +20,17 @@ def map_error(exc: client_errors.GatewayError) -> ai_errors.ProviderAPIError:
         else None
     )
     cls: type[ai_errors.ProviderAPIError]
-    if isinstance(exc, client_errors.GatewayTimeoutError) or isinstance(
-        exc.__cause__, httpx.TimeoutException
-    ):
+    transport_class = (
+        _transport_errors.transport_error_class(exc.__cause__)
+        if isinstance(exc, client_errors.GatewayResponseError)
+        and response is None
+        and exc.__cause__ is not None
+        else None
+    )
+    if isinstance(exc, client_errors.GatewayTimeoutError):
         cls = ai_errors.ProviderTimeoutError
-    elif isinstance(exc.__cause__, httpx.TransportError) and not isinstance(
-        exc.__cause__, httpx.SSEError
-    ):
-        cls = ai_errors.ProviderConnectionError
+    elif transport_class is not None:
+        cls = transport_class
     elif isinstance(exc, client_errors.GatewayAuthenticationError):
         cls = ai_errors.ProviderAuthenticationError
     elif isinstance(exc, client_errors.GatewayInvalidRequestError):

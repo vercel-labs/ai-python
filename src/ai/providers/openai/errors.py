@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from ... import errors as ai_errors
+from .. import _transport_errors
 from . import _sdk
 
 if TYPE_CHECKING:
@@ -19,20 +20,17 @@ def map_error(
 ) -> ai_errors.ProviderAPIError:
     """Map an OpenAI SDK exception to the public provider hierarchy."""
     openai_sdk = _sdk.import_sdk(provider=provider or "openai")
-    if isinstance(exc, openai_sdk.APITimeoutError):
-        return _provider_error(
-            ai_errors.ProviderTimeoutError,
-            exc,
-            provider=provider,
-            model_id=model_id,
-        )
     if isinstance(exc, openai_sdk.APIConnectionError):
-        return _provider_error(
-            ai_errors.ProviderConnectionError,
+        cls = _transport_errors.transport_error_class(
             exc,
-            provider=provider,
-            model_id=model_id,
+            default=(
+                ai_errors.ProviderTimeoutError
+                if isinstance(exc, openai_sdk.APITimeoutError)
+                else ai_errors.ProviderConnectionError
+            ),
         )
+        assert cls is not None
+        return _provider_error(cls, exc, provider=provider, model_id=model_id)
     if isinstance(exc, openai_sdk.APIResponseValidationError):
         return _provider_error(
             ai_errors.ProviderResponseError,
@@ -42,7 +40,6 @@ def map_error(
         )
     if isinstance(exc, openai_sdk.APIError):
         status = getattr(exc, "status_code", None)
-        cls: type[ai_errors.ProviderAPIError]
         match exc.code:
             case "rate_limit_exceeded":
                 cls = ai_errors.ProviderRateLimitError

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import ssl
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import httpx2 as httpx
@@ -927,7 +928,11 @@ async def stream(
         raise ai_errors.ProviderResponseError(
             str(exc), provider=provider
         ) from exc
-    except (anthropic_sdk.AnthropicError, httpx.TransportError) as exc:
+    except (
+        anthropic_sdk.AnthropicError,
+        httpx.TransportError,
+        ssl.SSLError,
+    ) as exc:
         raise errors.map_error(
             exc,
             provider=provider,
