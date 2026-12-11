@@ -11,7 +11,7 @@ import anyio
 import pydantic
 import pytest
 
-from ai.contrib.sandbox import runner as runner_
+from ai.remote import _runner as runner_
 
 # Runner-side state, read back with ``w.run``.
 _produced = [0]

@@ -1,7 +1,7 @@
 """Run functions in another Python process.
 
-``python -m ai.contrib.sandbox.runner`` runs a runner, and ``Runner``
-talks to one, started by ``local_runner`` or ``ai.contrib.sandbox.vercel``.
+``python -m ai.remote._runner`` runs a runner, and ``Runner``
+talks to one, started by ``local_runner`` or ``ai.remote.vercel``.
 
 The runner reads requests from stdin and writes replies to stdout. Each request
 is a pickled ``(request_id, command)`` pair, with the command pickled
@@ -84,7 +84,7 @@ import anyio.abc
 import pydantic_core
 from anyio.streams.buffered import BufferedByteReceiveStream
 
-from .util import protected
+from ._util import protected
 
 if TYPE_CHECKING:
     from anyio.abc import ByteReceiveStream, ByteSendStream
@@ -848,7 +848,7 @@ def local_runner(
 
 
 # This module's name even when it runs as ``__main__``.
-_MODULE = "ai.contrib.sandbox.runner"
+_MODULE = "ai.remote._runner"
 
 if __name__ == "__main__":
     main()
