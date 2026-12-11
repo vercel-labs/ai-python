@@ -246,20 +246,44 @@ while data := sys.stdin.buffer.read1({_BASE64_CHUNK}):
 """
 
 
-def _uv_args() -> list[str]:
+def _project_path(
+    target_dir: str, cwd: str, base_dir: str | None = None
+) -> str:
+    if posixpath.isabs(target_dir):
+        return target_dir
+    if not posixpath.isabs(cwd):
+        return posixpath.relpath(target_dir, cwd)
+    if base_dir is not None and posixpath.isabs(base_dir):
+        return posixpath.normpath(posixpath.join(base_dir, target_dir))
+    raise ValueError(
+        "target_dir must be absolute when cwd is absolute "
+        "and box.cwd is unknown"
+    )
+
+
+def _uv_args(*, project_dir: str | None = None, sync: bool = True) -> list[str]:
     worker = ["python", "-m", _protocol.WORKER_MODULE]
-    return ["uv", "run", "--python", _python_version(), *worker]
+    args = ["uv", "run"]
+    if project_dir is not None:
+        args.extend(["--project", project_dir])
+    if not sync:
+        args.extend(["--no-sync", "--offline"])
+    return [*args, "--python", _python_version(), *worker]
 
 
 def _python_version() -> str:
     return f"{sys.version_info.major}.{sys.version_info.minor}"
 
 
-def _worker_script() -> str:
-    worker = shlex.join(_uv_args())
+def _worker_script(*, project_dir: str | None = None, sync: bool = True) -> str:
+    worker = shlex.join(_uv_args(project_dir=project_dir, sync=sync))
+    encoder_args = ["uv", "run", "--no-project"]
+    if not sync:
+        encoder_args.append("--offline")
     encoder = shlex.join(
         [
-            *["uv", "run", "--no-project", "--python", _python_version()],
+            *encoder_args,
+            *["--python", _python_version()],
             *["python", "-c", _BASE64_ENCODER],
         ]
     )
@@ -307,10 +331,12 @@ class VercelSandboxRunner(_runner.Runner):
     """A runner backed by a worker in a Vercel sandbox, run with ``uv run``.
 
     ``src_dir`` is a uv project that depends on ``ai`` and is copied to the
-    sandbox with :func:`sync_workspace`.  ``main_path`` is a local path
-    inside it, loaded as ``__main__`` in the worker so that functions
-    defined there can be sent; it defaults to the local ``__main__``, when
-    that's inside ``src_dir``.
+    sandbox with :func:`sync_workspace` when ``sync`` is true (default).
+    ``main_path`` is a local path inside it, loaded as ``__main__`` in the
+    worker so that functions defined there can be sent; it defaults to the
+    local ``__main__``, when that's inside ``src_dir``.  Set ``sync=False``
+    to attach without re-uploading, and ``cwd`` to run the worker in a
+    directory separate from ``target_dir``.
     """
 
     def __init__(
@@ -320,18 +346,29 @@ class VercelSandboxRunner(_runner.Runner):
         *,
         src_dir: StrPath = ".",
         target_dir: str = "workspace",
+        cwd: str | None = None,
+        sync: bool = True,
         env: dict[str, str] | None = None,
         max_reply_bytes: int = _runner.DEFAULT_MAX_REPLY_BYTES,
         max_buffered_bytes: int = _runner.DEFAULT_MAX_BUFFERED_BYTES,
     ) -> None:
+        project_dir = (
+            None if cwd is None else _project_path(target_dir, cwd, box.cwd)
+        )
+        remote_main = _remote_main(main_path, src_dir)
+        if remote_main is not None and project_dir is not None:
+            remote_main = posixpath.join(project_dir, remote_main)
         super().__init__(
-            _remote_main(main_path, src_dir),
+            remote_main,
             max_reply_bytes=max_reply_bytes,
             max_buffered_bytes=max_buffered_bytes,
         )
         self._box = box
         self._src_dir = src_dir
         self._target_dir = target_dir
+        self._cwd = cwd
+        self._sync = sync
+        self._project_dir = project_dir
         self._env = env
         self._cmd: Command | None = None
         self._stderr = bytearray()
@@ -341,14 +378,20 @@ class VercelSandboxRunner(_runner.Runner):
     async def connect(
         self,
     ) -> AsyncIterator[tuple[ByteSendStream, ByteReceiveStream]]:
-        """Sync workspace, start the worker in the sandbox, stop on exit."""
-        sync_env = await sync_workspace(
-            self._box, self._src_dir, self._target_dir
+        """Sync workspace (if enabled), start the worker, stop on exit."""
+        work_dir = self._target_dir if self._cwd is None else self._cwd
+        sync_env = (
+            await sync_workspace(self._box, self._src_dir, self._target_dir)
+            if self._sync
+            else {}
         )
         cmd = await self._box.create_command(
             "bash",
-            ["-c", _worker_script()],
-            cwd=self._target_dir,
+            [
+                "-c",
+                _worker_script(project_dir=self._project_dir, sync=self._sync),
+            ],
+            cwd=work_dir,
             env={**sync_env, **(self._env or {})},
             stdin=subprocess.PIPE,
         )
