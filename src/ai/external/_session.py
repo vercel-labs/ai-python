@@ -43,6 +43,10 @@ NEW_MESSAGE = "No result: a new user message came before the result."
 INTERRUPTED = "No result: the turn was interrupted."
 CLOSED = "No result: the external harness closed."
 NOT_OPEN = "the external harness is not open: use `async with harness`"
+REMOTE_ACTIVE = (
+    "cannot control an external harness session from the host "
+    "while it is running in a RemoteAgent"
+)
 
 
 # The sessions that are open in this process. Two external harnesses on one
@@ -131,6 +135,7 @@ class Session:
         self.messages = list(messages or [])
         # Open: the CLI stays alive between turns, and `send()` works.
         self._open = False
+        self._remote: Any = None
         self._run: _CliRun | None = None
         # What `events()` did not give yet.
         self._pending_events: collections.deque[Any] = collections.deque()
@@ -165,6 +170,8 @@ class Session:
         new one, seeded with `messages` (lossy). Started already: nothing
         happens. After the CLI stopped, start it again.
         """
+        if self._remote:
+            raise errors.ExternalHarnessError(REMOTE_ACTIVE)
         if not self._open:
             raise errors.ExternalHarnessError(NOT_OPEN)
         await self._start()
@@ -192,6 +199,9 @@ class Session:
             raise ValueError(
                 f"send() takes a user or tool message, not {message.role!r}"
             )
+        if self._remote is not None:
+            await self._remote.send(message)
+            return
         if not self._open:
             raise errors.ExternalHarnessError(NOT_OPEN)
         await self._send(message)
@@ -241,6 +251,8 @@ class Session:
         If nobody reads during a whole turn, the events before the latest
         turn are dropped. The messages stay in `messages`.
         """
+        if self._remote:
+            raise errors.ExternalHarnessError(REMOTE_ACTIVE)
         if not self._open and not self._pending_events:
             raise errors.ExternalHarnessError(NOT_OPEN)
         while True:
@@ -262,6 +274,9 @@ class Session:
         `INTERRUPT_TIMEOUT` seconds, stop the CLI; the next `send()` or model
         call starts it again. No turn: nothing happens.
         """
+        if self._remote is not None:
+            await self._remote.interrupt()
+            return
         run = self._run
         if run is None or run.stopped is not None:
             return
@@ -465,6 +480,9 @@ class _CliRun:
         # Turn errors, by the id of the assistant message they ended.
         # `stream()` raises them; `events()` gives only the message.
         self.failures: dict[str, BaseException] = {}
+        # Assistant messages ended by a mid-turn steer split: the CLI turn
+        # continues after them, so `stream()` keeps reading.
+        self.steer_splits: set[str] = set()
 
         # The open assistant message.
         self.hydrator: events_.MessageHydrator | None = None
@@ -718,7 +736,7 @@ class _CliRun:
                 pass
         self._emit(event)
         if self.inputs and not self.open:
-            await self._end_message("other")
+            await self._end_message("other", steer_split=True)
 
     async def _handle_accepted(self, message: messages_.Message) -> None:
         self.idle.clear()
@@ -729,7 +747,7 @@ class _CliRun:
         # and a new assistant message starts.
         self.inputs.append(message)
         if not self.open:
-            await self._end_message("other")
+            await self._end_message("other", steer_split=True)
 
     async def _handle_tool_call(self, call: _Call) -> None:
         if self.hydrator is None:
@@ -850,6 +868,7 @@ class _CliRun:
         *,
         usage: usage_.Usage | None = None,
         interrupted: bool = False,
+        steer_split: bool = False,
         error: BaseException | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> None:
@@ -857,6 +876,8 @@ class _CliRun:
             await self._begin_message()
         assert self.hydrator is not None
         self.close_at = None
+        if steer_split:
+            self.steer_splits.add(self.message_id)
         metadata = dict(metadata or {})
         if error is not None:
             metadata[METADATA_KEY] = {"error": str(error)}
