@@ -322,10 +322,12 @@ class VercelSandboxRunner(_runner.Runner):
         target_dir: str = "workspace",
         env: dict[str, str] | None = None,
         max_reply_bytes: int = _runner.DEFAULT_MAX_REPLY_BYTES,
+        max_buffered_bytes: int = _runner.DEFAULT_MAX_BUFFERED_BYTES,
     ) -> None:
         super().__init__(
             _remote_main(main_path, src_dir),
             max_reply_bytes=max_reply_bytes,
+            max_buffered_bytes=max_buffered_bytes,
         )
         self._box = box
         self._src_dir = src_dir

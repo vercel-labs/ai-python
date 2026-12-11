@@ -29,10 +29,15 @@ class LocalRunner(_runner.Runner):
         *,
         python: str = sys.executable,
         max_reply_bytes: int = _runner.DEFAULT_MAX_REPLY_BYTES,
+        max_buffered_bytes: int = _runner.DEFAULT_MAX_BUFFERED_BYTES,
     ) -> None:
         if main_path is None:
             main_path = getattr(sys.modules["__main__"], "__file__", None)
-        super().__init__(main_path, max_reply_bytes=max_reply_bytes)
+        super().__init__(
+            main_path,
+            max_reply_bytes=max_reply_bytes,
+            max_buffered_bytes=max_buffered_bytes,
+        )
         self._python = python
         self._proc: Process | None = None
 
