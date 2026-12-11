@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from ... import ops, types
 from ...models import core
 from ...types import usage as usage_
-from .. import base
+from .. import _transport_errors, base
 from . import _sdk, errors
 
 if TYPE_CHECKING:
@@ -108,7 +108,9 @@ class TypeSafeSystemOneProtocol(base.ProviderProtocol[TypeSafeClient]):
                 ),
                 extra_body=options,
             )
-        except typesafe.TypeSafeError as exc:
+        except _transport_errors.transport_exceptions(
+            typesafe.TypeSafeError
+        ) as exc:
             raise errors.map_error(
                 exc, provider=provider, model_id=model.id
             ) from exc

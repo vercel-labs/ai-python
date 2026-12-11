@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 
 import httpx2 as httpx
 
+from ... import _transport_errors
 from . import errors
 
 if TYPE_CHECKING:
@@ -153,7 +154,7 @@ class GatewayClient:
             )
         except httpx.TimeoutException as exc:
             raise errors.GatewayTimeoutError() from exc
-        except httpx.HTTPError as exc:
+        except _transport_errors.transport_exceptions(httpx.HTTPError) as exc:
             raise errors.GatewayResponseError(
                 message=f"Gateway request failed: {exc}",
             ) from exc
@@ -178,7 +179,7 @@ class GatewayClient:
             )
         except httpx.TimeoutException as exc:
             raise errors.GatewayTimeoutError() from exc
-        except httpx.HTTPError as exc:
+        except _transport_errors.transport_exceptions(httpx.HTTPError) as exc:
             raise errors.GatewayResponseError(
                 message=f"Gateway request failed: {exc}",
             ) from exc
@@ -270,7 +271,7 @@ class GatewayClient:
                 yield response
         except httpx.TimeoutException as exc:
             raise errors.GatewayTimeoutError() from exc
-        except httpx.HTTPError as exc:
+        except _transport_errors.transport_exceptions(httpx.HTTPError) as exc:
             raise errors.GatewayResponseError(
                 message=f"Gateway request failed: {exc}",
             ) from exc

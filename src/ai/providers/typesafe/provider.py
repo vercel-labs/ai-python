@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 import pydantic
 
 from ... import errors as ai_errors
-from .. import base
+from .. import _transport_errors, base
 from . import _sdk, errors
 from . import protocol as protocol_module
 
@@ -117,7 +117,9 @@ class TypeSafeProvider(base.Provider[TypeSafeClient]):
         typesafe = _sdk.import_sdk(provider=self.name)
         try:
             response = await self.client.models.list()
-        except typesafe.TypeSafeError as exc:
+        except _transport_errors.transport_exceptions(
+            typesafe.TypeSafeError
+        ) as exc:
             raise errors.map_error(exc, provider=self.name) from exc
         return sorted(model.name for model in response.models)
 

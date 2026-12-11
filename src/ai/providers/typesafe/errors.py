@@ -2,17 +2,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from ... import errors as ai_errors
+from .. import _transport_errors
 from . import _sdk
-
-if TYPE_CHECKING:
-    import typesafe_sdk
 
 
 def map_error(
-    exc: typesafe_sdk.TypeSafeError,
+    exc: Exception,
     *,
     provider: str | None = None,
     model_id: str | None = None,
@@ -21,15 +17,17 @@ def map_error(
     typesafe = _sdk.import_sdk(provider=provider or "typesafe")
     message = str(exc)
 
-    # Failures without an HTTP response.
-    if isinstance(exc, typesafe.TypeSafeAPITimeoutError):
-        return ai_errors.ProviderTimeoutError(
-            message, provider=provider, is_retryable=True
-        )
-    if isinstance(exc, typesafe.TypeSafeAPIConnectionError):
-        return ai_errors.ProviderConnectionError(
-            message, provider=provider, is_retryable=True
-        )
+    default = (
+        ai_errors.ProviderTimeoutError
+        if isinstance(exc, typesafe.TypeSafeAPITimeoutError)
+        else ai_errors.ProviderConnectionError
+        if isinstance(exc, typesafe.TypeSafeAPIConnectionError)
+        else None
+    )
+    transport = _transport_errors.classify_transport_error(exc, default=default)
+    if transport is not None:
+        cls, is_retryable = transport
+        return cls(message, provider=provider, is_retryable=is_retryable)
     if not isinstance(exc, typesafe.TypeSafeAPIError):
         # Client-side SDK failures, such as an invalid request body.
         return ai_errors.ProviderAPIError(message, provider=provider)

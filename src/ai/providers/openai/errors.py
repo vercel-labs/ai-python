@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from ... import errors as ai_errors
+from .. import _transport_errors
 from . import _sdk
 
 if TYPE_CHECKING:
@@ -19,19 +20,23 @@ def map_error(
 ) -> ai_errors.ProviderAPIError:
     """Map an OpenAI SDK exception to the public provider hierarchy."""
     openai_sdk = _sdk.import_sdk(provider=provider or "openai")
-    if isinstance(exc, openai_sdk.APITimeoutError):
-        return _provider_error(
-            ai_errors.ProviderTimeoutError,
-            exc,
-            provider=provider,
-            model_id=model_id,
-        )
     if isinstance(exc, openai_sdk.APIConnectionError):
+        transport = _transport_errors.classify_transport_error(
+            exc,
+            default=(
+                ai_errors.ProviderTimeoutError
+                if isinstance(exc, openai_sdk.APITimeoutError)
+                else ai_errors.ProviderConnectionError
+            ),
+        )
+        assert transport is not None
+        cls, is_retryable = transport
         return _provider_error(
-            ai_errors.ProviderConnectionError,
+            cls,
             exc,
             provider=provider,
             model_id=model_id,
+            is_retryable=is_retryable,
         )
     if isinstance(exc, openai_sdk.APIResponseValidationError):
         return _provider_error(
@@ -42,7 +47,6 @@ def map_error(
         )
     if isinstance(exc, openai_sdk.APIError):
         status = getattr(exc, "status_code", None)
-        cls: type[ai_errors.ProviderAPIError]
         match exc.code:
             case "rate_limit_exceeded":
                 cls = ai_errors.ProviderRateLimitError
@@ -73,6 +77,7 @@ def _provider_error(
     *,
     provider: str | None,
     model_id: str | None,
+    is_retryable: bool | None = None,
 ) -> ai_errors.ProviderAPIError:
     body = getattr(exc, "body", None)
     if issubclass(cls, ai_errors.ProviderModelNotFoundError):
@@ -90,6 +95,7 @@ def _provider_error(
             code=getattr(exc, "code", None),
             param=getattr(exc, "param", None),
             error_type=getattr(exc, "type", None),
+            is_retryable=is_retryable,
         )
     return cls(
         _message(exc),
@@ -100,6 +106,7 @@ def _provider_error(
         code=getattr(exc, "code", None),
         param=getattr(exc, "param", None),
         error_type=getattr(exc, "type", None),
+        is_retryable=is_retryable,
     )
 
 

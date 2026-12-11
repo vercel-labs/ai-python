@@ -1,12 +1,16 @@
-"""Provider error contract through real SDKs and mock HTTP transports."""
+"""Provider error contract through real SDKs and HTTP transports."""
 # ruff: noqa: E501
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
+import ssl
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any, cast
 
+import anyio
 import httpx2 as httpx
 import pytest
 
@@ -14,6 +18,7 @@ import ai
 from ai import errors
 from ai.ops import experimental as decisions
 from ai.providers import openai, typesafe
+from ai.providers.ai_gateway import GatewayV3Protocol, GatewayV4Protocol
 
 E = errors
 
@@ -668,3 +673,311 @@ async def test_anthropic_wrong_params_type(
                 async for _ in stream:
                     pass
         assert type(caught.value) is TypeError
+
+
+@pytest.mark.parametrize(
+    ("provider_name", "protocol", "frame"),
+    [
+        ("vercel", GatewayV3Protocol(), _GATEWAY_TEXT),
+        ("vercel", GatewayV4Protocol(), _GATEWAY_TEXT),
+        (
+            "openai",
+            openai.OpenAIChatCompletionsProtocol(),
+            b'data: {"id":"chat_1","object":"chat.completion.chunk","created":0,"model":"test-model","choices":[{"index":0,"delta":{"content":"Hi"}}]}\n\n',
+        ),
+        (
+            "openai",
+            None,
+            b'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"Hi","item_id":"msg_1","output_index":0,"content_index":0,"sequence_number":1}\n\n',
+        ),
+        (
+            "anthropic",
+            None,
+            b'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"test-model","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":0}}}\n\nevent: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\nevent: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}\n\n',
+        ),
+    ],
+    ids=["gateway-v3", "gateway-v4", "chat", "responses", "anthropic"],
+)
+@pytest.mark.parametrize(
+    ("failure", "expected", "retryable"),
+    [
+        ("SSLV3_ALERT_BAD_RECORD_MAC", E.ProviderConnectionError, True),
+        ("TLSV1_ALERT_INTERNAL_ERROR", E.ProviderConnectionError, True),
+        (ssl.SSLEOFError, E.ProviderConnectionError, True),
+        (ssl.SSLSyscallError, E.ProviderConnectionError, True),
+        (ssl.SSLZeroReturnError, E.ProviderConnectionError, True),
+        (ssl.SSLWantWriteError, E.ProviderConnectionError, True),
+        (anyio.EndOfStream, E.ProviderConnectionError, True),
+        (httpx.ReadError, E.ProviderConnectionError, True),
+        (httpx.RemoteProtocolError, E.ProviderConnectionError, True),
+        (httpx.ReadTimeout, E.ProviderTimeoutError, True),
+        (ssl.SSLCertVerificationError, E.ProviderConnectionError, False),
+        ("cert-cause", E.ProviderConnectionError, False),
+        ("cert-context", E.ProviderConnectionError, False),
+        ("WRONG_VERSION_NUMBER", E.ProviderConnectionError, False),
+        (httpx.LocalProtocolError, E.ProviderConnectionError, False),
+        (httpx.UnsupportedProtocol, E.ProviderConnectionError, False),
+        (httpx.SSEError, E.ProviderResponseError, False),
+        (httpx.DecodingError, E.ProviderResponseError, False),
+    ],
+)
+async def test_midstream_transport_error(
+    provider_name: str,
+    protocol: ai.ProviderProtocol[Any] | None,
+    frame: bytes,
+    failure: str | type[Exception],
+    expected: type[E.ProviderAPIError],
+    retryable: bool,
+) -> None:
+    if failure in ("cert-cause", "cert-context"):
+        original: Exception = httpx.ConnectError("TLS connection failed")
+        cert = ssl.SSLCertVerificationError("invalid certificate")
+        if failure == "cert-cause":
+            original.__cause__ = cert
+        else:
+            original.__context__ = cert
+    elif isinstance(failure, str):
+        tls = ssl.SSLError(ssl.SSL_ERROR_SSL, f"[SSL: {failure}] TLS failure")
+        tls.reason = failure
+        original = tls
+    else:
+        original = failure("interrupted stream")
+
+    class InterruptedBody(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield frame
+            raise original
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                200,
+                headers={"Content-Type": "text/event-stream"},
+                stream=InterruptedBody(),
+            )
+        )
+    ) as client:
+        provider = ai.get_provider(provider_name, api_key="k", client=client)
+        model = ai.Model(id="test-model", provider=provider)
+        if protocol is not None:
+            model = model.with_protocol(protocol)
+        saw_text = False
+        with pytest.raises(expected) as caught:
+            async with ai.stream(model, [ai.user_message("Hi")]) as stream:
+                async for event in stream:
+                    if isinstance(event, ai.types.events.TextDelta):
+                        saw_text = True
+
+    assert saw_text
+    assert type(caught.value) is expected
+    assert caught.value.is_retryable is retryable
+    cause = caught.value.__cause__
+    while cause is not None and cause is not original:
+        cause = cause.__cause__
+    assert cause is original
+
+
+@pytest.mark.parametrize(
+    ("provider_name", "protocol"),
+    [
+        ("vercel", GatewayV3Protocol()),
+        ("vercel", GatewayV4Protocol()),
+        ("openai", openai.OpenAIChatCompletionsProtocol()),
+        ("openai", None),
+        ("anthropic", None),
+    ],
+    ids=["gateway-v3", "gateway-v4", "chat", "responses", "anthropic"],
+)
+async def test_https_stream_read_timeout(
+    provider_name: str, protocol: ai.ProviderProtocol[Any] | None
+) -> None:
+    pem = Path(__file__).with_name("fixtures") / "loopback-tls.pem"
+    server_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_tls.load_cert_chain(pem)
+
+    async def stall(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        try:
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                b"Transfer-Encoding: chunked\r\n\r\n"
+            )
+            await writer.drain()
+            await reader.read()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    server = await asyncio.start_server(stall, "127.0.0.1", 0, ssl=server_tls)
+    async with server:
+        port = server.sockets[0].getsockname()[1]
+        async with httpx.AsyncClient(
+            verify=ssl.create_default_context(cafile=str(pem)),
+            timeout=httpx.Timeout(5, read=0.2),
+            trust_env=False,
+        ) as client:
+            provider = ai.get_provider(
+                provider_name,
+                api_key="test-key",
+                base_url=f"https://127.0.0.1:{port}",
+                client=client,
+            )
+            model = ai.Model(id="test-model", provider=provider)
+            if protocol is not None:
+                model = model.with_protocol(protocol)
+            with pytest.raises(E.ProviderTimeoutError) as caught:
+                async with ai.stream(model, [ai.user_message("Hi")]) as stream:
+                    async for _ in stream:
+                        pass
+
+    assert caught.value.is_retryable is True
+    cause = caught.value.__cause__
+    while cause is not None and not isinstance(cause, httpx.ReadTimeout):
+        cause = cause.__cause__
+    assert isinstance(cause, httpx.ReadTimeout)
+    context = cause.__context__
+    while context is not None and not isinstance(context, ssl.SSLWantReadError):
+        context = context.__context__
+    assert isinstance(context, ssl.SSLWantReadError)
+
+
+@pytest.mark.parametrize("operation", ["decide", "list"])
+@pytest.mark.parametrize(
+    ("failure", "wrapper", "expected", "retryable"),
+    [
+        (
+            ssl.SSLCertVerificationError,
+            httpx.ConnectError,
+            E.ProviderConnectionError,
+            False,
+        ),
+        (
+            "WRONG_VERSION_NUMBER",
+            httpx.ConnectError,
+            E.ProviderConnectionError,
+            False,
+        ),
+        (ssl.SSLEOFError, httpx.ReadError, E.ProviderConnectionError, True),
+        (
+            "SSLV3_ALERT_BAD_RECORD_MAC",
+            httpx.ReadError,
+            E.ProviderConnectionError,
+            True,
+        ),
+        (
+            "TLSV1_ALERT_INTERNAL_ERROR",
+            httpx.ReadError,
+            E.ProviderConnectionError,
+            True,
+        ),
+        (
+            ssl.SSLCertVerificationError,
+            None,
+            E.ProviderConnectionError,
+            False,
+        ),
+        (ssl.SSLEOFError, None, E.ProviderConnectionError, True),
+        (anyio.EndOfStream, None, E.ProviderConnectionError, True),
+        (
+            ssl.SSLWantReadError,
+            httpx.ReadTimeout,
+            E.ProviderTimeoutError,
+            True,
+        ),
+    ],
+)
+async def test_typesafe_transport_error(
+    operation: str,
+    failure: str | type[Exception],
+    wrapper: type[httpx.TransportError] | None,
+    expected: type[E.ProviderAPIError],
+    retryable: bool,
+) -> None:
+    import typesafe_sdk
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if isinstance(failure, str):
+            tls = ssl.SSLError(
+                ssl.SSL_ERROR_SSL, f"[SSL: {failure}] TLS failure"
+            )
+            tls.reason = failure
+            original: Exception = tls
+        else:
+            original = failure("TLS failure")
+        if wrapper is None:
+            raise original
+        raise wrapper("request failed", request=request) from original
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler)
+    ) as client:
+        provider = typesafe.TypeSafeProvider(
+            client=typesafe_sdk.AsyncTypeSafeClient(
+                api_key="test-key",
+                http_client=client,
+                retry=typesafe_sdk.RetryPolicy(max_retries=0),
+            )
+        )
+        with pytest.raises(expected) as caught:
+            if operation == "list":
+                await provider.list_models()
+            else:
+                await decisions.decide(
+                    ai.Model(id="test-model", provider=provider),
+                    "state",
+                    {"q": decisions.PredicateQuestion(instructions="?")},
+                )
+    assert type(caught.value) is expected
+    assert caught.value.is_retryable is retryable
+
+
+@pytest.mark.parametrize(
+    "provider_name", ["vercel", "openai", "anthropic", "typesafe"]
+)
+@pytest.mark.parametrize(
+    ("wrapper", "cause_cls", "expected"),
+    [
+        (httpx.ReadTimeout, TimeoutError, E.ProviderTimeoutError),
+        (httpx.ConnectError, ConnectionRefusedError, E.ProviderConnectionError),
+    ],
+)
+async def test_transport_error_in_except_block_ignores_outer_context(
+    provider_name: str,
+    wrapper: type[httpx.TransportError],
+    cause_cls: type[Exception],
+    expected: type[E.ProviderAPIError],
+) -> None:
+    import typesafe_sdk
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        try:
+            raise cause_cls("fallback failed")
+        except cause_cls as cause:
+            raise wrapper("fallback failed", request=request) from cause
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler)
+    ) as client:
+        if provider_name == "typesafe":
+            provider: ai.Provider[Any] = typesafe.TypeSafeProvider(
+                client=typesafe_sdk.AsyncTypeSafeClient(
+                    api_key="test-key",
+                    http_client=client,
+                    retry=typesafe_sdk.RetryPolicy(max_retries=0),
+                )
+            )
+        else:
+            provider = ai.get_provider(
+                provider_name, api_key="k", client=client
+            )
+
+        try:
+            raise ssl.SSLCertVerificationError("primary bad certificate")
+        except ssl.SSLCertVerificationError:
+            with pytest.raises(expected) as caught:
+                await provider.list_models()
+
+    assert type(caught.value) is expected
+    assert caught.value.is_retryable is True
