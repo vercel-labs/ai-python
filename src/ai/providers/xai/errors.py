@@ -24,7 +24,7 @@ _STREAM_CODE_MAP: dict[
     "internal_server_error": (ai_errors.ProviderInternalServerError, True),
     "server_error": (ai_errors.ProviderInternalServerError, True),
     "internal": (ai_errors.ProviderInternalServerError, True),
-    "overloaded_error": (ai_errors.ProviderServiceUnavailableError, True),
+    "overloaded_error": (ai_errors.ProviderOverloadedError, True),
     "service_unavailable": (ai_errors.ProviderServiceUnavailableError, True),
     "unavailable": (ai_errors.ProviderServiceUnavailableError, True),
     "timeout": (ai_errors.ProviderDeadlineExceededError, True),

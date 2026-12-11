@@ -18,9 +18,7 @@ if TYPE_CHECKING:
     from ...ops import audio as audio_
     from . import client as client_
 
-_DEFAULT_VOICE = "eve"
 _DEFAULT_LANGUAGE = "auto"
-_DEFAULT_CODEC = "mp3"
 
 _CODEC_MEDIA_TYPES: dict[str, str] = {
     "mp3": "audio/mpeg",
@@ -30,26 +28,7 @@ _CODEC_MEDIA_TYPES: dict[str, str] = {
     "alaw": "audio/alaw",
 }
 _RAW_CODECS: frozenset[str] = frozenset({"pcm", "mulaw", "alaw"})
-
-_TTS_BODY_OPTIONS: tuple[str, ...] = (
-    "optimize_streaming_latency",
-    "text_normalization",
-    "with_timestamps",
-    "replace",
-)
-
-_STT_OPTION_FIELDS: tuple[str, ...] = (
-    "sample_rate",
-    "language",
-    "multichannel",
-    "channels",
-    "diarize",
-    "filler_words",
-    "vad_threshold",
-    "keyterm",
-    "audio_format",
-    "format",
-)
+_TTS_OUTPUT_FORMAT_KEYS: frozenset[str] = frozenset({"sample_rate", "bit_rate"})
 
 _AUDIO_EXTENSIONS: dict[str, str] = {
     "audio/mpeg": "mp3",
@@ -110,11 +89,12 @@ async def generate_audio(
     options = _provider_options(params.provider_options, provider)
     warnings: list[items.Warning] = []
 
-    codec = _DEFAULT_CODEC
+    codec: str | None = None
     if params.output_format is not None:
         if params.output_format in _CODEC_MEDIA_TYPES:
             codec = params.output_format
         else:
+            codec = "mp3"
             warnings.append(
                 items.Warning(
                     kind="unsupported",
@@ -138,11 +118,13 @@ async def generate_audio(
             )
         )
 
-    output_format: dict[str, Any] = {"codec": codec}
+    output_format: dict[str, Any] = {}
+    if codec is not None:
+        output_format["codec"] = codec
     if options.get("sample_rate") is not None:
         output_format["sample_rate"] = options["sample_rate"]
     if options.get("bit_rate") is not None:
-        if codec == "mp3":
+        if codec is None or codec == "mp3":
             output_format["bit_rate"] = options["bit_rate"]
         else:
             warnings.append(
@@ -159,21 +141,21 @@ async def generate_audio(
     # xAI requires `language` on /tts (omitting it returns plain-text HTTP 422).
     body: dict[str, Any] = {
         "text": prompt.text,
-        "voice_id": params.voice
-        if params.voice is not None
-        else _DEFAULT_VOICE,
         "language": (
             params.language
             if params.language is not None
             else _DEFAULT_LANGUAGE
         ),
-        "output_format": output_format,
     }
+    if params.voice is not None:
+        body["voice_id"] = params.voice
+    if output_format:
+        body["output_format"] = output_format
     if params.speed is not None:
         body["speed"] = params.speed
-    for field in _TTS_BODY_OPTIONS:
-        if options.get(field) is not None:
-            body[field] = options[field]
+    for key, value in options.items():
+        if key not in _TTS_OUTPUT_FORMAT_KEYS and value is not None:
+            body[key] = value
 
     response = await client.request("POST", "/tts", json=body)
 
@@ -223,15 +205,27 @@ async def generate_audio(
         if isinstance(content_type, str) and content_type.strip():
             media_type = content_type.split(";")[0].strip()
             xai_metadata["content_type"] = media_type
-        else:
+        elif codec is not None:
             media_type = _CODEC_MEDIA_TYPES[codec]
+        else:
+            media_type = (
+                media.detect_audio_media_type(audio_bytes) or "audio/mpeg"
+            )
         if payload.get("duration") is not None:
             xai_metadata["duration"] = payload["duration"]
         if payload.get("audio_timestamps") is not None:
             xai_metadata["audio_timestamps"] = payload["audio_timestamps"]
     else:
         audio_bytes = response.content
-        media_type = _CODEC_MEDIA_TYPES[codec]
+        header_ct = response.headers.get("content-type")
+        if header_ct and header_ct.strip():
+            media_type = header_ct.split(";")[0].strip()
+        elif codec is not None:
+            media_type = _CODEC_MEDIA_TYPES[codec]
+        else:
+            media_type = (
+                media.detect_audio_media_type(audio_bytes) or "audio/mpeg"
+            )
 
     audio_parts = (
         [messages.FilePart(data=audio_bytes, media_type=media_type)]
@@ -241,7 +235,7 @@ async def generate_audio(
     return items.Item(
         value=audio_parts,
         warnings=warnings,
-        provider_metadata={provider: xai_metadata} if xai_metadata else None,
+        provider_metadata={"xai": xai_metadata} if xai_metadata else None,
     )
 
 
@@ -300,20 +294,13 @@ async def transcribe(
     if model.id and model.id != "stt":
         form_parts.append(("model", (None, model.id)))
 
-    for field in _STT_OPTION_FIELDS:
-        value = options.get(field)
+    for field, value in options.items():
         if value is None:
             continue
-        if (
-            field == "keyterm"
-            and isinstance(value, Sequence)
-            and not isinstance(value, str | bytes)
-        ):
-            for term in value:
-                if term is not None:
-                    form_parts.append(
-                        ("keyterm", (None, _multipart_value(term)))
-                    )
+        if isinstance(value, Sequence) and not isinstance(value, str | bytes):
+            for item in value:
+                if item is not None:
+                    form_parts.append((field, (None, _multipart_value(item))))
         else:
             form_parts.append((field, (None, _multipart_value(value))))
 
@@ -381,7 +368,7 @@ async def transcribe(
 
     return items.Item(
         value=transcription,
-        provider_metadata={provider: xai_metadata} if xai_metadata else None,
+        provider_metadata={"xai": xai_metadata} if xai_metadata else None,
     )
 
 

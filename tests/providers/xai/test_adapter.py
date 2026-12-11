@@ -116,7 +116,6 @@ async def test_supported_params_mapping() -> None:
             ai.TopPSamplerParams: ai.TopPSamplerParams(top_p=0.9),
             ai.TopKSamplerParams: ai.TopKSamplerParams(top_k=40),
             ai.MinPSamplerParams: ai.MinPSamplerParams(min_p=0.05),
-            ai.SeedSamplerParams: ai.SeedSamplerParams(seed=42),
         },
         reasoning=ai.ReasoningParams(effort="high"),
         output=ai.OutputParams(
@@ -132,13 +131,14 @@ async def test_supported_params_mapping() -> None:
         cache=ai.CacheParams(key="cache-key-1"),
         extra_headers={"X-Custom": "yes", "X-Drop": ai.UNSET},
         extra_query={"trace": "1"},
-        extra_body={"truncation": "auto"},
+        extra_body={
+            "truncation": "auto",
+            "previous_response_id": "resp-prev",
+        },
     ).with_provider_params(
         xai.XAIParams(
             store=False,
-            previous_response_id="resp-prev",
             max_turns=3,
-            user="user-1",
         )
     )
 
@@ -150,7 +150,7 @@ async def test_supported_params_mapping() -> None:
     assert body["top_p"] == 0.9
     assert body["top_k"] == 40
     assert body["min_p"] == 0.05
-    assert body["seed"] == 42
+    assert "seed" not in body
     assert body["reasoning"] == {"effort": "high"}
     assert body["max_output_tokens"] == 256
     assert body["include"] == [
@@ -160,12 +160,12 @@ async def test_supported_params_mapping() -> None:
     assert body["parallel_tool_calls"] is False
     assert body["tool_choice"] == {"type": "function", "name": "get_weather"}
     assert body["service_tier"] == "priority"
-    assert body["safety_identifier"] == "safe-user-1"
+    assert "safety_identifier" not in body
+    assert body["user"] == "safe-user-1"
     assert body["prompt_cache_key"] == "cache-key-1"
     assert body["store"] is False
     assert body["previous_response_id"] == "resp-prev"
     assert body["max_turns"] == 3
-    assert body["user"] == "user-1"
     assert body["truncation"] == "auto"
     assert req.headers["x-custom"] == "yes"
     assert "x-drop" not in req.headers
@@ -216,6 +216,12 @@ async def test_tool_choice_modes(
 @pytest.mark.parametrize(
     ("params", "match"),
     [
+        (
+            ai.InferenceRequestParams(
+                sampling={ai.SeedSamplerParams: ai.SeedSamplerParams(seed=42)}
+            ),
+            "seed",
+        ),
         (
             ai.InferenceRequestParams(
                 sampling={
@@ -293,26 +299,12 @@ async def test_tool_choice_modes(
             "ToolSelection",
         ),
         (
-            ai.InferenceRequestParams(cache=ai.CacheParams(mode="ephemeral")),
-            "cache.mode",
-        ),
-        (
             ai.InferenceRequestParams(cache=ai.CacheParams(retention="24h")),
             "cache.retention",
         ),
         (
             ai.InferenceRequestParams(metadata={"k": "v"}),
             "metadata",
-        ),
-        (
-            ai.InferenceRequestParams(tags=frozenset({"prod"})),
-            "tags",
-        ),
-        (
-            ai.InferenceRequestParams(
-                routing=ai.RoutingParams(routing_target=ai.GLOBAL)
-            ),
-            "routing",
         ),
         (
             ai.InferenceRequestParams(
@@ -339,6 +331,20 @@ async def test_unsupported_params_raise_value_error(
             async for _ in s:
                 pass
     assert captured == []
+
+
+async def test_tags_routing_and_cache_mode_are_ignored() -> None:
+    body, _ = await _send(
+        [ai.user_message("hi")],
+        params=ai.InferenceRequestParams(
+            tags=frozenset({"prod"}),
+            routing=ai.RoutingParams(routing_target=ai.GLOBAL),
+            cache=ai.CacheParams(mode="ephemeral"),
+        ),
+    )
+    assert "tags" not in body
+    assert "routing" not in body
+    assert "cache" not in body
 
 
 async def test_forced_provider_tool_choice_raises_value_error() -> None:
@@ -546,6 +552,89 @@ async def test_multimodal_and_file_inputs() -> None:
     )
 
 
+async def test_inline_text_file_parts_become_input_text() -> None:
+    import base64
+
+    raw_bytes = messages_.FilePart(
+        data=b"hello bytes",
+        media_type="text/plain",
+        filename="notes.txt",
+    )
+    raw_b64 = messages_.FilePart(
+        data=base64.b64encode(b"# Heading").decode("ascii"),
+        media_type="text/markdown",
+    )
+    data_uri = messages_.FilePart(
+        data="data:text/plain;base64,"
+        + base64.b64encode(b"from data uri").decode("ascii"),
+        media_type="text/plain",
+    )
+    text_url = messages_.FilePart(
+        data="https://example.com/notes.txt",
+        media_type="text/plain",
+    )
+    text_file_id = messages_.FilePart(
+        data=b"",
+        media_type="text/plain",
+        provider_metadata={"xai": {"file_id": "file_txt_1"}},
+    )
+
+    body, _ = await _send(
+        [
+            messages_.Message(
+                role="user",
+                parts=[raw_bytes, raw_b64, data_uri, text_url, text_file_id],
+            )
+        ]
+    )
+    assert body["input"][0]["content"] == [
+        {"type": "input_text", "text": "hello bytes"},
+        {"type": "input_text", "text": "# Heading"},
+        {"type": "input_text", "text": "from data uri"},
+        {"type": "input_file", "file_url": "https://example.com/notes.txt"},
+        {"type": "input_file", "file_id": "file_txt_1"},
+    ]
+
+
+async def test_inline_text_plain_data_uri_is_percent_decoded() -> None:
+    part = messages_.FilePart(
+        data="data:text/plain,hello%20there",
+        media_type="text/plain",
+    )
+    body, _ = await _send([messages_.Message(role="user", parts=[part])])
+    assert body["input"][0]["content"] == [
+        {"type": "input_text", "text": "hello there"},
+    ]
+
+
+@pytest.mark.parametrize("detail", ["low", "high", "auto"])
+async def test_image_detail_valid_values(detail: str) -> None:
+    part = messages_.FilePart(
+        data="https://example.com/pic.png",
+        media_type="image/png",
+        provider_metadata={"xai": {"image_detail": detail}},
+    )
+    body, _ = await _send([messages_.Message(role="user", parts=[part])])
+    assert body["input"][0]["content"][0]["detail"] == detail
+
+
+@pytest.mark.parametrize("bad_detail", ["medium", "", 123])
+async def test_image_detail_invalid_value_raises(bad_detail: Any) -> None:
+    model, captured = _capture_request()
+    part = messages_.FilePart(
+        data="https://example.com/pic.png",
+        media_type="image/png",
+        provider_metadata={"xai": {"image_detail": bad_detail}},
+    )
+    with pytest.raises(ValueError, match="image_detail"):
+        async with ai.stream(
+            model, [messages_.Message(role="user", parts=[part])]
+        ) as s:
+            async for _ in s:
+                pass
+    assert captured == []
+
+
 async def test_foreign_reasoning_dropped_and_xai_reasoning_replayed() -> None:
     msgs = [
         ai.user_message("Q1"),
@@ -561,7 +650,7 @@ async def test_foreign_reasoning_dropped_and_xai_reasoning_replayed() -> None:
                     provider_metadata={
                         "xai": {
                             "item_id": "rs_1",
-                            "encrypted_content": "enc_abc",
+                            "reasoning_encrypted_content": "enc_abc",
                         }
                     },
                 ),

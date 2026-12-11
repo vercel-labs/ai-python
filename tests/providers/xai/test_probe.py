@@ -135,3 +135,39 @@ async def test_probe_no_api_key_raises_not_configured(
         await model.provider.probe(model)
 
     assert urls == []
+
+
+@pytest.mark.parametrize("auth_source", ["headers", "client_headers"])
+async def test_probe_accepts_authorization_header_without_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+    auth_source: str,
+) -> None:
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    urls: list[str] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        urls.append(str(request.url))
+        return httpx.Response(200, json={"id": "grok-4.7", "object": "model"})
+
+    client_headers = (
+        {"Authorization": "Bearer from-client"}
+        if auth_source == "client_headers"
+        else None
+    )
+    async with httpx.AsyncClient(
+        headers=client_headers,
+        transport=httpx.MockTransport(_handler),
+    ) as http_client:
+        provider = ai.get_provider(
+            "xai",
+            base_url="https://xai.test/v1",
+            headers={"Authorization": "Bearer from-provider"}
+            if auth_source == "headers"
+            else None,
+            client=http_client,
+        )
+        assert provider.is_configured() is True
+        model = ai.Model(id="grok-4.7", provider=provider)
+        await model.provider.probe(model)
+
+    assert urls == ["https://xai.test/v1/models/grok-4.7"]

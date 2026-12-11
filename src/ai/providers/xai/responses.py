@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import collections
 import dataclasses
 import json
 import mimetypes
+import urllib.parse
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -24,6 +26,7 @@ if TYPE_CHECKING:
 _XAI_METADATA_KEY = "xai"
 _ENCRYPTED_CONTENT_INCLUDE = "reasoning.encrypted_content"
 _PROTECTED_PARAMS = frozenset({"model", "input", "stream"})
+_IMAGE_DETAILS = frozenset({"low", "high", "auto"})
 
 _PROVIDER_TOOL_WIRE_TYPES: dict[str, str] = {
     "xai.web_search": "web_search",
@@ -88,7 +91,6 @@ class _BuiltinState:
     tool_name: str
     item_id: str | None = None
     sub_tool_name: str | None = None
-    server_label: str | None = None
     code_buffer: str = ""
     delta_emitted: bool = False
     closed: bool = False
@@ -136,7 +138,12 @@ def _file_part_to_xai(part: types.messages.FilePart) -> dict[str, Any]:
             "image_url": types.media.data_to_data_url(part.data, media_type),
         }
         detail = xai_meta.get("image_detail")
-        if isinstance(detail, str) and detail:
+        if detail is not None:
+            if not isinstance(detail, str) or detail not in _IMAGE_DETAILS:
+                raise ValueError(
+                    "xAI image_detail must be 'low', 'high', or 'auto', "
+                    f"got {detail!r}"
+                )
             image_entry["detail"] = detail
         return image_entry
 
@@ -149,12 +156,23 @@ def _file_part_to_xai(part: types.messages.FilePart) -> dict[str, Any]:
     ):
         return {"type": "input_file", "file_url": part.data}
 
+    if media_type.startswith("text/"):
+        if isinstance(part.data, bytes):
+            text_content = part.data.decode("utf-8")
+        elif part.data.startswith("data:"):
+            header, _, payload = part.data.partition(",")
+            text_content = (
+                base64.b64decode(payload).decode("utf-8")
+                if ";base64" in header
+                else urllib.parse.unquote(payload)
+            )
+        else:
+            text_content = base64.b64decode(part.data).decode("utf-8")
+        return {"type": "input_text", "text": text_content}
+
     filename = (
         part.filename
-        or {
-            "application/pdf": "document.pdf",
-            "text/plain": "file.txt",
-        }.get(media_type)
+        or ("document.pdf" if media_type == "application/pdf" else None)
         or f"file{mimetypes.guess_extension(media_type) or ''}"
     )
     return {
@@ -244,7 +262,9 @@ def _messages_to_xai(
                                 if isinstance(raw_id, str) and raw_id
                                 else None
                             )
-                            raw_enc = xai_meta.get("encrypted_content")
+                            raw_enc = xai_meta.get(
+                                "reasoning_encrypted_content"
+                            )
                             encrypted = (
                                 raw_enc
                                 if isinstance(raw_enc, str) and raw_enc
@@ -405,7 +425,7 @@ def _build_request(
                                     "DEFAULT, or None"
                                 )
                             if isinstance(seed, int) and seed != -1:
-                                body["seed"] = seed
+                                raise ValueError("xAI does not support seed")
                     case params_.RepetitionPenaltyParams() as rep:
                         for field in (
                             "frequency_penalty",
@@ -468,22 +488,16 @@ def _build_request(
                 body["service_tier"] = params.provider_service.service_tier
 
         if params.safety_identifier is not None:
-            body["safety_identifier"] = params.safety_identifier
+            body["user"] = params.safety_identifier
 
         if params.cache is not None:
             if params.cache.key is not None:
                 body["prompt_cache_key"] = params.cache.key
-            if _not_default(params.cache.mode):
-                raise ValueError("xAI does not support cache.mode")
             if _not_default(params.cache.retention):
                 raise ValueError("xAI does not support cache.retention")
 
         if params.metadata is not None:
             raise ValueError("xAI does not support metadata")
-        if params.tags is not None:
-            raise ValueError("xAI does not support tags")
-        if params.routing is not None:
-            raise ValueError("xAI does not support routing")
         if params.context_management is not None:
             raise ValueError("xAI does not support context_management")
 
@@ -500,14 +514,8 @@ def _build_request(
             if xai_value is not None:
                 if xai_value.store is not None:
                     body["store"] = xai_value.store
-                if xai_value.previous_response_id is not None:
-                    body["previous_response_id"] = (
-                        xai_value.previous_response_id
-                    )
                 if xai_value.max_turns is not None:
                     body["max_turns"] = xai_value.max_turns
-                if xai_value.user is not None:
-                    body["user"] = xai_value.user
 
         if params.extra_headers is not None:
             extra_headers = {
@@ -569,13 +577,10 @@ def _web_search_result(
 ) -> tuple[Any, bool]:
     is_error = item.get("status") == "failed"
     action = item.get("action")
-    if not isinstance(action, Mapping):
-        return {}, is_error
-    action_payload = {k: v for k, v in action.items() if k != "sources"}
-    payload: dict[str, Any] = {"action": action_payload}
-    if "sources" in action:
-        payload["sources"] = action["sources"]
-    return payload, is_error
+    return (
+        {"action": dict(action) if isinstance(action, Mapping) else action},
+        is_error,
+    )
 
 
 def _custom_tool_args(item: Mapping[str, Any], _state: _BuiltinState) -> str:
@@ -709,6 +714,8 @@ def _resolve_builtin_name(
     if item_type == "custom_tool_call":
         family = _SUB_TOOL_FAMILIES.get(sub_name or "", sub_name or "custom")
         return registered_families.get(family, family), sub_name
+    if item_type == "mcp_call":
+        return f"mcp.{sub_name}" if sub_name else "mcp", sub_name
     spec = _BUILTIN_SPECS[item_type]
     return registered_families.get(
         spec.default_family, spec.default_family
@@ -774,29 +781,35 @@ def _finish_reason_from_response(
     *,
     has_function_call: bool,
 ) -> tuple[str | None, str | None]:
-    output = response.get("output")
-    if has_function_call or (
-        isinstance(output, list)
-        and any(
-            isinstance(item, Mapping) and item.get("type") == "function_call"
-            for item in output
-        )
-    ):
-        return "tool_call", None
-    details = response.get("incomplete_details")
-    incomplete_reason = (
-        details.get("reason") if isinstance(details, Mapping) else None
-    )
     status = response.get("status")
-    raw_reason = (
-        incomplete_reason
-        if isinstance(incomplete_reason, str) and incomplete_reason
-        else (status if isinstance(status, str) and status else None)
-    )
-    if raw_reason is None:
-        return None, None
-    mapped = _FINISH_REASONS.get(raw_reason, "other")
-    return mapped, (raw_reason if mapped == "other" else None)
+    if status == "incomplete":
+        details = response.get("incomplete_details")
+        incomplete_reason = (
+            details.get("reason") if isinstance(details, Mapping) else None
+        )
+        raw_reason = (
+            incomplete_reason
+            if isinstance(incomplete_reason, str) and incomplete_reason
+            else status
+        )
+        mapped = _FINISH_REASONS.get(raw_reason, "other")
+        return mapped, (raw_reason if mapped == "other" else None)
+    if status == "completed":
+        output = response.get("output")
+        if has_function_call or (
+            isinstance(output, list)
+            and any(
+                isinstance(item, Mapping)
+                and item.get("type") == "function_call"
+                for item in output
+            )
+        ):
+            return "tool_call", None
+        return "stop", None
+    if isinstance(status, str) and status:
+        mapped = _FINISH_REASONS.get(status, "other")
+        return mapped, (status if mapped == "other" else None)
+    return None, None
 
 
 async def stream(
@@ -921,7 +934,7 @@ async def stream(
                 block_id=state.block_id,
                 provider_metadata=_meta(
                     item_id=state.block_id,
-                    encrypted_content=encrypted_content,
+                    reasoning_encrypted_content=encrypted_content,
                 ),
             )
         )
@@ -983,12 +996,10 @@ async def stream(
             item_id=state.item_id,
             raw_item=dict(item) if item is not None else None,
             sub_tool_name=state.sub_tool_name,
-            server_label=state.server_label,
         )
         light_meta = _meta(
             item_id=state.item_id,
             sub_tool_name=state.sub_tool_name,
-            server_label=state.server_label,
         )
         out.append(
             types.events.BuiltinToolEnd(
@@ -1008,7 +1019,7 @@ async def stream(
             if isinstance(b64, str) and b64:
                 out.append(
                     types.events.FileEvent(
-                        block_id=f"{state.item_id or state.tool_call_id}:file",
+                        block_id=state.item_id or state.tool_call_id,
                         media_type=(
                             types.media.detect_image_media_type(b64)
                             or "image/png"
@@ -1101,17 +1112,12 @@ async def stream(
         tool_name, sub_name = _resolve_builtin_name(
             item_type, item, registered_families
         )
-        raw_label = item.get("server_label")
-        server_label = (
-            raw_label if isinstance(raw_label, str) and raw_label else None
-        )
         state = _BuiltinState(
             item_type=item_type,
             tool_call_id=tool_call_id,
             tool_name=tool_name,
             item_id=item_id,
             sub_tool_name=sub_name,
-            server_label=server_label,
         )
         if item_id is not None:
             builtin_by_item[item_id] = state
@@ -1124,7 +1130,6 @@ async def stream(
             provider_metadata=_meta(
                 item_id=item_id,
                 sub_tool_name=sub_name,
-                server_label=server_label,
             ),
         )
 
@@ -1402,7 +1407,9 @@ async def stream(
                     state, final_items_by_id.get(state.block_id)
                 ):
                     yield ev
-            elif isinstance(state, _FunctionState):
+            elif final_response is not None and isinstance(
+                state, _FunctionState
+            ):
                 final_item = (
                     final_items_by_id.get(state.item_id)
                     if state.item_id is not None
@@ -1410,7 +1417,9 @@ async def stream(
                 )
                 for ev in _close_function(state, final_item):
                     yield ev
-            elif isinstance(state, _BuiltinState):
+            elif final_response is not None and isinstance(
+                state, _BuiltinState
+            ):
                 final_item = (
                     final_items_by_id.get(state.item_id)
                     if state.item_id is not None
@@ -1425,7 +1434,6 @@ async def stream(
         finish_reason, raw_status = _finish_reason_from_response(
             final_response, has_function_call=has_function_call
         )
-        raw_usage = final_response.get("usage")
         service_tier = final_response.get("service_tier")
         rid = final_response.get("id")
         rmodel = final_response.get("model")
@@ -1433,11 +1441,6 @@ async def stream(
             usage=_usage_from_response(final_response),
             finish_reason=finish_reason,
             provider_metadata=_meta(
-                cost_in_usd_ticks=(
-                    raw_usage.get("cost_in_usd_ticks")
-                    if isinstance(raw_usage, Mapping)
-                    else None
-                ),
                 service_tier=(
                     service_tier
                     if isinstance(service_tier, str) and service_tier

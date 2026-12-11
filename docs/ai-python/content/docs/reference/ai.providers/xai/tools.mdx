@@ -32,8 +32,8 @@ tool = xai_tools.web_search(
 
 | Argument | Description |
 | --- | --- |
-| `allowed_domains` | Restrict results to these domains. |
-| `excluded_domains` | Exclude results from these domains. |
+| `allowed_domains` | Restrict results to these domains. Cannot be combined with `excluded_domains`. |
+| `excluded_domains` | Exclude results from these domains. Cannot be combined with `allowed_domains`. |
 | `enable_image_search` | Include image search results. |
 | `enable_image_understanding` | Allow the model to inspect images found during search. |
 
@@ -54,8 +54,8 @@ tool = xai_tools.x_search(
 
 | Argument | Description |
 | --- | --- |
-| `allowed_x_handles` | Restrict search to these X handles. |
-| `excluded_x_handles` | Exclude these X handles from search. |
+| `allowed_x_handles` | Restrict search to these X handles. Cannot be combined with `excluded_x_handles`. |
+| `excluded_x_handles` | Exclude these X handles from search. Cannot be combined with `allowed_x_handles`. |
 | `from_date` | Start date filter (`YYYY-MM-DD`). |
 | `to_date` | End date filter (`YYYY-MM-DD`). |
 | `enable_image_understanding` | Allow the model to inspect images in X posts. |
@@ -120,7 +120,7 @@ tool = xai_tools.mcp(
 | Argument | Description |
 | --- | --- |
 | `server_url` | Required remote MCP server URL. |
-| `server_label` | Optional short label identifying the server. |
+| `server_label` | Required short label identifying the server. |
 | `server_description` | Optional description of the server's capabilities. |
 | `allowed_tools` | Optional allowlist of remote tool names. |
 | `headers` | Optional custom HTTP headers sent to the MCP server. |
@@ -148,7 +148,8 @@ async with ai.stream(
 ```
 
 `tool_name` uses the factory name (`web_search`, `x_search`, `code_execution`,
-`file_search`, `mcp`, `image_generation`). When xAI invokes a sub-tool through
+`file_search`, `image_generation`), or `mcp.<tool_name>` for remote MCP calls.
+When xAI invokes a sub-tool through
 `custom_tool_call` (`x_keyword_search`, `x_user_search`, `x_semantic_search`,
 `x_thread_fetch` for `x_search`; `web_search_with_snippets`, `browse_page` for
 `web_search`), `tool_name` maps back to the family name and the sub-tool name

@@ -299,3 +299,64 @@ async def test_transcribe_malformed_json_raises_response_error() -> None:
     model = _make_model(lambda _: httpx.Response(200, text="bad json"))
     with pytest.raises(ai.ProviderResponseError):
         await ai.ops.transcribe(model, _MP3_BYTES)
+
+
+async def test_transcribe_invalid_provider_options_raises_type_error() -> None:
+    model = _make_model(lambda _: httpx.Response(200, json={"text": "ok"}))
+    with pytest.raises(TypeError, match="provider_options"):
+        await ai.ops.transcribe(
+            model,
+            _MP3_BYTES,
+            params=ai.ops.TranscribeParams(provider_options={"xai": "bad"}),
+        )
+
+
+async def test_transcribe_unknown_provider_options_passed_through() -> None:
+    captured_parts: list[tuple[str, str | None, str | None, bytes]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        captured_parts.extend(_parse_multipart(request))
+        return httpx.Response(200, json={"text": "ok"})
+
+    model = _make_model(_handler)
+    await ai.ops.transcribe(
+        model,
+        _MP3_BYTES,
+        params=ai.ops.TranscribeParams(
+            provider_options={
+                "xai": {
+                    "custom_flag": True,
+                    "custom_tags": ["a", "b"],
+                    "ignored_none": None,
+                }
+            }
+        ),
+    )
+
+    assert [(p[0], p[3].decode("utf-8")) for p in captured_parts[:-1]] == [
+        ("custom_flag", "true"),
+        ("custom_tags", "a"),
+        ("custom_tags", "b"),
+    ]
+    assert captured_parts[-1][0] == "file"
+
+
+async def test_transcribe_provider_metadata_uses_literal_xai_key() -> None:
+    provider = ai.get_provider(
+        "xai",
+        base_url="https://xai.test/v1",
+        api_key="xai-test",
+        client=httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(
+                    200,
+                    json={"text": "hi"},
+                    headers={"x-trace-id": "trace-stt-1"},
+                )
+            )
+        ),
+    ).model_copy(update={"name": "custom-xai"})
+    model = ai.Model(id="stt", provider=provider)
+    result = await ai.ops.transcribe(model, _MP3_BYTES)
+
+    assert result.provider_metadata == {"xai": {"trace_id": "trace-stt-1"}}

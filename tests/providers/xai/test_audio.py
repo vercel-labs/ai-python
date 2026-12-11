@@ -47,11 +47,11 @@ async def test_speech_defaults_and_trace_id() -> None:
     assert captured_url == "https://xai.test/v1/tts"
     assert captured_body == {
         "text": "Hello from xAI",
-        "voice_id": "eve",
         "language": "auto",
-        "output_format": {"codec": "mp3"},
     }
     assert "model" not in captured_body
+    assert "voice_id" not in captured_body
+    assert "output_format" not in captured_body
     assert len(result.value) == 1
     assert result.value[0].data == _MP3_BYTES
     assert result.value[0].media_type == "audio/mpeg"
@@ -329,3 +329,85 @@ async def test_speech_non_raw_codec_and_omitted_sample_rate_omit_metadata() -> (
         params=ai.ops.AudioParams(output_format="pcm"),
     )
     assert pcm_no_rate.provider_metadata is None
+
+
+async def test_speech_header_media_type_and_sample_rate_only() -> None:
+    captured_body: dict[str, Any] = {}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        captured_body.update(json.loads(request.content))
+        return httpx.Response(
+            200,
+            content=b"raw-bytes",
+            headers={"content-type": "audio/ogg; charset=binary"},
+        )
+
+    model = _make_model(_handler)
+    result = await ai.ops.generate_audio(
+        model,
+        "hello",
+        params=ai.ops.AudioParams(
+            provider_options={"xai": {"sample_rate": 24000}}
+        ),
+    )
+
+    assert captured_body == {
+        "text": "hello",
+        "language": "auto",
+        "output_format": {"sample_rate": 24000},
+    }
+    assert result.value[0].media_type == "audio/ogg"
+
+
+async def test_speech_unknown_provider_options_passed_through() -> None:
+    captured_body: dict[str, Any] = {}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        captured_body.update(json.loads(request.content))
+        return httpx.Response(
+            200, content=_MP3_BYTES, headers={"content-type": "audio/mpeg"}
+        )
+
+    model = _make_model(_handler)
+    await ai.ops.generate_audio(
+        model,
+        "hello",
+        params=ai.ops.AudioParams(
+            provider_options={
+                "xai": {
+                    "sample_rate": 24000,
+                    "custom_flag": "yes",
+                    "ignored_none": None,
+                }
+            }
+        ),
+    )
+
+    assert captured_body["custom_flag"] == "yes"
+    assert "ignored_none" not in captured_body
+    assert "sample_rate" not in captured_body
+    assert captured_body["output_format"] == {"sample_rate": 24000}
+
+
+async def test_speech_provider_metadata_uses_literal_xai_key() -> None:
+    provider = ai.get_provider(
+        "xai",
+        base_url="https://xai.test/v1",
+        api_key="xai-test",
+        client=httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(
+                    200,
+                    content=_MP3_BYTES,
+                    headers={
+                        "content-type": "audio/mpeg",
+                        "x-trace-id": "trace-custom-1",
+                    },
+                )
+            )
+        ),
+    ).model_copy(update={"name": "custom-xai"})
+    model = ai.Model(id="tts", provider=provider)
+    result = await ai.ops.generate_audio(model, "hello")
+
+    assert result.provider_metadata == {"xai": {"trace_id": "trace-custom-1"}}

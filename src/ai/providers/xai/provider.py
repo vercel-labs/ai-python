@@ -102,18 +102,24 @@ class XAIProvider(base.Provider[client_module.XAIClient]):
             client, self._client = self._client, None
             await client.aclose()
 
+    def is_configured(self) -> bool:
+        """Return ``True`` when a key or ``Authorization`` header is set."""
+        has_auth = bool(self.api_key) or _has_authorization_header(
+            self.headers,
+            self._http_client.headers
+            if self._http_client is not None
+            else None,
+        )
+        return has_auth and all(
+            self._config_value(env) for env in self.config_envs
+        )
+
     def _require_credentials(
         self,
         *,
         extra_headers: Mapping[str, Any] | None = None,
     ) -> None:
-        if self.api_key or _has_authorization_header(
-            self.headers,
-            extra_headers,
-            self._http_client.headers
-            if self._http_client is not None
-            else None,
-        ):
+        if self.is_configured() or _has_authorization_header(extra_headers):
             return
         raise ai_errors.ProviderNotConfiguredError(
             f"provider {self.name!r} is not configured",

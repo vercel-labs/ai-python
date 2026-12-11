@@ -140,7 +140,7 @@ async def test_video_text_to_video_from_live_capture_and_polling() -> None:
                 aspect_ratio="16:9",
                 resolution="854x480",
                 generate_audio=True,
-                provider_options={"xai": {"poll_interval": 3, "user": "u-1"}},
+                provider_options={"xai": {"user": "u-1"}},
             ),
         )
 
@@ -161,7 +161,7 @@ async def test_video_text_to_video_from_live_capture_and_polling() -> None:
         url == f"https://xai.test/v1/videos/{request_id}"
         for _, url, _ in requests[1:]
     )
-    assert poll_times == pytest.approx([0.0, 3.0, 6.0, 9.0])
+    assert poll_times == pytest.approx([0.0, 5.0, 10.0, 15.0])
     mock_dl.assert_called_once_with(video_url)
     assert len(result.value) == 1
     assert result.value[0].data == _MP4_BYTES
@@ -248,7 +248,12 @@ async def test_video_image_to_video_image_and_frame_images() -> None:
     )
 
 
-async def test_video_last_frame_and_keyframes_warn_on_non_1_5_model() -> None:
+@pytest.mark.parametrize(
+    "model_id", ["grok-imagine-video", "grok-imagine-video-2.0"]
+)
+async def test_video_sends_last_frame_keyframes_and_1080p_for_any_model_id(
+    model_id: str,
+) -> None:
     captured: list[tuple[str, str, dict[str, Any] | None]] = []
 
     with patch(
@@ -259,7 +264,7 @@ async def test_video_last_frame_and_keyframes_warn_on_non_1_5_model() -> None:
         result = await ai.ops.generate_video(
             _make_model(
                 _immediate_done_handler(captured),
-                model_id="grok-imagine-video",
+                model_id=model_id,
             ),
             ai.ops.VideoPrompt(
                 text="animate",
@@ -290,18 +295,23 @@ async def test_video_last_frame_and_keyframes_warn_on_non_1_5_model() -> None:
         )
 
     body = captured[0][2]
-    assert body is not None
-    assert body["image"] == {"url": "https://example.com/start.png"}
-    assert "last_frame" not in body
-    assert "keyframes" not in body
-    assert body["resolution"] == "1080p"
-    features = [w.feature for w in result.warnings]
-    assert "keyframes" in features
-    assert "frame_images" in features
-    assert "resolution" in features
+    assert body == {
+        "model": model_id,
+        "prompt": "animate",
+        "resolution": "1080p",
+        "image": {"url": "https://example.com/start.png"},
+        "last_frame": {"url": "https://example.com/end.png"},
+        "keyframes": [
+            {
+                "image": {"url": "https://example.com/kf.png"},
+                "timestamp_s": 1.0,
+            }
+        ],
+    }
+    assert result.warnings == []
 
 
-async def test_video_reference_to_video_mode_and_720p_downgrade() -> None:
+async def test_video_reference_to_video_mode_keeps_1080p() -> None:
     captured: list[tuple[str, str, dict[str, Any] | None]] = []
 
     with patch(
@@ -339,7 +349,7 @@ async def test_video_reference_to_video_mode_and_720p_downgrade() -> None:
     assert captured[0][2] == {
         "model": "grok-imagine-video-1.5",
         "prompt": "combine subject and voice",
-        "resolution": "720p",
+        "resolution": "1080p",
         "reference_images": [{"url": "https://example.com/subject-no-ext"}],
         "reference_audios": [
             {"url": f"data:audio/wav;base64,{_WAV_B64}"},
@@ -350,7 +360,7 @@ async def test_video_reference_to_video_mode_and_720p_downgrade() -> None:
     warning_features = [w.feature for w in result.warnings]
     # Both video reference ignore and >3 audio cap warn on "references".
     assert warning_features.count("references") == 2
-    assert "resolution" in warning_features
+    assert "resolution" not in warning_features
 
 
 async def test_video_edit_mode_endpoint_body_and_warnings() -> None:
@@ -579,17 +589,15 @@ async def test_video_poll_timeout_is_non_retryable_and_has_request_id() -> None:
             _make_model(handler),
             "slow video",
             params=ai.ops.VideoParams(
-                provider_options={
-                    "xai": {"poll_interval": 4, "poll_timeout": 10}
-                }
+                provider_options={"xai": {"poll_timeout": 12}}
             ),
         )
 
     assert exc_info.value.is_retryable is False
     assert exc_info.value.request_id == "req-timeout-99"
     assert "req-timeout-99" in str(exc_info.value)
-    assert poll_times == pytest.approx([0.0, 4.0, 8.0])
-    assert loop.time() - t0 == pytest.approx(10.0)
+    assert poll_times == pytest.approx([0.0, 5.0, 10.0])
+    assert loop.time() - t0 == pytest.approx(12.0)
 
 
 async def test_video_create_plain_text_422_and_json_400_from_live_capture() -> (
@@ -619,24 +627,20 @@ async def test_video_create_plain_text_422_and_json_400_from_live_capture() -> (
 
 
 # ---------------------------------------------------------------------------
-# output.upload_url validation & redaction
+# output option rejection (C15)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    "bad_url",
+    "output_value",
     [
-        "http://bucket.example/upload?sig=SECRET_TOKEN",
-        "https://user:pass@bucket.example/upload?sig=SECRET_TOKEN",
-        "https://@bucket.example/upload?sig=SECRET_TOKEN",
-        "https://bucket.example/upload?sig=SECRET_TOKEN#frag",
-        "https://bucket.example/upload?sig=SECRET_TOKEN#",
-        "not-a-url-SECRET_TOKEN",
-        "",
+        {"upload_url": "https://storage.example.com/presigned?sig=TOKEN"},
+        {},
+        None,
     ],
 )
-async def test_video_upload_url_validation_rejects_and_never_leaks(
-    bad_url: str,
+async def test_video_output_option_raises_value_error(
+    output_value: Any,
 ) -> None:
     called = False
 
@@ -645,127 +649,19 @@ async def test_video_upload_url_validation_rejects_and_never_leaks(
         called = True
         return httpx.Response(500)
 
-    with pytest.raises(ValueError) as exc_info:
+    with pytest.raises(
+        ValueError,
+        match=r"returns the video as a file.*call the .*API directly",
+    ):
         await ai.ops.generate_video(
             _make_model(handler),
             "a fox",
             params=ai.ops.VideoParams(
-                provider_options={"xai": {"output": {"upload_url": bad_url}}}
+                provider_options={"xai": {"output": output_value}}
             ),
         )
 
     assert not called
-    assert "SECRET_TOKEN" not in str(exc_info.value)
-    assert exc_info.value.__cause__ is None
-    assert exc_info.value.__context__ is None
-
-
-async def test_video_upload_url_success_skips_download_and_redacts() -> None:
-    signed_url = (
-        "https://storage.example.com/presigned?X-Amz-Signature=TOPSECRET123"
-    )
-    captured: list[tuple[str, str, dict[str, Any] | None]] = []
-
-    with patch(
-        "ai.models.core.helpers.files.download",
-        new_callable=AsyncMock,
-    ) as mock_dl:
-        result = await ai.ops.generate_video(
-            _make_model(
-                _immediate_done_handler(captured, request_id="req-up-1")
-            ),
-            "a fox",
-            params=ai.ops.VideoParams(
-                provider_options={"xai": {"output": {"upload_url": signed_url}}}
-            ),
-        )
-
-    assert captured[0][2] == {
-        "model": "grok-imagine-video-1.5-lite",
-        "prompt": "a fox",
-        "output": {"upload_url": signed_url},
-    }
-    mock_dl.assert_not_called()
-    assert result.value == []
-    assert result.provider_metadata == {
-        "xai": {
-            "request_id": "req-up-1",
-            "uploaded": True,
-            "duration": 5,
-            "cost_in_usd_ticks": 200000000,
-            "progress": 100,
-        }
-    }
-    assert result.provider_metadata is not None
-    assert "TOPSECRET123" not in json.dumps(result.provider_metadata)
-    assert "video_url" not in result.provider_metadata["xai"]
-
-
-@pytest.mark.parametrize(
-    "fail_stage", ["create_http", "poll_http", "poll_failed"]
-)
-async def test_video_upload_url_never_leaks_in_api_errors(
-    fail_stage: str,
-) -> None:
-    signed_url = "https://storage.example.com/presigned?sig=TOPSECRET999"
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        if req.method == "POST":
-            if fail_stage == "create_http":
-                return httpx.Response(
-                    400,
-                    json={"error": f"Rejected upload_url {signed_url}"},
-                )
-            return httpx.Response(200, json={"request_id": "req-up-err"})
-        if fail_stage == "poll_http":
-            return httpx.Response(
-                503,
-                json={"error": f"Failed uploading to {signed_url}"},
-            )
-        return httpx.Response(
-            200,
-            json={
-                "status": "failed",
-                "error": {
-                    "code": "upload_failed",
-                    "message": f"PUT {signed_url} returned 403",
-                },
-            },
-        )
-
-    with pytest.raises(ai.ProviderAPIError) as exc_info:
-        await ai.ops.generate_video(
-            _make_model(handler),
-            "a fox",
-            params=ai.ops.VideoParams(
-                provider_options={
-                    "xai": {
-                        "output": {"upload_url": signed_url},
-                        "poll_interval": 1,
-                        "poll_timeout": 3,
-                    }
-                }
-            ),
-        )
-
-    err = exc_info.value
-    assert "TOPSECRET999" not in str(err)
-    assert "TOPSECRET999" not in repr(err.body)
-    assert err.http_context is None
-    assert err.__cause__ is None
-    assert err.__context__ is None
-    if fail_stage == "poll_http":
-        assert isinstance(err, ai.ProviderServiceUnavailableError)
-        assert err.is_retryable is False
-        assert err.request_id == "req-up-err"
-        assert "req-up-err" in str(err)
-    elif fail_stage == "poll_failed":
-        assert err.is_retryable is False
-        assert err.request_id == "req-up-err"
-        assert "req-up-err" in str(err)
-    elif fail_stage == "create_http":
-        assert isinstance(err, ai.ProviderBadRequestError)
-        assert err.is_retryable is False
 
 
 async def test_video_plain_image_to_video_and_unused_voice_ids_warning() -> (
@@ -845,25 +741,45 @@ async def test_video_legacy_reference_image_urls_and_statusless_done() -> None:
     assert len(result.value) == 1
 
 
-async def test_video_upload_url_redacted_when_sibling_option_invalid() -> None:
-    signed_url = "https://storage.example.com/put?sig=SIBLING_SECRET"
+async def test_video_poll_interval_is_constant_5s_and_not_consumed() -> None:
+    loop = asyncio.get_running_loop()
+    t0 = loop.time()
+    poll_times: list[float] = []
+    captured_create: list[dict[str, Any]] = []
 
-    with pytest.raises(ValueError) as exc_info:
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.method == "POST":
+            captured_create.append(json.loads(req.content))
+            return httpx.Response(200, json={"request_id": "req-const"})
+        poll_times.append(loop.time() - t0)
+        if len(poll_times) == 1:
+            return httpx.Response(202, json={"status": "pending"})
+        return httpx.Response(
+            200,
+            json={
+                "status": "done",
+                "video": {"url": "https://vidgen.x.ai/c.mp4"},
+            },
+        )
+
+    with patch(
+        "ai.models.core.helpers.files.download",
+        new_callable=AsyncMock,
+        return_value=(_MP4_BYTES, "video/mp4"),
+    ):
         await ai.ops.generate_video(
-            _make_model(lambda _: httpx.Response(500)),
+            _make_model(handler),
             "a fox",
             params=ai.ops.VideoParams(
                 provider_options={
-                    "xai": {
-                        "output": {"upload_url": signed_url},
-                        "poll_interval": -5,
-                    }
+                    "xai": {"poll_interval": 1, "poll_timeout": 20}
                 }
             ),
         )
 
-    assert "SIBLING_SECRET" not in str(exc_info.value)
-    assert exc_info.value.__context__ is None
+    assert poll_times == pytest.approx([0.0, 5.0])
+    assert captured_create[0]["poll_interval"] == 1
+    assert "poll_timeout" not in captured_create[0]
 
 
 @pytest.mark.parametrize("kind", ["503", "connect", "timeout"])
@@ -898,9 +814,7 @@ async def test_video_poll_retries_transient_errors(kind: str) -> None:
             _make_model(handler),
             "a fox",
             params=ai.ops.VideoParams(
-                provider_options={
-                    "xai": {"poll_interval": 2, "poll_timeout": 10}
-                }
+                provider_options={"xai": {"poll_timeout": 12}}
             ),
         )
 
@@ -924,9 +838,7 @@ async def test_video_poll_persistent_retryable_error_stops_at_deadline() -> (
             _make_model(handler),
             "a fox",
             params=ai.ops.VideoParams(
-                provider_options={
-                    "xai": {"poll_interval": 3, "poll_timeout": 7}
-                }
+                provider_options={"xai": {"poll_timeout": 7}}
             ),
         )
 
@@ -1012,9 +924,7 @@ async def test_video_poll_non_retryable_status_stops_after_one_poll(
             _make_model(handler),
             "a fox",
             params=ai.ops.VideoParams(
-                provider_options={
-                    "xai": {"poll_interval": 2.0, "poll_timeout": 10.0}
-                }
+                provider_options={"xai": {"poll_timeout": 10.0}}
             ),
         )
 
@@ -1039,7 +949,7 @@ async def test_video_poll_429_honors_retry_after() -> None:
         if len(poll_times) == 1:
             return httpx.Response(
                 429,
-                headers={"Retry-After": "4"},
+                headers={"Retry-After": "8"},
                 json={"error": "rate limit"},
             )
         return httpx.Response(
@@ -1059,15 +969,13 @@ async def test_video_poll_429_honors_retry_after() -> None:
             _make_model(handler),
             "a fox",
             params=ai.ops.VideoParams(
-                provider_options={
-                    "xai": {"poll_interval": 1.0, "poll_timeout": 10.0}
-                }
+                provider_options={"xai": {"poll_timeout": 20.0}}
             ),
         )
 
     assert len(result.value) == 1
     assert len(poll_times) == 2
-    assert poll_times == [pytest.approx(0.0), pytest.approx(4.0)]
+    assert poll_times == [pytest.approx(0.0), pytest.approx(8.0)]
 
 
 async def test_video_poll_503_until_deadline_raises_last_error() -> None:
@@ -1083,7 +991,7 @@ async def test_video_poll_503_until_deadline_raises_last_error() -> None:
             # Deliver the final 503 right as the deadline arrives so the
             # post-poll remaining <= 0 check runs with last_poll_err set.
             try:
-                await asyncio.sleep(1.0)
+                await asyncio.sleep(2.0)
             except asyncio.CancelledError:
                 return httpx.Response(503, text="upstream down")
         return httpx.Response(503, text="upstream down")
@@ -1093,9 +1001,7 @@ async def test_video_poll_503_until_deadline_raises_last_error() -> None:
             _make_model(handler),
             "a fox",
             params=ai.ops.VideoParams(
-                provider_options={
-                    "xai": {"poll_interval": 2.0, "poll_timeout": 5.0}
-                }
+                provider_options={"xai": {"poll_timeout": 12.0}}
             ),
         )
 
@@ -1106,10 +1012,10 @@ async def test_video_poll_503_until_deadline_raises_last_error() -> None:
     assert len(poll_times) == 3
     assert poll_times == [
         pytest.approx(0.0),
-        pytest.approx(2.0),
-        pytest.approx(4.0),
+        pytest.approx(5.0),
+        pytest.approx(10.0),
     ]
-    assert loop.time() - t0 == pytest.approx(5.0)
+    assert loop.time() - t0 == pytest.approx(12.0)
 
 
 async def test_video_poll_503_then_pending_until_deadline_raises_timeout() -> (
@@ -1132,9 +1038,7 @@ async def test_video_poll_503_then_pending_until_deadline_raises_timeout() -> (
             _make_model(handler),
             "a fox",
             params=ai.ops.VideoParams(
-                provider_options={
-                    "xai": {"poll_interval": 2.0, "poll_timeout": 5.0}
-                }
+                provider_options={"xai": {"poll_timeout": 12.0}}
             ),
         )
 
@@ -1145,10 +1049,10 @@ async def test_video_poll_503_then_pending_until_deadline_raises_timeout() -> (
     assert len(poll_times) == 3
     assert poll_times == [
         pytest.approx(0.0),
-        pytest.approx(2.0),
-        pytest.approx(4.0),
+        pytest.approx(5.0),
+        pytest.approx(10.0),
     ]
-    assert loop.time() - t0 == pytest.approx(5.0)
+    assert loop.time() - t0 == pytest.approx(12.0)
 
 
 @pytest.mark.parametrize(
@@ -1188,35 +1092,7 @@ async def test_video_post_create_errors_keep_request_id_and_non_retryable(
     assert err.is_retryable is False
 
 
-async def test_video_upload_url_omits_storage_error_and_no_req_id() -> None:
-    secret = "https://storage.example.com/out.mp4?sig=STORAGE_SECRET"
-
-    def done_handler(req: httpx.Request) -> httpx.Response:
-        if req.method == "POST":
-            return httpx.Response(200, json={"request_id": "req-st"})
-        return httpx.Response(
-            200,
-            json={
-                "status": "done",
-                "video": {
-                    "url": "",
-                    "storage_error": f"PUT {secret} returned 403",
-                },
-            },
-        )
-
-    res = await ai.ops.generate_video(
-        _make_model(done_handler),
-        "a fox",
-        params=ai.ops.VideoParams(
-            provider_options={"xai": {"output": {"upload_url": secret}}}
-        ),
-    )
-    assert res.provider_metadata is not None
-    assert "storage_error" not in res.provider_metadata["xai"]
-    assert "STORAGE_SECRET" not in json.dumps(res.provider_metadata)
-
-    # Without output.upload_url, storage_error is kept.
+async def test_video_storage_error_kept_in_metadata() -> None:
     def plain_done_handler(req: httpx.Request) -> httpx.Response:
         if req.method == "POST":
             return httpx.Response(200, json={"request_id": "req-st2"})
@@ -1241,21 +1117,6 @@ async def test_video_upload_url_omits_storage_error_and_no_req_id() -> None:
         )
     assert plain.provider_metadata is not None
     assert plain.provider_metadata["xai"]["storage_error"] == "quota exceeded"
-
-    # V14: missing request_id must not leak create response body.
-    def no_id_handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"echo": secret})
-
-    with pytest.raises(ai.ProviderResponseError) as exc_info:
-        await ai.ops.generate_video(
-            _make_model(no_id_handler),
-            "a fox",
-            params=ai.ops.VideoParams(
-                provider_options={"xai": {"output": {"upload_url": secret}}}
-            ),
-        )
-    assert exc_info.value.body is None
-    assert "STORAGE_SECRET" not in str(exc_info.value)
 
 
 async def test_video_extra_options_and_public_url_fallback() -> None:
@@ -1366,3 +1227,35 @@ async def test_video_storage_options_and_keyframe_spelling_validation(
         )
 
     assert not called
+
+
+async def test_video_invalid_provider_options_raises_type_error() -> None:
+    model = _make_model(lambda _: httpx.Response(500))
+    with pytest.raises(TypeError, match="provider_options"):
+        await ai.ops.generate_video(
+            model,
+            "a fox",
+            params=ai.ops.VideoParams(provider_options={"xai": "bad"}),
+        )
+
+
+async def test_video_provider_metadata_uses_literal_xai_key() -> None:
+    captured: list[tuple[str, str, dict[str, Any] | None]] = []
+    provider = ai.get_provider(
+        "xai",
+        base_url="https://xai.test/v1",
+        api_key="xai-test",
+        client=httpx.AsyncClient(
+            transport=httpx.MockTransport(_immediate_done_handler(captured))
+        ),
+    ).model_copy(update={"name": "custom-xai"})
+    model = ai.Model(id="grok-imagine-video-1.5-lite", provider=provider)
+    with patch(
+        "ai.models.core.helpers.files.download",
+        new_callable=AsyncMock,
+        return_value=(_MP4_BYTES, "video/mp4"),
+    ):
+        result = await ai.ops.generate_video(model, "a fox")
+
+    assert result.provider_metadata is not None
+    assert list(result.provider_metadata.keys()) == ["xai"]

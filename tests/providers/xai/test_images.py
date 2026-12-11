@@ -13,6 +13,7 @@ import pytest
 import ai
 from ai.models.core.helpers import files as files_helper
 from ai.types import messages as messages_
+from ai.types import usage
 
 _FIXTURES = Path(__file__).parent / "fixtures"
 _PNG_BYTES = (
@@ -78,10 +79,10 @@ async def test_image_generation_b64_n2_from_live_capture() -> None:
     assert all(part.media_type == "image/jpeg" for part in result.value)
     expected_b64 = fixture["response"]["body"]["data"][0]["b64_json"]
     assert result.value[0].data == expected_b64
+    assert result.usage == usage.Usage(raw={"cost_in_usd_ticks": 400000000})
     assert result.provider_metadata == {
         "xai": {
             "images": [{}, {}],
-            "cost_in_usd_ticks": 400000000,
         }
     }
     assert result.warnings == []
@@ -123,10 +124,10 @@ async def test_image_generation_url_downloads_and_uses_mime_type() -> None:
     assert len(result.value) == 1
     assert result.value[0].data == _JPEG_BYTES
     assert result.value[0].media_type == "image/jpeg"
+    assert result.usage == usage.Usage(raw={"cost_in_usd_ticks": 200000000})
     assert result.provider_metadata == {
         "xai": {
             "images": [{"url": expected_url}],
-            "cost_in_usd_ticks": 200000000,
         }
     }
 
@@ -145,6 +146,7 @@ async def test_image_media_type_fallback_to_magic_bytes_and_png() -> None:
 
     result = await ai.ops.generate_image(_make_model(handler), "test")
 
+    assert result.usage is None
     assert [part.media_type for part in result.value] == [
         "image/jpeg",
         "image/png",
@@ -215,6 +217,7 @@ async def test_image_all_provider_options_and_metadata_fields() -> None:
             "public_url": {"expires_after": 3600},
         },
     }
+    assert result.usage == usage.Usage(raw={"cost_in_usd_ticks": 600000000})
     assert result.provider_metadata == {
         "xai": {
             "images": [
@@ -229,7 +232,6 @@ async def test_image_all_provider_options_and_metadata_fields() -> None:
                     },
                 }
             ],
-            "cost_in_usd_ticks": 600000000,
         }
     }
 
@@ -307,8 +309,9 @@ async def test_image_edit_single_input_uses_image_field() -> None:
         "type": "image_url",
     }
     assert "images" not in body
+    assert result.usage == usage.Usage(raw={"cost_in_usd_ticks": 220000000})
     assert result.provider_metadata is not None
-    assert result.provider_metadata["xai"]["cost_in_usd_ticks"] == 220000000
+    assert "cost_in_usd_ticks" not in result.provider_metadata["xai"]
 
 
 async def test_image_edit_multiple_input_types() -> None:
@@ -508,3 +511,55 @@ async def test_image_storage_options_validation(
         )
 
     assert not called
+
+
+async def test_image_invalid_provider_options_raises_type_error() -> None:
+    model = _make_model(
+        lambda _: httpx.Response(200, json={"data": [{"b64_json": _PNG_B64}]})
+    )
+    with pytest.raises(TypeError, match="provider_options"):
+        await ai.ops.generate_image(
+            model,
+            "fox",
+            params=ai.ops.ImageParams(provider_options={"xai": "bad"}),
+        )
+
+
+async def test_image_unknown_provider_options_passed_through() -> None:
+    captured_body: dict[str, Any] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        captured_body.update(json.loads(req.content))
+        return httpx.Response(200, json={"data": [{"b64_json": _PNG_B64}]})
+
+    await ai.ops.generate_image(
+        _make_model(handler),
+        "fox",
+        params=ai.ops.ImageParams(
+            provider_options={
+                "xai": {"custom_flag": "yes", "ignored_none": None}
+            }
+        ),
+    )
+
+    assert captured_body["custom_flag"] == "yes"
+    assert "ignored_none" not in captured_body
+
+
+async def test_image_provider_metadata_uses_literal_xai_key() -> None:
+    provider = ai.get_provider(
+        "xai",
+        base_url="https://xai.test/v1",
+        api_key="xai-test",
+        client=httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(
+                    200, json={"data": [{"b64_json": _PNG_B64}]}
+                )
+            )
+        ),
+    ).model_copy(update={"name": "custom-xai"})
+    model = ai.Model(id="grok-imagine-image", provider=provider)
+    result = await ai.ops.generate_image(model, "fox")
+
+    assert result.provider_metadata == {"xai": {"images": [{}]}}

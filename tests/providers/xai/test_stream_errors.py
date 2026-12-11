@@ -78,6 +78,14 @@ async def test_wrong_key_400_raises_auth_error_before_stream_start() -> None:
             "StreamStart",
         ),
         (
+            b"event: error\n"
+            b'data: {"type":"error","code":"overloaded_error",'
+            b'"message":"overloaded"}\n\n',
+            ai_errors.ProviderOverloadedError,
+            True,
+            "StreamStart",
+        ),
+        (
             b"event: response.failed\n"
             b'data: {"type":"response.failed","response":{"status":"failed",'
             b'"error":{"code":"invalid_api_key","message":"bad key"}}}\n\n',
@@ -159,6 +167,44 @@ async def test_truncated_stream_without_terminal_event_raises_incomplete() -> (
                 last_event = type(ev).__name__
     assert caught.value.is_retryable is True
     assert last_event == "TextEnd"
+
+
+async def test_truncated_stream_closes_text_and_reasoning_only_not_tools() -> (
+    None
+):
+    sse = (
+        b"event: response.output_item.added\n"
+        b'data: {"type":"response.output_item.added","output_index":0,"item":'
+        b'{"id":"rs_1","type":"reasoning","summary":[]}}\n\n'
+        b"event: response.output_item.added\n"
+        b'data: {"type":"response.output_item.added","output_index":1,"item":'
+        b'{"id":"fc_1","call_id":"call_1","type":"function_call",'
+        b'"name":"get_weather","arguments":""}}\n\n'
+        b"event: response.output_item.added\n"
+        b'data: {"type":"response.output_item.added","output_index":2,"item":'
+        b'{"id":"ws_1","type":"web_search_call","status":"in_progress"}}\n\n'
+        b"event: response.output_text.delta\n"
+        b'data: {"type":"response.output_text.delta","item_id":"m1",'
+        b'"output_index":3,"delta":"Hi"}\n\n'
+    )
+    model = _model(
+        httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            content=sse,
+        )
+    )
+    seen: list[str] = []
+    with pytest.raises(ai_errors.ProviderIncompleteResponseError):
+        async with ai.stream(model, [ai.user_message("hi")]) as s:
+            async for ev in s:
+                seen.append(type(ev).__name__)
+
+    assert "TextEnd" in seen
+    assert "ReasoningEnd" in seen
+    assert "ToolEnd" not in seen
+    assert "BuiltinToolEnd" not in seen
+    assert "BuiltinToolResult" not in seen
 
 
 @pytest.mark.parametrize(

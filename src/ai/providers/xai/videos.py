@@ -41,14 +41,12 @@ _KNOWN_OPTION_KEYS: frozenset[str] = frozenset(
         "reference_voice_ids",
         "keyframes",
         "resolution",
-        "output",
         "storage_options",
         "user",
-        "poll_interval",
         "poll_timeout",
     }
 )
-_DEFAULT_POLL_INTERVAL = 5.0
+_POLL_INTERVAL = 5.0
 _DEFAULT_POLL_TIMEOUT = 600.0
 
 
@@ -60,10 +58,8 @@ class _VideoOptions:
     reference_voice_ids: tuple[str, ...] = ()
     keyframes: tuple[tuple[str, float], ...] = ()
     resolution: _VideoResolution | None = None
-    upload_url: str | None = None
     storage_options: dict[str, Any] | None = None
     user: str | None = None
-    poll_interval: float = _DEFAULT_POLL_INTERVAL
     poll_timeout: float = _DEFAULT_POLL_TIMEOUT
     extra: dict[str, Any] = dataclasses.field(default_factory=dict)
 
@@ -74,22 +70,6 @@ def _is_positive_number(value: Any) -> TypeGuard[int | float]:
         and not isinstance(value, bool)
         and value > 0
     )
-
-
-def _validate_upload_url(value: Any) -> str:
-    if not isinstance(value, str) or not value or "#" in value:
-        raise ValueError("Invalid upload URL")
-    parsed = urllib.parse.urlsplit(value)
-    if (
-        parsed.scheme != "https"
-        or not parsed.hostname
-        or parsed.username is not None
-        or parsed.password is not None
-        or "@" in parsed.netloc
-        or parsed.fragment != ""
-    ):
-        raise ValueError("Invalid upload URL")
-    return value
 
 
 def _parse_str_list(
@@ -143,128 +123,102 @@ def _parse_keyframes(raw: Any) -> tuple[tuple[str, float], ...]:
     return tuple(parsed)
 
 
-def _parse_options(raw_opts: Any) -> _VideoOptions:
+def _parse_options(raw_opts: Any, *, opt_key: str = "xai") -> _VideoOptions:
     if raw_opts is None:
         return _VideoOptions()
     if not isinstance(raw_opts, Mapping):
-        raise ValueError("provider_options['xai'] must be a mapping")
+        raise TypeError(f"provider_options[{opt_key!r}] must be a mapping")
 
-    has_output = raw_opts.get("output") is not None
-    validation_failed = False
-    try:
-        mode = raw_opts.get("mode")
-        if mode is not None:
-            if not isinstance(mode, str) or mode not in _VALID_MODES:
-                raise ValueError(f"Unsupported xAI video mode: {mode!r}")
+    if "output" in raw_opts:
+        raise ValueError(
+            "The xAI video adapter returns the video as a file; "
+            "for delivery to your own bucket, call the xAI API directly."
+        )
 
-        video_url = raw_opts.get("video_url")
-        if video_url is not None and (
-            not isinstance(video_url, str) or not video_url
+    mode = raw_opts.get("mode")
+    if mode is not None:
+        if not isinstance(mode, str) or mode not in _VALID_MODES:
+            raise ValueError(f"Unsupported xAI video mode: {mode!r}")
+
+    video_url = raw_opts.get("video_url")
+    if video_url is not None and (
+        not isinstance(video_url, str) or not video_url
+    ):
+        raise ValueError(
+            "provider_options['xai']['video_url'] must be a non-empty string"
+        )
+    if mode in {"edit-video", "extend-video"} and video_url is None:
+        raise ValueError(
+            "provider_options['xai']['video_url'] "
+            f"is required for {mode!r} mode"
+        )
+
+    ref_image_urls: tuple[str, ...] = ()
+    if raw_opts.get("reference_image_urls") is not None:
+        ref_image_urls = _parse_str_list(
+            raw_opts["reference_image_urls"],
+            name="reference_image_urls",
+            min_len=1,
+            max_len=7,
+        )
+
+    ref_voice_ids: tuple[str, ...] = ()
+    if raw_opts.get("reference_voice_ids") is not None:
+        ref_voice_ids = _parse_str_list(
+            raw_opts["reference_voice_ids"],
+            name="reference_voice_ids",
+            max_len=3,
+        )
+
+    keyframes: tuple[tuple[str, float], ...] = ()
+    if raw_opts.get("keyframes") is not None:
+        keyframes = _parse_keyframes(raw_opts["keyframes"])
+
+    resolution = raw_opts.get("resolution")
+    if resolution is not None:
+        if (
+            not isinstance(resolution, str)
+            or resolution not in _VALID_RESOLUTIONS
         ):
             raise ValueError(
-                "provider_options['xai']['video_url'] "
-                "must be a non-empty string"
+                f"Unsupported xAI video resolution: {resolution!r}"
             )
-        if mode in {"edit-video", "extend-video"} and video_url is None:
+
+    storage_options = (
+        images._parse_storage_options(raw_opts["storage_options"])
+        if raw_opts.get("storage_options") is not None
+        else None
+    )
+
+    user = raw_opts.get("user")
+    if user is not None and not isinstance(user, str):
+        raise ValueError("provider_options['xai']['user'] must be a string")
+
+    poll_timeout = _DEFAULT_POLL_TIMEOUT
+    if raw_opts.get("poll_timeout") is not None:
+        if not _is_positive_number(raw_opts["poll_timeout"]):
             raise ValueError(
-                "provider_options['xai']['video_url'] "
-                f"is required for {mode!r} mode"
+                "provider_options['xai']['poll_timeout'] must be positive"
             )
+        poll_timeout = float(raw_opts["poll_timeout"])
 
-        ref_image_urls: tuple[str, ...] = ()
-        if raw_opts.get("reference_image_urls") is not None:
-            ref_image_urls = _parse_str_list(
-                raw_opts["reference_image_urls"],
-                name="reference_image_urls",
-                min_len=1,
-                max_len=7,
-            )
-
-        ref_voice_ids: tuple[str, ...] = ()
-        if raw_opts.get("reference_voice_ids") is not None:
-            ref_voice_ids = _parse_str_list(
-                raw_opts["reference_voice_ids"],
-                name="reference_voice_ids",
-                max_len=3,
-            )
-
-        keyframes: tuple[tuple[str, float], ...] = ()
-        if raw_opts.get("keyframes") is not None:
-            keyframes = _parse_keyframes(raw_opts["keyframes"])
-
-        resolution = raw_opts.get("resolution")
-        if resolution is not None:
-            if (
-                not isinstance(resolution, str)
-                or resolution not in _VALID_RESOLUTIONS
-            ):
-                raise ValueError(
-                    f"Unsupported xAI video resolution: {resolution!r}"
-                )
-
-        upload_url: str | None = None
-        if has_output:
-            output_opt = raw_opts["output"]
-            if not isinstance(output_opt, Mapping):
-                raise ValueError("Invalid output option")
-            upload_url = _validate_upload_url(output_opt.get("upload_url"))
-
-        storage_options = (
-            images._parse_storage_options(raw_opts["storage_options"])
-            if raw_opts.get("storage_options") is not None
-            else None
-        )
-
-        user = raw_opts.get("user")
-        if user is not None and not isinstance(user, str):
-            raise ValueError("provider_options['xai']['user'] must be a string")
-
-        poll_interval = _DEFAULT_POLL_INTERVAL
-        if raw_opts.get("poll_interval") is not None:
-            if not _is_positive_number(raw_opts["poll_interval"]):
-                raise ValueError(
-                    "provider_options['xai']['poll_interval'] must be positive"
-                )
-            poll_interval = float(raw_opts["poll_interval"])
-
-        poll_timeout = _DEFAULT_POLL_TIMEOUT
-        if raw_opts.get("poll_timeout") is not None:
-            if not _is_positive_number(raw_opts["poll_timeout"]):
-                raise ValueError(
-                    "provider_options['xai']['poll_timeout'] must be positive"
-                )
-            poll_timeout = float(raw_opts["poll_timeout"])
-
-        extra = {
-            k: v
-            for k, v in raw_opts.items()
-            if k not in _KNOWN_OPTION_KEYS and v is not None
-        }
-        return _VideoOptions(
-            mode=mode,  # type: ignore[arg-type]
-            video_url=video_url,
-            reference_image_urls=ref_image_urls,
-            reference_voice_ids=ref_voice_ids,
-            keyframes=keyframes,
-            resolution=resolution,  # type: ignore[arg-type]
-            upload_url=upload_url,
-            storage_options=storage_options,
-            user=user,
-            poll_interval=poll_interval,
-            poll_timeout=poll_timeout,
-            extra=extra,
-        )
-    except ValueError:
-        if not has_output:
-            raise
-        validation_failed = True
-
-    if validation_failed:
-        # Never leak a signed upload URL via diagnostics or __context__.
-        raise ValueError(
-            "Invalid xAI video provider options for upload delivery."
-        )
-    raise AssertionError("unreachable")
+    extra = {
+        k: v
+        for k, v in raw_opts.items()
+        if k not in _KNOWN_OPTION_KEYS and v is not None
+    }
+    return _VideoOptions(
+        mode=mode,  # type: ignore[arg-type]
+        video_url=video_url,
+        reference_image_urls=ref_image_urls,
+        reference_voice_ids=ref_voice_ids,
+        keyframes=keyframes,
+        resolution=resolution,  # type: ignore[arg-type]
+        storage_options=storage_options,
+        user=user,
+        poll_timeout=poll_timeout,
+        extra=extra,
+    )
 
 
 def _detect_any_media_type(data: bytes | str) -> str | None:
@@ -319,31 +273,22 @@ def _rebuild_api_error(
     exc: ai_errors.ProviderAPIError,
     *,
     provider: str,
-    message: str | None = None,
-    request_id: str | None = None,
-    is_retryable: bool | None = None,
-    sanitize: bool = False,
+    request_id: str,
+    is_retryable: bool = False,
 ) -> ai_errors.ProviderAPIError:
-    """Rebuild an API error with request_id, retryability, or redaction."""
-    msg = message if message is not None else exc.message
-    if request_id is not None:
-        msg = _with_request_id(msg, request_id)
+    """Rebuild an API error with request_id and retryability."""
+    msg = _with_request_id(exc.message, request_id)
     kwargs: dict[str, Any] = {
         "provider": provider,
-        "request_id": request_id if request_id is not None else exc.request_id,
-        "is_retryable": (
-            exc.is_retryable if is_retryable is None else is_retryable
-        ),
+        "request_id": request_id,
+        "is_retryable": is_retryable,
         "retry_after": exc.retry_after,
+        "http_context": exc.http_context,
+        "body": exc.body,
+        "code": exc.code,
+        "param": exc.param,
+        "error_type": exc.type,
     }
-    if not sanitize:
-        kwargs.update(
-            http_context=exc.http_context,
-            body=exc.body,
-            code=exc.code,
-            param=exc.param,
-            error_type=exc.type,
-        )
     if isinstance(exc, ai_errors.ProviderModelNotFoundError):
         return ai_errors.ProviderModelNotFoundError(
             msg, model_id=exc.model_id, **kwargs
@@ -360,13 +305,8 @@ async def generate_video(
     provider: str,
 ) -> items.Item[list[types.messages.FilePart]]:
     """Generate, edit, or extend videos via the xAI video endpoints."""
-    raw_opts = (
-        params.provider_options.get(provider)
-        if provider in params.provider_options
-        else params.provider_options.get("xai")
-    )
-    opts = _parse_options(raw_opts)
-    has_upload_url = opts.upload_url is not None
+    opt_key = provider if provider in params.provider_options else "xai"
+    opts = _parse_options(params.provider_options.get(opt_key), opt_key=opt_key)
 
     warnings: list[items.Warning] = []
     frame_images = list(prompt.frame_images)
@@ -507,8 +447,6 @@ async def generate_video(
     body: dict[str, Any] = {"model": model.id}
     if prompt.text is not None:
         body["prompt"] = prompt.text
-    if opts.upload_url is not None:
-        body["output"] = {"upload_url": opts.upload_url}
 
     if not is_edit and params.duration is not None:
         body["duration"] = params.duration
@@ -554,18 +492,13 @@ async def generate_video(
         body["storage_options"] = opts.storage_options
 
     if opts.keyframes:
-        if model.id != "grok-imagine-video-1.5" or is_edit or is_extension:
+        if is_edit or is_extension:
             mode_label = "video editing" if is_edit else "video extension"
-            details = (
-                'xAI only supports keyframes with "grok-imagine-video-1.5".'
-                if model.id != "grok-imagine-video-1.5"
-                else f"xAI {mode_label} does not support keyframes."
-            )
             warnings.append(
                 items.Warning(
                     kind="unsupported",
                     feature="keyframes",
-                    details=details,
+                    details=f"xAI {mode_label} does not support keyframes.",
                 )
             )
         else:
@@ -598,24 +531,15 @@ async def generate_video(
 
     if last_frame is not None:
         last_kind, last_url = _media_kind_and_url(last_frame)
-        if (
-            model.id != "grok-imagine-video-1.5"
-            or is_edit
-            or is_extension
-            or last_kind == "video"
-        ):
-            details = (
-                'xAI only supports last_frame with "grok-imagine-video-1.5". '
-                "The last frame was ignored."
-                if model.id != "grok-imagine-video-1.5"
-                else "xAI only accepts an image last_frame for video "
-                "generation. The last frame was ignored."
-            )
+        if is_edit or is_extension or last_kind == "video":
             warnings.append(
                 items.Warning(
                     kind="unsupported",
                     feature="frame_images",
-                    details=details,
+                    details=(
+                        "xAI only accepts an image last_frame for video "
+                        "generation. The last frame was ignored."
+                    ),
                 )
             )
         else:
@@ -677,32 +601,6 @@ async def generate_video(
                 )
             body["reference_audios"] = all_audio_refs[:3]
 
-        if body.get("resolution") == "1080p":
-            warnings.append(
-                items.Warning(
-                    kind="unsupported",
-                    feature="resolution",
-                    details=(
-                        "xAI reference-to-video is limited to 720p. "
-                        "The request was downgraded from 1080p to 720p."
-                    ),
-                )
-            )
-            body["resolution"] = "720p"
-
-    if body.get("resolution") == "1080p" and model.id == "grok-imagine-video":
-        warnings.append(
-            items.Warning(
-                kind="unsupported",
-                feature="resolution",
-                details=(
-                    'xAI model "grok-imagine-video" does not support 1080p. '
-                    'Use "grok-imagine-video-1.5" for 1080p, or a lower '
-                    "resolution. The request was sent with 1080p."
-                ),
-            )
-        )
-
     if classified_refs and not is_r2v:
         warnings.append(
             items.Warning(
@@ -762,9 +660,7 @@ async def generate_video(
         accept_202: bool = False,
         req_id: str | None = None,
     ) -> tuple[Any, ai_errors.ProviderAPIError | None]:
-        """Run a video request and parse JSON without leaking context."""
-        err: ai_errors.ProviderAPIError | None = None
-        retryable_err: ai_errors.ProviderAPIError | None = None
+        """Run a video request and parse JSON."""
         try:
             coro = client.request(
                 method,
@@ -777,39 +673,20 @@ async def generate_video(
                     resp = await coro
             else:
                 resp = await coro
-        except TimeoutError:
-            err = _timeout_error(req_id)
+        except TimeoutError as exc:
+            raise _timeout_error(req_id) from exc
         except ai_errors.ProviderAPIError as exc:
             if req_id is None:
-                if not has_upload_url:
-                    raise
-                err = _rebuild_api_error(
-                    exc,
-                    provider=provider,
-                    message="xAI video upload request failed.",
-                    sanitize=True,
-                )
-            else:
-                rebuilt = _rebuild_api_error(
-                    exc,
-                    provider=provider,
-                    message=(
-                        "xAI video upload status request failed."
-                        if has_upload_url
-                        else None
-                    ),
-                    request_id=req_id,
-                    is_retryable=False,
-                    sanitize=has_upload_url,
-                )
-                if exc.is_retryable:
-                    retryable_err = rebuilt
-                else:
-                    err = rebuilt
-        if err is not None:
-            raise err
-        if retryable_err is not None:
-            return None, retryable_err
+                raise
+            rebuilt = _rebuild_api_error(
+                exc,
+                provider=provider,
+                request_id=req_id,
+                is_retryable=False,
+            )
+            if exc.is_retryable:
+                return None, rebuilt
+            raise rebuilt from exc
 
         # xAI answers HTTP 202 while running, sometimes with an empty body.
         if accept_202 and resp.status_code == 202:
@@ -823,7 +700,6 @@ async def generate_video(
                 parsed if isinstance(parsed, Mapping) else {"status": "pending"}
             ), None
 
-        parse_err: ai_errors.ProviderResponseError | None = None
         try:
             return resp.json(), None
         except ValueError as exc:
@@ -831,22 +707,13 @@ async def generate_video(
             msg = f"Invalid JSON in xAI video {label} response"
             if req_id is not None:
                 msg = _with_request_id(msg, req_id)
-            if has_upload_url:
-                parse_err = ai_errors.ProviderResponseError(
-                    msg,
-                    provider=provider,
-                    request_id=req_id,
-                    is_retryable=False,
-                )
-            else:
-                raise ai_errors.ProviderResponseError(
-                    msg,
-                    provider=provider,
-                    request_id=req_id,
-                    body=resp.text,
-                    is_retryable=False,
-                ) from exc
-        raise parse_err
+            raise ai_errors.ProviderResponseError(
+                msg,
+                provider=provider,
+                request_id=req_id,
+                body=resp.text,
+                is_retryable=False,
+            ) from exc
 
     create_data, _ = await _request_json(
         "POST", endpoint, json_body=body, model_id=model.id
@@ -861,7 +728,7 @@ async def generate_video(
         raise ai_errors.ProviderResponseError(
             "No request_id returned from xAI video API.",
             provider=provider,
-            body=None if has_upload_url else create_data,
+            body=create_data,
             is_retryable=False,
         )
 
@@ -872,7 +739,7 @@ async def generate_video(
             _with_request_id(msg, request_id),
             provider=provider,
             request_id=request_id,
-            body=None if has_upload_url else body,
+            body=body,
             code=code,
             is_retryable=False,
         )
@@ -896,7 +763,7 @@ async def generate_video(
         )
         if poll_err is not None:
             last_poll_err = poll_err
-            sleep_delay = max(opts.poll_interval, poll_err.retry_after or 0.0)
+            sleep_delay = max(_POLL_INTERVAL, poll_err.retry_after or 0.0)
         else:
             last_poll_err = None
             if not isinstance(status_data, Mapping):
@@ -912,9 +779,7 @@ async def generate_video(
                     code="expired",
                 )
             if status == "failed":
-                if not has_upload_url and isinstance(
-                    status_data.get("error"), Mapping
-                ):
+                if isinstance(status_data.get("error"), Mapping):
                     err = errors.map_stream_error(
                         status_data, provider=provider
                     )
@@ -951,43 +816,35 @@ async def generate_video(
                     file_output.get("public_url") if file_output else None
                 )
                 if not isinstance(video_url, str) or not video_url:
-                    video_url = None
-
-                if not has_upload_url and video_url is None:
                     raise _poll_response_error(
                         "Video generation completed but no video URL was "
                         "returned.",
                         dict(status_data),
                     )
 
-                if has_upload_url:
-                    file_parts: list[types.messages.FilePart] = []
-                else:
-                    assert video_url is not None
-                    downloaded, content_type = await files_helper.download(
-                        video_url
+                downloaded, content_type = await files_helper.download(
+                    video_url
+                )
+                header_type = (
+                    content_type
+                    if content_type and content_type.startswith("video/")
+                    else None
+                )
+                media_type = (
+                    header_type
+                    or types.media.detect_video_media_type(downloaded)
+                    or "video/mp4"
+                )
+                file_parts = [
+                    types.messages.FilePart(
+                        data=downloaded, media_type=media_type
                     )
-                    header_type = (
-                        content_type
-                        if content_type and content_type.startswith("video/")
-                        else None
-                    )
-                    media_type = (
-                        header_type
-                        or types.media.detect_video_media_type(downloaded)
-                        or "video/mp4"
-                    )
-                    file_parts = [
-                        types.messages.FilePart(
-                            data=downloaded, media_type=media_type
-                        )
-                    ]
+                ]
 
-                xai_meta: dict[str, Any] = {"request_id": request_id}
-                if has_upload_url:
-                    xai_meta["uploaded"] = True
-                elif video_url is not None:
-                    xai_meta["video_url"] = video_url
+                xai_meta: dict[str, Any] = {
+                    "request_id": request_id,
+                    "video_url": video_url,
+                }
                 if video.get("duration") is not None:
                     xai_meta["duration"] = video["duration"]
                 usage = status_data.get("usage")
@@ -1004,10 +861,7 @@ async def generate_video(
                         for key in images._FILE_OUTPUT_KEYS
                         if file_output.get(key) is not None
                     }
-                if (
-                    not has_upload_url
-                    and video.get("storage_error") is not None
-                ):
+                if video.get("storage_error") is not None:
                     xai_meta["storage_error"] = video["storage_error"]
 
                 return items.Item(
@@ -1015,7 +869,7 @@ async def generate_video(
                     warnings=warnings,
                     provider_metadata={"xai": xai_meta},
                 )
-            sleep_delay = opts.poll_interval
+            sleep_delay = _POLL_INTERVAL
 
         remaining = deadline - loop.time()
         if remaining <= 0:

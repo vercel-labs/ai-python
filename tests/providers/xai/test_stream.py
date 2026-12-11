@@ -80,7 +80,6 @@ async def test_plain_text_stream_usage_and_metadata() -> None:
     assert end.usage.raw["cost_in_usd_ticks"] == 1418500
     assert end.provider_metadata == {
         "xai": {
-            "cost_in_usd_ticks": 1418500,
             "service_tier": "default",
         }
     }
@@ -142,6 +141,33 @@ async def test_synthetic_finish_reasons_content_filter_and_other() -> None:
     assert s2.message.provider_metadata == {"xai": {"status": "cancelled"}}
 
 
+async def test_incomplete_response_with_function_call_reports_length() -> None:
+    sse = (
+        b"event: response.output_item.added\n"
+        b'data: {"type":"response.output_item.added","output_index":0,"item":'
+        b'{"id":"fc_1","call_id":"call_1","type":"function_call",'
+        b'"name":"get_weather","arguments":""}}\n\n'
+        b"event: response.function_call_arguments.delta\n"
+        b'data: {"type":"response.function_call_arguments.delta",'
+        b'"item_id":"fc_1","output_index":0,"delta":"{\\"city\\":\\"Tok"}\n\n'
+        b"event: response.incomplete\n"
+        b'data: {"type":"response.incomplete","response":{"id":"r1",'
+        b'"model":"grok-4.7","status":"incomplete",'
+        b'"incomplete_details":{"reason":"max_output_tokens"},"output":['
+        b'{"id":"fc_1","call_id":"call_1","type":"function_call",'
+        b'"name":"get_weather","arguments":"{\\"city\\":\\"Tok"}]}}\n\n'
+    )
+    model = _make_model(sse)
+    seen: list[events_.Event] = []
+    async with ai.stream(model, [ai.user_message("hi")]) as s:
+        async for ev in s:
+            seen.append(ev)
+
+    assert any(isinstance(e, events_.ToolEnd) for e in seen)
+    assert isinstance(seen[-1], events_.StreamEnd)
+    assert seen[-1].finish_reason == "length"
+
+
 async def test_reasoning_summary_encrypted_metadata_and_turn2_replay() -> None:
     reasoning_sse = (FIXTURES / "responses_reasoning.sse").read_bytes()
     plain_sse = (FIXTURES / "responses_plain_text.sse").read_bytes()
@@ -163,8 +189,9 @@ async def test_reasoning_summary_encrypted_metadata_and_turn2_replay() -> None:
     assert rp.provider_metadata is not None
     xai_meta = rp.provider_metadata["xai"]
     assert xai_meta["item_id"] == "rs_acbb8627-314f-9fb8-aece-a0c45306f86e"
-    assert isinstance(xai_meta["encrypted_content"], str)
-    assert len(xai_meta["encrypted_content"]) > 100
+    assert isinstance(xai_meta["reasoning_encrypted_content"], str)
+    assert len(xai_meta["reasoning_encrypted_content"]) > 100
+    assert "encrypted_content" not in xai_meta
     assert "raw_item" not in xai_meta
     assert s1.text == "150 miles."
 
@@ -190,7 +217,7 @@ async def test_reasoning_summary_encrypted_metadata_and_turn2_replay() -> None:
     )
     assert (
         replayed_reasoning[0]["encrypted_content"]
-        == xai_meta["encrypted_content"]
+        == xai_meta["reasoning_encrypted_content"]
     )
     assert replayed_reasoning[0]["status"] == "completed"
 
@@ -213,7 +240,7 @@ async def test_multiple_reasoning_items_with_empty_text() -> None:
     assert all(p.text == "" for p in reasoning_parts)
     assert all(
         p.provider_metadata
-        and p.provider_metadata["xai"].get("encrypted_content")
+        and p.provider_metadata["xai"].get("reasoning_encrypted_content")
         for p in reasoning_parts
     )
     starts = [e for e in seen if isinstance(e, events_.ReasoningStart)]
@@ -366,8 +393,9 @@ async def test_web_search_sources_citations_tco_and_b1_metadata() -> None:
     assert len(bt_returns) == 1
     assert bt_returns[0].tool_name == "web_search"
     assert bt_returns[0].is_error is False
+    assert list(bt_returns[0].result.keys()) == ["action"]
     assert bt_returns[0].result["action"]["type"] == "search"
-    assert len(bt_returns[0].result["sources"]) >= 1
+    assert len(bt_returns[0].result["action"]["sources"]) >= 1
     assert bt_returns[0].provider_metadata is not None
     assert "raw_item" not in bt_returns[0].provider_metadata["xai"]
     assert bt_returns[0].provider_metadata["xai"]["item_id"].startswith("ws_")
@@ -564,14 +592,21 @@ async def test_mcp_empty_error_is_success_and_synthetic_error_is_failure() -> (
         if isinstance(p, messages_.BuiltinToolReturnPart)
     ]
     assert len(bt_calls) == 1
-    assert bt_calls[0].tool_name == "mcp"
+    assert bt_calls[0].tool_name == "mcp.read_wiki_structure"
     assert bt_calls[0].provider_metadata is not None
     assert (
         bt_calls[0].provider_metadata["xai"]["sub_tool_name"]
         == "read_wiki_structure"
     )
-    assert bt_calls[0].provider_metadata["xai"]["server_label"] == "deepwiki"
+    assert "server_label" not in bt_calls[0].provider_metadata["xai"]
+    assert (
+        bt_calls[0].provider_metadata["xai"]["raw_item"]["server_label"]
+        == "deepwiki"
+    )
     assert len(bt_returns) == 1
+    assert bt_returns[0].tool_name == "mcp.read_wiki_structure"
+    assert bt_returns[0].provider_metadata is not None
+    assert "server_label" not in bt_returns[0].provider_metadata["xai"]
     assert bt_returns[0].is_error is False
     assert "Available pages" in bt_returns[0].result["output"]
 
@@ -585,6 +620,7 @@ async def test_mcp_empty_error_is_success_and_synthetic_error_is_failure() -> (
         if isinstance(p, messages_.BuiltinToolReturnPart)
     ]
     assert len(err_returns) == 1
+    assert err_returns[0].tool_name == "mcp.read"
     assert err_returns[0].is_error is True
     assert err_returns[0].result["error"] == "boom"
 
@@ -607,7 +643,9 @@ async def test_image_generation_emits_file_event_and_b1_metadata() -> None:
     assert file_events[0].media_type == "image/jpeg"
     assert file_events[0].provider_metadata is not None
     assert "raw_item" not in file_events[0].provider_metadata["xai"]
-    assert file_events[0].provider_metadata["xai"]["item_id"].startswith("ig_")
+    item_id = file_events[0].provider_metadata["xai"]["item_id"]
+    assert item_id.startswith("ig_")
+    assert file_events[0].block_id == item_id
 
     bt_calls = [
         p
@@ -777,7 +815,7 @@ async def test_reasoning_summary_fallback_from_done_item() -> None:
     assert len(reasoning_parts) == 1
     assert reasoning_parts[0].text == "From done item"
     assert reasoning_parts[0].provider_metadata == {
-        "xai": {"item_id": "rs_1", "encrypted_content": "enc_123"}
+        "xai": {"item_id": "rs_1", "reasoning_encrypted_content": "enc_123"}
     }
 
 

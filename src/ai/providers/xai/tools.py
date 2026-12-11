@@ -11,6 +11,20 @@ def _dict_filter_none(**args: Any) -> dict[str, Any]:
     return {k: v for k, v in args.items() if v is not None}
 
 
+def _check_exclusive(
+    tool_name: str,
+    first_name: str,
+    first: list[str] | None,
+    second_name: str,
+    second: list[str] | None,
+) -> None:
+    if first and second:
+        raise ValueError(
+            f"xai.{tool_name}: pass only one of "
+            f"`{first_name}` or `{second_name}`"
+        )
+
+
 def web_search(
     *,
     allowed_domains: list[str] | None = None,
@@ -19,6 +33,13 @@ def web_search(
     enable_image_understanding: bool | None = None,
 ) -> types.tools.Tool:
     """Create an xAI server-side web search tool."""
+    _check_exclusive(
+        "web_search",
+        "allowed_domains",
+        allowed_domains,
+        "excluded_domains",
+        excluded_domains,
+    )
     return types.tools.Tool(
         kind="provider",
         name="web_search",
@@ -44,6 +65,13 @@ def x_search(
     enable_video_understanding: bool | None = None,
 ) -> types.tools.Tool:
     """Create an xAI server-side X (Twitter) search tool."""
+    _check_exclusive(
+        "x_search",
+        "allowed_x_handles",
+        allowed_x_handles,
+        "excluded_x_handles",
+        excluded_x_handles,
+    )
     return types.tools.Tool(
         kind="provider",
         name="x_search",
@@ -107,7 +135,7 @@ def file_search(
 def mcp(
     *,
     server_url: str,
-    server_label: str | None = None,
+    server_label: str,
     server_description: str | None = None,
     allowed_tools: list[str] | None = None,
     headers: dict[str, str] | None = None,

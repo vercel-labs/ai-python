@@ -15,12 +15,8 @@ if TYPE_CHECKING:
     from ...ops import images as images_
     from . import client as client_
 
-_PASSTHROUGH_OPTIONS = (
-    "output_format",
-    "sync_mode",
-    "resolution",
-    "quality",
-    "user",
+_HANDLED_OPTIONS = frozenset(
+    {"response_format", "aspect_ratio", "storage_options"}
 )
 _FILE_OUTPUT_KEYS = (
     "file_id",
@@ -173,17 +169,14 @@ async def generate_image(
     if prompt.mask is not None:
         warnings.append(items.Warning(kind="unsupported", feature="mask"))
 
-    raw_opts = (
-        params.provider_options.get(provider)
-        if provider in params.provider_options
-        else params.provider_options.get("xai")
-    )
+    opt_key = provider if provider in params.provider_options else "xai"
+    raw_opts = params.provider_options.get(opt_key)
     if raw_opts is None:
         xai_opts: Mapping[str, Any] = {}
     elif isinstance(raw_opts, Mapping):
         xai_opts = raw_opts
     else:
-        raise ValueError("provider_options['xai'] must be a mapping")
+        raise TypeError(f"provider_options[{opt_key!r}] must be a mapping")
 
     response_format = xai_opts.get("response_format")
     body: dict[str, Any] = {
@@ -204,9 +197,9 @@ async def generate_image(
     if aspect_ratio is not None:
         body["aspect_ratio"] = aspect_ratio
 
-    for key in _PASSTHROUGH_OPTIONS:
-        if xai_opts.get(key) is not None:
-            body[key] = xai_opts[key]
+    for key, value in xai_opts.items():
+        if key not in _HANDLED_OPTIONS and value is not None:
+            body[key] = value
 
     if xai_opts.get("storage_options") is not None:
         body["storage_options"] = _parse_storage_options(
@@ -302,18 +295,18 @@ async def generate_image(
             meta["storage_error"] = entry["storage_error"]
         image_meta.append(meta)
 
-    xai_meta: dict[str, Any] = {"images": image_meta}
-    usage = payload.get("usage")
-    if (
-        isinstance(usage, Mapping)
-        and usage.get("cost_in_usd_ticks") is not None
-    ):
-        xai_meta["cost_in_usd_ticks"] = usage["cost_in_usd_ticks"]
+    raw_usage = payload.get("usage")
+    usage = (
+        types.usage.Usage(raw=dict(raw_usage))
+        if isinstance(raw_usage, Mapping) and raw_usage
+        else None
+    )
 
     return items.Item(
         value=file_parts,
+        usage=usage,
         warnings=warnings,
-        provider_metadata={"xai": xai_meta},
+        provider_metadata={"xai": {"images": image_meta}},
     )
 
 

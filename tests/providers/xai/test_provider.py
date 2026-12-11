@@ -69,6 +69,39 @@ def test_api_key_resolution_and_is_configured(
     assert explicit.is_configured() is True
 
 
+async def test_is_configured_matches_authorization_headers_and_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+
+    assert (
+        ai.get_provider("xai", headers={"X-Other": "1"}).is_configured()
+        is False
+    )
+    assert (
+        ai.get_provider(
+            "xai", headers={"authorization": "Bearer hdr-token"}
+        ).is_configured()
+        is True
+    )
+
+    async with httpx.AsyncClient(
+        headers={"Authorization": "Bearer client-token"},
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={})),
+    ) as auth_client:
+        assert (
+            ai.get_provider("xai", client=auth_client).is_configured() is True
+        )
+
+    async with httpx.AsyncClient(
+        headers={"X-Other": "1"},
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={})),
+    ) as plain_client:
+        assert (
+            ai.get_provider("xai", client=plain_client).is_configured() is False
+        )
+
+
 async def test_aclose_closes_owned_client_only() -> None:
     owned_provider = XAIProvider(api_key_value="xai-test")
     first_client = owned_provider.client
@@ -303,15 +336,13 @@ def test_provider_is_frozen_hashable_serializable_and_pickleable() -> None:
 def test_xai_params_dataclass_and_registration() -> None:
     default = XAIParams()
     assert default.store is None
-    assert default.previous_response_id is None
     assert default.max_turns is None
-    assert default.user is None
+    assert not hasattr(default, "previous_response_id")
+    assert not hasattr(default, "user")
 
     custom = xai.XAIParams(
         store=False,
-        previous_response_id="resp-1",
         max_turns=3,
-        user="u-1",
     )
     req = ai.InferenceRequestParams().with_provider_params(custom)
     assert req.provider_params is not None
