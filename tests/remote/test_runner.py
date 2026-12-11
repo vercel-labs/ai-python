@@ -11,7 +11,8 @@ import anyio
 import pydantic
 import pytest
 
-from ai.contrib.sandbox import runner as runner_
+from ai.remote import _protocol, local
+from ai.remote import _runner as runner_
 
 # Runner-side state, read back with ``w.run``.
 _produced = [0]
@@ -103,7 +104,7 @@ def reset() -> None:
 # Not a fixture: the runner has to be closed in the task that opened it.
 @contextlib.asynccontextmanager
 async def _runner() -> AsyncIterator[runner_.Runner]:
-    async with runner_.local_runner(main_path=__file__) as w:
+    async with local.local_runner(main_path=__file__) as w:
         await w.run(reset)
         yield w
 
@@ -124,7 +125,7 @@ async def test_results_are_json() -> None:
         async with w.iterate(map, str, [1, 2]) as it:
             assert [x async for x in it] == ["1", "2"]
         # Not JSON, and it wouldn't be unpickled here if it were sent.
-        with pytest.raises(runner_.RemoteError, match="serialize"):
+        with pytest.raises(_protocol.RemoteError, match="serialize"):
             await w.run(object)
         assert await w.run(int, "7") == 7
 
@@ -132,7 +133,7 @@ async def test_results_are_json() -> None:
 async def test_errors() -> None:
     async with _runner() as w:
         with pytest.raises(
-            runner_.RemoteError, match="UnbuiltinError: nope"
+            _protocol.RemoteError, match="UnbuiltinError: nope"
         ) as e:
             await w.run(unbuiltin)
         assert "in unbuiltin" in e.value.__notes__[0]
@@ -232,7 +233,7 @@ async def test_window(window: int) -> None:
 
 
 def test_window_must_be_positive() -> None:
-    w = runner_.local_runner()
+    w = local.local_runner()
     with pytest.raises(ValueError, match="window"):
         w.iterate(fast, 1, free_running=True, window=0)
 
@@ -266,7 +267,7 @@ async def _scripted_process(
 
 async def test_items_beyond_credit_fail_the_stream() -> None:
     window = 4
-    flood = [runner_.encode_reply(0, "ok", ["yield", i]) for i in range(100)]
+    flood = [_protocol.encode_reply(0, "ok", ["yield", i]) for i in range(100)]
     async with runner_.Runner(_scripted_process(flood)) as w:
         seen = []
         async with w.iterate(gen, 0, free_running=True, window=window) as it:
@@ -279,7 +280,7 @@ async def test_items_beyond_credit_fail_the_stream() -> None:
 
 
 async def test_oversized_reply_closes_the_runner() -> None:
-    reply = runner_.encode_reply(0, "ok", "x" * 100)
+    reply = _protocol.encode_reply(0, "ok", "x" * 100)
     process = _scripted_process([reply])
     async with runner_.Runner(process, max_reply_bytes=50) as w:
         for _ in range(2):
@@ -290,7 +291,7 @@ async def test_oversized_reply_closes_the_runner() -> None:
 async def test_stuck_runner_is_killed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(runner_, "_CLOSE_TIMEOUT", 0.5)
     with anyio.fail_after(10):
-        async with runner_.local_runner(
+        async with local.local_runner(
             main_path=__file__, max_reply_bytes=50
         ) as w:
             with pytest.raises(ValueError, match="limit is 50"):
