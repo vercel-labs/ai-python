@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import dataclasses
+import datetime
+import email.utils
+import math
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     import httpx2 as httpx
 
 
@@ -44,6 +49,12 @@ class ProviderError(AIError):
     provider: str | None
     """Provider name or id associated with the failure, when known."""
 
+    is_retryable: bool
+    """Whether retrying the same request may reasonably succeed."""
+
+    retry_after: float | None
+    """Suggested delay in seconds before retrying, when available."""
+
     def __init__(
         self,
         message: str = "Provider request failed",
@@ -61,6 +72,8 @@ class ProviderError(AIError):
         super().__init__(message)
         self.message = message
         self.provider = provider
+        self.is_retryable = getattr(type(self), "is_retryable", False)
+        self.retry_after = None
 
 
 class ProviderNotConfiguredError(ProviderError):
@@ -88,9 +101,6 @@ class ProviderAPIError(ProviderError):
     type: str | None
     """Provider-specific machine-readable error type, when available."""
 
-    is_retryable: bool
-    """Whether retrying the same request may reasonably succeed."""
-
     def __init__(
         self,
         message: str = "Provider request failed",
@@ -103,6 +113,7 @@ class ProviderAPIError(ProviderError):
         param: str | None = None,
         error_type: str | None = None,
         is_retryable: bool | None = None,
+        retry_after: float | None = None,
     ) -> None:
         """Create a provider API error.
 
@@ -129,9 +140,10 @@ class ProviderAPIError(ProviderError):
             error_type: Provider-specific machine-readable error type, when
                 available. This is stored as ``.type`` to mirror upstream APIs.
             is_retryable: Whether retrying the same request may reasonably
-                succeed. When omitted, this defaults from
-                ``http_context.status_code`` when a status is present; provider
-                mappers may override it for transport-level failures.
+                succeed. Defaults to the class value, or the HTTP status for
+                generic API and status errors. An explicit value takes priority.
+            retry_after: Suggested delay in seconds before retrying. When
+                omitted, read from the HTTP response headers, if available.
 
         """
         super().__init__(message, provider=provider)
@@ -141,6 +153,8 @@ class ProviderAPIError(ProviderError):
         self.code = code
         self.param = param
         self.type = error_type
+        if is_retryable is None:
+            is_retryable = getattr(type(self), "is_retryable", None)
         self.is_retryable = (
             _is_retryable_status(
                 http_context.status_code if http_context else None
@@ -148,10 +162,19 @@ class ProviderAPIError(ProviderError):
             if is_retryable is None
             else is_retryable
         )
+        if (
+            retry_after is None
+            and http_context
+            and http_context.response is not None
+        ):
+            retry_after = retry_after_seconds(http_context.response.headers)
+        self.retry_after = retry_after
 
 
 class ProviderConnectionError(ProviderAPIError):
     """Provider request failed because the client could not connect."""
+
+    is_retryable = True
 
 
 class ProviderTimeoutError(ProviderConnectionError):
@@ -171,6 +194,8 @@ class ProviderIncompleteResponseError(ProviderResponseError):
     with truncated arguments).
     """
 
+    is_retryable = True
+
 
 class ProviderStatusError(ProviderAPIError):
     """Provider returned a non-success HTTP status code."""
@@ -179,17 +204,25 @@ class ProviderStatusError(ProviderAPIError):
 class ProviderBadRequestError(ProviderStatusError):
     """Provider rejected the request as malformed or invalid (HTTP 400)."""
 
+    is_retryable = False
+
 
 class ProviderAuthenticationError(ProviderStatusError):
     """Provider rejected the request credentials (HTTP 401)."""
+
+    is_retryable = False
 
 
 class ProviderPermissionDeniedError(ProviderStatusError):
     """Provider rejected the request permissions (HTTP 403)."""
 
+    is_retryable = False
+
 
 class ProviderNotFoundError(ProviderStatusError):
     """Provider resource or model was not found (HTTP 404)."""
+
+    is_retryable = False
 
 
 class ProviderModelNotFoundError(ProviderNotFoundError):
@@ -211,6 +244,7 @@ class ProviderModelNotFoundError(ProviderNotFoundError):
         param: str | None = None,
         error_type: str | None = None,
         is_retryable: bool | None = None,
+        retry_after: float | None = None,
     ) -> None:
         """Create a model-not-found provider API error.
 
@@ -229,8 +263,9 @@ class ProviderModelNotFoundError(ProviderNotFoundError):
             error_type: Provider-specific machine-readable error type, when
                 available. This is stored as ``.type`` to mirror upstream APIs.
             is_retryable: Whether retrying the same request may reasonably
-                succeed. When omitted, this defaults from the HTTP status when
-                present.
+                succeed. Defaults to False; an explicit value takes priority.
+            retry_after: Suggested delay in seconds before retrying, or read
+                from the HTTP response headers when omitted.
 
         """
         super().__init__(
@@ -243,6 +278,7 @@ class ProviderModelNotFoundError(ProviderNotFoundError):
             param=param,
             error_type=error_type,
             is_retryable=is_retryable,
+            retry_after=retry_after,
         )
         self.model_id = model_id
 
@@ -250,28 +286,38 @@ class ProviderModelNotFoundError(ProviderNotFoundError):
 class ProviderConflictError(ProviderStatusError):
     """Provider request conflicted with current state (HTTP 409)."""
 
+    is_retryable = True
+
 
 class ProviderRequestTooLargeError(ProviderStatusError):
     """Provider rejected an oversized request (HTTP 413)."""
+
+    is_retryable = False
 
 
 class ProviderUnprocessableEntityError(ProviderStatusError):
     """Provider rejected a semantically invalid request (HTTP 422)."""
 
+    is_retryable = False
+
 
 class ProviderRateLimitError(ProviderStatusError):
     """Provider rate limit was exceeded (HTTP 429)."""
+
+    is_retryable = True
 
 
 class ProviderInternalServerError(ProviderStatusError):
     """Provider returned an internal server error (HTTP 5xx)."""
 
+    is_retryable = True
 
-class ProviderServiceUnavailableError(ProviderStatusError):
+
+class ProviderServiceUnavailableError(ProviderInternalServerError):
     """Provider service is unavailable (HTTP 503)."""
 
 
-class ProviderDeadlineExceededError(ProviderStatusError):
+class ProviderDeadlineExceededError(ProviderInternalServerError):
     """Provider request deadline was exceeded (HTTP 504)."""
 
 
@@ -285,6 +331,11 @@ class UnsupportedProviderError(AIError):
     def __init__(self, provider_id: str) -> None:
         self.provider_id = provider_id
         super().__init__(f"unsupported provider {provider_id!r}")
+
+    def __reduce__(self) -> tuple[object, ...]:
+        # Pickle and copy need the provider ID, not the formatted message,
+        # to avoid formatting the message twice.
+        return type(self), (self.provider_id,), self.__dict__
 
 
 def http_status_to_provider_status_error_class(
@@ -316,6 +367,29 @@ def http_status_to_provider_status_error_class(
     if status_code >= 500:
         return ProviderInternalServerError
     return ProviderStatusError
+
+
+def retry_after_seconds(headers: Mapping[str, str]) -> float | None:
+    """Read a finite, non-negative retry delay in seconds from HTTP headers."""
+    headers = {key.lower(): value for key, value in headers.items()}
+    try:
+        if (raw := headers.get("retry-after-ms")) is not None:
+            delay = float(raw) / 1000
+        elif (raw := headers.get("retry-after")) is None:
+            return None
+        else:
+            try:
+                delay = float(raw)
+            except ValueError:
+                when = email.utils.parsedate_to_datetime(raw)
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=datetime.UTC)
+                delay = (
+                    when - datetime.datetime.now(datetime.UTC)
+                ).total_seconds()
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return max(delay, 0.0) if math.isfinite(delay) else None
 
 
 def _is_retryable_status(status_code: int | None) -> bool:
@@ -352,4 +426,5 @@ __all__ = [
     "ProviderUnprocessableEntityError",
     "UnsupportedProviderError",
     "http_status_to_provider_status_error_class",
+    "retry_after_seconds",
 ]

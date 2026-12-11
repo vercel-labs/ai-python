@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import httpx2 as httpx
 import pydantic
 import pydantic.alias_generators
 
+from .... import errors as ai_errors
 from .... import models, ops, types
 from .. import client as gateway_client
 from .. import errors
@@ -136,6 +137,24 @@ def tool_to_wire(tool: types.tools.Tool) -> dict[str, Any]:
         "description": spec.description or "",
         "inputSchema": spec.params,
     }
+
+
+def tools_to_wire(
+    tools: Sequence[types.tools.Tool],
+    params: models.InferenceRequestParams | None,
+) -> list[dict[str, Any]]:
+    """Convert tools to the wire format, keeping only a selected subset.
+
+    The gateway has no tool-subset field, so a ``ToolSelection`` drops the
+    other tools from the request.
+    """
+    tool_calling = params.tool_calling if params is not None else None
+    if tool_calling is not None and isinstance(
+        tool_calling.tool_choice, models.ToolSelection
+    ):
+        selected = tool_calling.tool_choice.tools
+        tools = [tool for tool in tools if tool.name in selected]
+    return [tool_to_wire(tool) for tool in tools]
 
 
 def response_format(output_type: type[Any] | None) -> dict[str, Any] | None:
@@ -388,17 +407,15 @@ def request_options(
             body["parallelToolCalls"] = tool_calling.parallel_tool_calls
         tool_choice = tool_calling.tool_choice
         if isinstance(tool_choice, models.ToolChoiceMode):
-            body["toolChoice"] = tool_choice.value
+            body["toolChoice"] = {"type": tool_choice.value}
         elif isinstance(tool_choice, models.ToolRef):
             body["toolChoice"] = {
                 "type": "tool",
                 "toolName": str(tool_choice),
             }
         else:
-            body["activeTools"] = sorted(
-                str(tool) for tool in tool_choice.tools
-            )
-            body["toolChoice"] = tool_choice.mode.value
+            # The subset itself is applied in `tools_to_wire`.
+            body["toolChoice"] = {"type": tool_choice.mode.value}
 
     # provider service
     if value.provider_service is not None:
@@ -542,15 +559,16 @@ FINISH_REASONS: dict[str, str] = {
 
 
 def parse_finish_reason(
-    value: Any,
+    value: Any, wire_metadata: Any = None
 ) -> tuple[str | None, dict[str, Any] | None]:
     """Normalize a wire finish reason.
 
     Accepts both shapes the gateway has used: a bare string (early v3) and
     the ``{unified, raw}`` object (late v3 and v4).  Returns the normalized
-    finish reason plus provider metadata carrying the raw provider reason
-    when it adds information.  ``"unknown"`` means the provider didn't
-    report a reason.
+    finish reason plus preserved wire ``providerMetadata``, merged with
+    ``gateway.finish_reason`` when the raw reason adds information. Wire
+    values win on conflicts; non-mapping ``gateway`` values are preserved
+    as-is. ``"unknown"`` means the provider didn't report a reason.
     """
     raw_reason: str | None = None
     if isinstance(value, dict):
@@ -562,9 +580,16 @@ def parse_finish_reason(
         finish_reason = FINISH_REASONS.get(value, "other")
         if value not in FINISH_REASONS:
             raw_reason = raw_reason or value
+    metadata = dict(wire_metadata) if isinstance(wire_metadata, Mapping) else {}
     if raw_reason is not None and raw_reason != finish_reason:
-        return finish_reason, {"gateway": {"finish_reason": raw_reason}}
-    return finish_reason, None
+        if "gateway" not in metadata:
+            metadata["gateway"] = {"finish_reason": raw_reason}
+        elif isinstance(metadata["gateway"], Mapping):
+            metadata["gateway"] = {
+                "finish_reason": raw_reason,
+                **metadata["gateway"],
+            }
+    return finish_reason, metadata or None
 
 
 def parse_usage(data: Any) -> types.usage.Usage:
@@ -657,6 +682,7 @@ async def generate_image(
         usage = types.usage.Usage(
             input_tokens=usage_data.get("inputTokens") or 0,
             output_tokens=usage_data.get("outputTokens") or 0,
+            raw=usage_data,
         )
 
     files: list[types.messages.FilePart] = []
@@ -784,9 +810,13 @@ async def generate_video(
             )
 
         if event_data.get("type") == "error":
-            raise gateway_client.errors.GatewayInvalidRequestError(
-                message=event_data.get("message", "unknown error"),
-                status_code=event_data.get("statusCode", 400),
+            status = event_data.get("statusCode", 400)
+            if type(status) is not int or not 400 <= status <= 599:
+                status = 400
+            raise ai_errors.http_status_to_provider_status_error_class(status)(
+                event_data.get("message", "unknown error"),
+                provider="ai-gateway",
+                is_retryable=ai_errors._is_retryable_status(status),
             )
     except gateway_client.errors.GatewayError as exc:
         raise errors.map_error(exc) from exc

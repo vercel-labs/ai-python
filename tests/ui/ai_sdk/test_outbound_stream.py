@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncGenerator
 from typing import Any
+
+import pytest
 
 import ai
 from ai.types import events as agent_events_
@@ -843,3 +846,60 @@ async def test_retry_before_any_output_is_dropped() -> None:
 # Message.source_label.  That field has been removed; agent-change
 # routing in the AI SDK adapter now needs to come from
 # PartialToolCallResult, which is a separate piece of work.
+
+
+async def _broken_gen() -> AsyncGenerator[events_.AgentEvent]:
+    yield events_.TextStart(block_id="t1")
+    raise RuntimeError("sensitive provider detail")
+
+
+async def test_to_sse_sends_safe_error_then_raises() -> None:
+    lines: list[str] = []
+    with pytest.raises(RuntimeError, match="sensitive provider detail"):
+        async for line in to_sse(_broken_gen()):
+            lines.append(line)
+
+    assert json.loads(lines[-3].removeprefix("data: ")) == {
+        "type": "text-start",
+        "id": "t1",
+    }
+    assert json.loads(lines[-2].removeprefix("data: ")) == {
+        "type": "error",
+        "errorText": "An error occurred.",
+    }
+    assert lines[-1] == "data: [DONE]\n\n"
+    assert "sensitive" not in "".join(lines)
+
+
+async def test_to_sse_adds_no_error_event_on_cancel() -> None:
+    started = asyncio.Event()
+
+    async def waits() -> AsyncGenerator[events_.AgentEvent]:
+        yield events_.TextStart(block_id="t1")
+        started.set()
+        await asyncio.sleep(60)
+
+    lines: list[str] = []
+
+    async def consume() -> None:
+        async for line in to_sse(waits()):
+            lines.append(line)
+
+    task = asyncio.create_task(consume())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert lines
+    assert all('"error"' not in line for line in lines)
+    assert all("[DONE]" not in line for line in lines)
+
+
+async def test_to_stream_raises_without_error_event() -> None:
+    events: list[ui_events.UIMessageStreamEvent] = []
+    with pytest.raises(RuntimeError):
+        async for event in to_stream(_broken_gen()):
+            events.append(event)
+
+    assert not any(isinstance(e, ui_events.UIErrorEvent) for e in events)

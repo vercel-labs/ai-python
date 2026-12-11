@@ -212,8 +212,7 @@ class TestCreateGatewayError:
         mapped = errors.map_error(err)
         assert isinstance(mapped, ai.ProviderResponseError)
         assert mapped.body == {"raw": True}
-        assert mapped.http_context is not None
-        assert mapped.http_context.status_code == 502
+        assert mapped.http_context is None
 
     def test_full_body_with_routing_info_is_retained(self) -> None:
         # Routing/fallback details live alongside the extracted message,
@@ -254,3 +253,10 @@ class TestCreateGatewayError:
             )
             assert err.response_body == body, error_type
             assert errors.map_error(err).body == body, error_type
+
+
+def test_mapping_uses_public_retry_default() -> None:
+    invalid = client_errors.GatewayInvalidRequestError(is_retryable=True)
+    limited = client_errors.GatewayRateLimitError(is_retryable=False)
+    assert errors.map_error(invalid).is_retryable is False
+    assert errors.map_error(limited).is_retryable is True

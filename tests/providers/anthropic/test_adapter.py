@@ -285,7 +285,7 @@ async def test_sdk_errors_are_mapped_to_provider_hierarchy(
     sdk_error = anthropic.APIStatusError(
         "overloaded",
         response=response,
-        body={"error": {"type": "overloaded_error"}},
+        body={"type": "error", "error": {"type": "overloaded_error"}},
     )
     fake = _RaisingAnthropicClient(sdk_error)
 

@@ -132,6 +132,18 @@ class GatewayProvider(base.Provider[gateway_client.GatewayClient]):
         params: params_.InferenceRequestParams | None = None,
     ) -> AsyncGenerator[events.Event]:
         """Stream via the AI Gateway protocol."""
+        # Custom transports, endpoints, or headers can supply their own auth.
+        if (
+            not self.is_configured()
+            and self._http_client is None
+            and self.base_url == _BASE_URL
+            and not self.headers
+            and not getattr(params, "extra_headers", None)
+        ):
+            raise ai_errors.ProviderNotConfiguredError(
+                f"provider {self.name!r} is not configured",
+                provider=self.name,
+            )
         return super().stream(
             model,
             messages,

@@ -26,10 +26,20 @@ Provider errors represent failures raised by model providers.
 - `ProviderConnectionError`
 - `ProviderTimeoutError`
 - `ProviderResponseError`
-- `ProviderIncompleteResponseError`
+- `ProviderIncompleteResponseError` (also available as `ai.ProviderIncompleteResponseError`)
 
 `ProviderAPIError` includes `request_id`, `http_context`, `body`, `code`,
-`param`, `type`, and `is_retryable`.
+`param`, `type`, `is_retryable`, and `retry_after`.
+
+`is_retryable` defaults to the error class value: connection, timeout, incomplete
+response, conflict, rate limit, and server errors are retryable. Request and
+credential errors are not. Generic API and status errors use the HTTP status
+(408, 409, 429, or 5xx). An explicit `is_retryable` argument takes priority.
+
+`retry_after` is a delay in seconds, or `None` when unavailable. It reads
+`retry-after-ms` first, then `Retry-After` (seconds or an HTTP date) from the real
+response. A past date gives zero; invalid or non-finite values give `None`.
+`ProviderError` also exposes both fields (False and None by default).
 
 ## Provider Status Errors
 
@@ -46,9 +56,33 @@ Status errors represent provider responses with non-success HTTP status codes.
 - `ProviderUnprocessableEntityError`
 - `ProviderRateLimitError`
 - `ProviderInternalServerError`
-- `ProviderServiceUnavailableError`
-- `ProviderDeadlineExceededError`
+- `ProviderServiceUnavailableError` (subclass of `ProviderInternalServerError`)
+- `ProviderDeadlineExceededError` (subclass of `ProviderInternalServerError`)
 - `ProviderOverloadedError`
+
+## Handling provider failures
+
+| Failure | Class to catch from `ai.errors` | `is_retryable` |
+| --- | --- | --- |
+| Bad request, credentials, permissions, or missing model or resource | `ProviderBadRequestError`, `ProviderRequestTooLargeError`, `ProviderUnprocessableEntityError`, `ProviderAuthenticationError`, `ProviderPermissionDeniedError`, `ProviderNotFoundError` (including `ProviderModelNotFoundError`) | False |
+| Too many requests, conflict, or provider failure | `ProviderRateLimitError`, `ProviderConflictError`, `ProviderInternalServerError` (including `ProviderOverloadedError`, `ProviderServiceUnavailableError`, `ProviderDeadlineExceededError`) | True |
+| Network failure, timeout, or stream stopped before the end | `ProviderConnectionError` (including `ProviderTimeoutError`), `ProviderIncompleteResponseError` | True |
+| Any other HTTP status, such as 408 | `ProviderStatusError` | By status |
+
+For example, an application can retry once after a provider failure:
+
+```python
+import asyncio
+import ai
+
+try:
+    result = await ai.generate(model, messages)
+except ai.ProviderError as exc:
+    if not exc.is_retryable:
+        raise
+    await asyncio.sleep(1.0 if exc.retry_after is None else exc.retry_after)
+    result = await ai.generate(model, messages)
+```
 
 ## HTTPErrorContext
 

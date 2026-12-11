@@ -36,7 +36,12 @@ def map_error(
 
     # Failures with an HTTP response. The SDK exposes the status, body, and
     # headers, but not the underlying httpx request and response.
-    http_context = ai_errors.HTTPErrorContext(status_code=exc.status)
+    http_context = (
+        ai_errors.HTTPErrorContext(status_code=exc.status)
+        if exc.status >= 400
+        else None
+    )
+    retry_after = ai_errors.retry_after_seconds(exc.headers)
     if isinstance(exc, typesafe.TypeSafeAPIResponseValidationError):
         return ai_errors.ProviderResponseError(
             message,
@@ -45,6 +50,7 @@ def map_error(
             http_context=http_context,
             body=exc.body,
             param=exc.field_path,
+            retry_after=retry_after,
         )
     if exc.status == 404 and model_id is not None:
         return ai_errors.ProviderModelNotFoundError(
@@ -54,6 +60,7 @@ def map_error(
             request_id=exc.request_id,
             http_context=http_context,
             body=exc.body,
+            retry_after=retry_after,
         )
     cls = ai_errors.http_status_to_provider_status_error_class(exc.status)
     return cls(
@@ -62,6 +69,7 @@ def map_error(
         request_id=exc.request_id,
         http_context=http_context,
         body=exc.body,
+        retry_after=retry_after,
     )
 
 

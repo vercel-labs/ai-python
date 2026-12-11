@@ -16,6 +16,8 @@ import socket
 
 import httpx2 as httpx
 
+from .... import errors
+
 DEFAULT_MAX_BYTES = 100 * 1024 * 1024  # 100 MiB
 _MAX_REDIRECTS = 10
 _DNS_TIMEOUT = 5.0
@@ -23,7 +25,7 @@ _NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 
 
-class DownloadError(Exception):
+class DownloadError(errors.AIError):
     """Raised when a URL download fails."""
 
     def __init__(
@@ -44,6 +46,11 @@ class DownloadError(Exception):
         self.status_code = status_code
         if cause is not None:
             self.__cause__ = cause
+
+    def __reduce__(self) -> tuple[object, ...]:
+        # Pickle and copy need the URL, not the formatted message.
+        # Restore args to keep the keyword-only status details in the message.
+        return type(self), (self.url,), {**self.__dict__, "args": self.args}
 
 
 def _validate_address(address: str, url: str) -> None:

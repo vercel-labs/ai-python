@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import dataclasses
+import gc
 import importlib
+import pathlib
+import weakref
+from collections.abc import AsyncIterator
+from types import SimpleNamespace
 from typing import Any
 
+import mcp.client.session
+import mcp.client.stdio
+import mcp.client.streamable_http
 import mcp.types
 import pytest
 
 import ai
+from ai.agents.mcp import client as mcp_client
 from ai.agents.mcp.client import _mcp_tool_to_native
 
 from ...conftest import (
@@ -95,6 +105,38 @@ async def test_get_http_tools_raises_installation_error_without_mcp(
     assert "ai[mcp]" in str(exc_info.value)
 
 
+async def test_get_stdio_tools_initializes_pool_for_discovery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stdio discovery works before Agent.run() and releases its pool."""
+    mcp_tool = _fake_mcp_tool(name="stdio_echo")
+    pools: list[dict[str, Any]] = []
+
+    class FakeClient:
+        async def list_tools(self) -> SimpleNamespace:
+            return SimpleNamespace(tools=[mcp_tool])
+
+    fake_client = FakeClient()
+
+    async def fake_get_or_create_connection(
+        key: str, transport_factory: Any
+    ) -> FakeClient:
+        pool = mcp_client._pool.get()
+        assert pool is not None
+        pools.append(pool)
+        return fake_client
+
+    monkeypatch.setattr(
+        mcp_client, "_get_or_create_connection", fake_get_or_create_connection
+    )
+
+    tools = await ai.mcp.get_stdio_tools("local-mcp", tool_prefix="local")
+
+    assert [tool.name for tool in tools] == ["local_stdio_echo"]
+    assert len(pools) == 1
+    assert mcp_client._pool.get() is None
+
+
 # -- End-to-end: MCP tool executes through Agent default loop ---------------
 
 
@@ -148,3 +190,174 @@ def _spec(tool: ai.AgentTool) -> ai.tools.ToolSpec:
     spec = tool.tool.spec
     assert spec is not None
     return spec
+
+
+class FakeSession:
+    """Stands in for ``mcp.client.session.ClientSession``."""
+
+    call_result: mcp.types.CallToolResult | None = None
+
+    def __init__(self, read_stream: Any, write_stream: Any) -> None:
+        pass
+
+    async def __aenter__(self) -> FakeSession:
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        return None
+
+    async def initialize(self) -> None:
+        await asyncio.sleep(0.01)
+
+    async def list_tools(self) -> SimpleNamespace:
+        tool = mcp.types.Tool(
+            name="echo",
+            description="Echo",
+            input_schema={"type": "object", "properties": {}},
+        )
+        return SimpleNamespace(tools=[tool])
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any]
+    ) -> mcp.types.CallToolResult:
+        assert self.call_result is not None
+        return self.call_result
+
+
+@pytest.fixture
+def fake_session(monkeypatch: pytest.MonkeyPatch) -> type[FakeSession]:
+    monkeypatch.setattr(mcp.client.session, "ClientSession", FakeSession)
+    return FakeSession
+
+
+def test_pool_lock_works_in_a_second_event_loop(
+    monkeypatch: pytest.MonkeyPatch, fake_session: type[FakeSession]
+) -> None:
+    """Concurrent MCP connects must work in more than one event loop."""
+
+    @contextlib.asynccontextmanager
+    async def transport() -> AsyncIterator[tuple[None, None]]:
+        await asyncio.sleep(0.01)
+        yield None, None
+
+    async def connect_two_servers() -> None:
+        async with mcp_client.ensure_connection_pool():
+            await asyncio.gather(
+                mcp_client._get_or_create_connection("key:a", transport),
+                mcp_client._get_or_create_connection("key:b", transport),
+            )
+
+    asyncio.run(connect_two_servers())
+    asyncio.run(connect_two_servers())
+
+
+async def test_concurrent_calls_share_one_connection(
+    fake_session: type[FakeSession],
+) -> None:
+    started = 0
+
+    @contextlib.asynccontextmanager
+    async def transport() -> AsyncIterator[tuple[None, None]]:
+        nonlocal started
+        started += 1
+        await asyncio.sleep(0.01)
+        yield None, None
+
+    async with mcp_client.ensure_connection_pool():
+        first, second = await asyncio.gather(
+            mcp_client._get_or_create_connection("key", transport),
+            mcp_client._get_or_create_connection("key", transport),
+        )
+        assert first is second
+
+    assert started == 1
+    assert len(mcp_client._pool_locks) == 0
+
+
+def test_pool_locks_release_closed_event_loops(
+    fake_session: type[FakeSession],
+) -> None:
+    loops: list[weakref.ReferenceType[asyncio.AbstractEventLoop]] = []
+    locks: list[weakref.ReferenceType[asyncio.Lock]] = []
+
+    @contextlib.asynccontextmanager
+    async def transport() -> AsyncIterator[tuple[None, None]]:
+        loop = asyncio.get_running_loop()
+        loops.append(weakref.ref(loop))
+        locks.append(weakref.ref(mcp_client._pool_locks[loop]))
+        await asyncio.sleep(0.01)
+        yield None, None
+
+    async def connect() -> None:
+        async with mcp_client.ensure_connection_pool() as pool:
+            await asyncio.gather(
+                mcp_client._get_or_create_connection("first", transport),
+                mcp_client._get_or_create_connection("second", transport),
+            )
+            assert len(pool) == 2
+        assert not pool
+
+    asyncio.run(connect())
+    gc.collect()
+    assert all(ref() is None for ref in loops + locks)
+    assert len(mcp_client._pool_locks) == 0
+
+    asyncio.run(connect())
+    gc.collect()
+    assert all(ref() is None for ref in loops + locks)
+    assert len(mcp_client._pool_locks) == 0
+
+
+# -- Pool isolation by full transport configuration -------------------------
+
+
+async def test_other_credentials_get_own_connection_in_one_run(
+    monkeypatch: pytest.MonkeyPatch, fake_session: type[FakeSession]
+) -> None:
+    """One run: same server, other credentials, other connection."""
+    started: list[object] = []
+
+    @contextlib.asynccontextmanager
+    async def stdio_client(params: Any) -> AsyncIterator[tuple[None, None]]:
+        started.append((params.env, params.cwd))
+        yield None, None
+
+    @contextlib.asynccontextmanager
+    async def http_client(
+        url: str, http_client: Any
+    ) -> AsyncIterator[tuple[None, None]]:
+        started.append(http_client.headers["authorization"])
+        yield None, None
+
+    monkeypatch.setattr(mcp.client.stdio, "stdio_client", stdio_client)
+    monkeypatch.setattr(
+        mcp.client.streamable_http, "streamable_http_client", http_client
+    )
+
+    async with mcp_client.ensure_connection_pool() as pool:
+        for env, headers in [
+            ({"API_KEY": "one"}, {"Authorization": "one"}),
+            ({"API_KEY": "two", "X": "1"}, {"Authorization": "two", "X": "1"}),
+            ({"X": "1", "API_KEY": "two"}, {"X": "1", "Authorization": "two"}),
+        ]:
+            await ai.mcp.get_stdio_tools("cmd", env=env)
+            await ai.mcp.get_http_tools(
+                "https://mcp.example.com/mcp", headers=headers
+            )
+        await ai.mcp.get_stdio_tools("cmd")
+        path: Any = pathlib.Path("/tmp")
+        await ai.mcp.get_stdio_tools("cmd", cwd=path)
+        assert all(
+            secret not in pool_key
+            for pool_key in pool
+            for secret in ("one", "two")
+        )
+
+    assert started == [
+        ({"API_KEY": "one"}, None),
+        "one",
+        ({"API_KEY": "two", "X": "1"}, None),
+        "two",
+        (None, None),
+        (None, pathlib.Path("/tmp")),
+    ]
