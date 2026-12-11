@@ -88,6 +88,11 @@ def big(n: int) -> str:
     return "x" * n
 
 
+def big_items(n: int, size: int) -> Generator[str]:
+    for _ in range(n):
+        yield "x" * size
+
+
 def produced() -> int:
     return _produced[0]
 
@@ -296,3 +301,42 @@ async def test_stuck_runner_is_killed(monkeypatch: pytest.MonkeyPatch) -> None:
         ) as w:
             with pytest.raises(ValueError, match="limit is 50"):
                 await w.run(big, 10_000_000)
+
+
+async def test_stream_over_buffered_bytes_budget_fails() -> None:
+    flood = [
+        _protocol.encode_reply(0, "ok", ["yield", "x" * 60]) for _ in range(10)
+    ]
+    async with runner_.Runner(
+        _scripted_process(flood), max_buffered_bytes=100
+    ) as w:
+        async with w.iterate(gen, 0, free_running=True, window=16) as it:
+            with pytest.raises(RuntimeError, match="buffered"):
+                async for _ in it:
+                    await anyio.sleep(0.05)
+        assert w._buffered_bytes == 0
+        assert not w._streams
+
+
+async def test_stream_within_buffered_bytes_budget_when_consumed() -> None:
+    async with local.local_runner(
+        main_path=__file__, max_buffered_bytes=100
+    ) as w:
+        async with w.iterate(
+            big_items, 20, 40, free_running=True, window=1
+        ) as it:
+            items = [x async for x in it]
+        assert items == ["x" * 40] * 20
+        assert w._buffered_bytes == 0
+
+
+async def test_single_item_larger_than_buffered_bytes_budget_passes() -> None:
+    async with local.local_runner(
+        main_path=__file__, max_buffered_bytes=50
+    ) as w:
+        async with w.iterate(
+            big_items, 1, 200, free_running=True, window=4
+        ) as it:
+            items = [x async for x in it]
+        assert items == ["x" * 200]
+        assert w._buffered_bytes == 0

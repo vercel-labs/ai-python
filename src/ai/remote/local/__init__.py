@@ -66,6 +66,7 @@ def local_runner(
     *,
     python: str = sys.executable,
     max_reply_bytes: int = _runner.DEFAULT_MAX_REPLY_BYTES,
+    max_buffered_bytes: int = _runner.DEFAULT_MAX_BUFFERED_BYTES,
 ) -> Runner:
     """Make a runner subprocess on this machine.
 
@@ -74,5 +75,8 @@ def local_runner(
     if main_path is None:
         main_path = getattr(sys.modules["__main__"], "__file__", None)
     return Runner(
-        local_process(python), main_path, max_reply_bytes=max_reply_bytes
+        local_process(python),
+        main_path,
+        max_reply_bytes=max_reply_bytes,
+        max_buffered_bytes=max_buffered_bytes,
     )

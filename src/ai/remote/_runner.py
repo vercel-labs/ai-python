@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import json
 import pickle
@@ -33,9 +34,17 @@ if TYPE_CHECKING:
 
 DEFAULT_WINDOW = 256
 DEFAULT_MAX_REPLY_BYTES = 64 * 1024 * 1024
+DEFAULT_MAX_BUFFERED_BYTES = DEFAULT_MAX_REPLY_BYTES
 _CLOSE_TIMEOUT = 20.0
 
-type _Reply = tuple[str, Any] | BaseException
+type _Reply = tuple[int, tuple[str, Any]] | BaseException
+
+
+@dataclasses.dataclass
+class _Stream:
+    send: MemoryObjectSendStream[_Reply]
+    buffered_bytes: int = 0
+    error: BaseException | None = None
 
 
 class _Pending:
@@ -78,15 +87,17 @@ class Runner:
         main_path: str | None = None,
         *,
         max_reply_bytes: int = DEFAULT_MAX_REPLY_BYTES,
+        max_buffered_bytes: int = DEFAULT_MAX_BUFFERED_BYTES,
     ) -> None:
         self._process_cm = process
         self._main_path = main_path
         self._max_reply_bytes = max_reply_bytes
+        self._max_buffered_bytes = max_buffered_bytes
+        self._buffered_bytes = 0
         self._iter_ids = itertools.count()
         self._request_ids = itertools.count()
         self._pending: dict[int, _Pending] = {}
-        self._streams: dict[int, MemoryObjectSendStream[_Reply]]
-        self._streams = {}
+        self._streams: dict[int, _Stream] = {}
         self._closed = False
         self._read_error: Exception | None = None
         # Commands from RemoteIterator.__del__, sent with the next request.
@@ -153,14 +164,41 @@ class Runner:
                     pending.reply = status, value
                     pending.done.set()
                 elif stream := self._streams.get(request_id):
+                    is_terminal = status == "err" or (
+                        status == "ok"
+                        and isinstance(value, list)
+                        and len(value) == 2
+                        and value[0] == "done"
+                    )
+                    item_size = 0 if is_terminal else size
+                    if (
+                        item_size
+                        and self._buffered_bytes > 0
+                        and self._buffered_bytes + item_size
+                        > self._max_buffered_bytes
+                    ):
+                        del self._streams[request_id]
+                        stream.error = RuntimeError(
+                            "runner buffered more than "
+                            f"{self._max_buffered_bytes} bytes"
+                        )
+                        stream.send.close()
+                        self._abandoned.append(("cancel", request_id))
+                        continue
                     try:
-                        stream.send_nowait((status, value))
+                        stream.send.send_nowait((item_size, (status, value)))
                     except anyio.WouldBlock:
                         # More than it had credit for; the iterator raises
                         # once it finds the stream closed.
                         del self._streams[request_id]
-                        stream.close()
+                        stream.send.close()
                         self._abandoned.append(("cancel", request_id))
+                    else:
+                        if item_size:
+                            stream.buffered_bytes += item_size
+                            self._buffered_bytes += item_size
+                        if is_terminal:
+                            del self._streams[request_id]
         except (
             anyio.EndOfStream,
             anyio.IncompleteRead,
@@ -177,9 +215,10 @@ class Runner:
                 pending.done.set()
             for stream in self._streams.values():
                 try:
-                    stream.send_nowait(error)
+                    stream.send.send_nowait(error)
                 except anyio.WouldBlock:
-                    stream.close()
+                    stream.error = error
+                    stream.send.close()
 
     async def _send(self, request_id: int, command: tuple[Any, ...]) -> None:
         data = pickle.dumps((request_id, pickle.dumps(command)))
@@ -224,7 +263,7 @@ class Runner:
 
     async def _open_stream(
         self, command: tuple[Any, ...], window: int
-    ) -> tuple[int, MemoryObjectReceiveStream[_Reply]]:
+    ) -> tuple[int, _Stream, MemoryObjectReceiveStream[_Reply]]:
         """Send ``command`` and return its id and a stream of its replies.
 
         The stream also gets the error if the runner goes away.  Each
@@ -237,21 +276,30 @@ class Runner:
         # Room for a window of items, the reply that ends the stream, and
         # an error from here; a runner that fills it has ignored its credit.
         send, receive = anyio.create_memory_object_stream[_Reply](window + 2)
-        self._streams[request_id] = send
+        stream = _Stream(send)
+        self._streams[request_id] = stream
         try:
             await self._send(request_id, command)
         except BaseException:
-            await self._close_stream(request_id, cancel=False)
+            await self._close_stream(request_id, stream, cancel=False)
             receive.close()
             raise
-        return request_id, receive
+        return request_id, stream, receive
 
-    async def _close_stream(self, request_id: int, *, cancel: bool) -> None:
+    def _release_stream(self, stream: _Stream) -> None:
+        if stream.buffered_bytes:
+            self._buffered_bytes -= stream.buffered_bytes
+            stream.buffered_bytes = 0
+
+    async def _close_stream(
+        self, request_id: int, stream: _Stream, *, cancel: bool
+    ) -> None:
         """Stop taking replies to ``request_id``, cancelling it if asked."""
-        send = self._streams.pop(request_id, None)
-        if send is None:
+        self._release_stream(stream)
+        popped = self._streams.pop(request_id, None)
+        if popped is None:
             return
-        send.close()
+        popped.send.close()
         if cancel and not self._closed:
             await protected(
                 self._send(next(self._request_ids), ("cancel", request_id))
@@ -308,6 +356,7 @@ class RemoteIterator:
         self._taken = 0
         self._id = next(runner._iter_ids)
         self._request_id = -1
+        self._stream: _Stream | None = None
         self._replies: MemoryObjectReceiveStream[_Reply] | None
         self._replies = None
         self._started = False
@@ -343,10 +392,14 @@ class RemoteIterator:
     async def _next_streamed(self) -> tuple[str, Any]:
         if not self._started:
             self._started = True
-            self._request_id, self._replies = await self._runner._open_stream(
+            (
+                self._request_id,
+                self._stream,
+                self._replies,
+            ) = await self._runner._open_stream(
                 ("stream", *self._call_args, self._window), self._window
             )
-        assert self._replies is not None
+        assert self._replies is not None and self._stream is not None
         # Credit is sent here, not as an item is returned, so that a failed
         # send can't lose an item already received.
         if self._taken >= max(1, self._window // 2):
@@ -358,13 +411,19 @@ class RemoteIterator:
         ended = False
         try:
             try:
-                reply = await self._replies.receive()
+                item = await self._replies.receive()
             except anyio.EndOfStream:
                 ended = True
+                if self._stream.error is not None:
+                    raise self._stream.error from None
                 raise RuntimeError("runner sent more than its credit") from None
-            if isinstance(reply, BaseException):
+            if isinstance(item, BaseException):
                 ended = True
-                raise reply
+                raise item
+            item_size, reply = item
+            if item_size:
+                self._stream.buffered_bytes -= item_size
+                self._runner._buffered_bytes -= item_size
             ended = reply[0] == "err"
             kind, value = _protocol.unwrap_reply(reply)
             ended = kind == "done"
@@ -376,9 +435,11 @@ class RemoteIterator:
                 await self._end_stream(cancel=False)
 
     async def _end_stream(self, *, cancel: bool) -> None:
-        if self._replies is not None:
+        if self._replies is not None and self._stream is not None:
             self._replies.close()
-            await self._runner._close_stream(self._request_id, cancel=cancel)
+            await self._runner._close_stream(
+                self._request_id, self._stream, cancel=cancel
+            )
 
     async def aclose(self) -> None:
         if self._started and not self._finished:
@@ -405,8 +466,11 @@ class RemoteIterator:
             return
         if not self._free_running:
             self._runner._abandoned.append(("close", self._id))
-        elif send := self._runner._streams.pop(self._request_id, None):
-            send.close()
-            self._runner._abandoned.append(("cancel", self._request_id))
+        else:
+            if self._stream is not None:
+                self._runner._release_stream(self._stream)
+            if stream := self._runner._streams.pop(self._request_id, None):
+                stream.send.close()
+                self._runner._abandoned.append(("cancel", self._request_id))
         if self._replies is not None:
             self._replies.close()
