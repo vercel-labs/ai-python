@@ -21,6 +21,7 @@ import pytest
 
 import ai
 from ai import remote
+from ai.remote import _agent
 from ai.types import events, messages
 
 # Set here and never in the runner, which runs calls in an empty context.
@@ -428,7 +429,7 @@ async def test_hooks_match_local(
         ai.testing.fingerprint(m).replace('"here:', '"runner:')
         for m in local.messages
     ]
-    assert not remote._registries
+    assert not _agent._registries
 
 
 async def test_remote_context_additions_arrive_before_the_next_turn() -> None:
