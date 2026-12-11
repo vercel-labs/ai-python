@@ -28,6 +28,7 @@ from vercel.sandbox import SandboxApiError, SandboxStdinError
 if TYPE_CHECKING:
     from vercel.sandbox import Command, Sandbox
 
+from .. import _protocol
 from .. import _runner as runner_
 from .._runner import Process, Runner
 from .._util import protected
@@ -192,7 +193,7 @@ while data := sys.stdin.buffer.read1({_BASE64_CHUNK}):
 
 
 def _uv_args() -> list[str]:
-    runner = ["python", "-m", runner_._MODULE]
+    runner = ["python", "-m", _protocol.WORKER_MODULE]
     return ["uv", "run", "--python", _python_version(), *runner]
 
 
