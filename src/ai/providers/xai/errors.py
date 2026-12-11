@@ -57,7 +57,6 @@ def _as_str(value: Any) -> str | None:
 def _parse_http_body(
     response: httpx.Response,
 ) -> tuple[str, object | None, str | None, str | None, str | None]:
-    """Extract (message, body, code, error_type, param) from an HTTP error."""
     raw_text = response.text
     body: object | None = raw_text if raw_text else None
     message = raw_text.strip()
@@ -110,7 +109,6 @@ def map_http_error(
     provider: str = "xai",
     model_id: str | None = None,
 ) -> ai_errors.ProviderStatusError:
-    """Map an HTTP error response from xAI to the public provider hierarchy."""
     status = response.status_code
     message, body, code, error_type, param = _parse_http_body(response)
     request_id = (
@@ -171,7 +169,6 @@ def map_transport_error(
     *,
     provider: str = "xai",
 ) -> ai_errors.ProviderAPIError:
-    """Map an ``httpx2`` transport or SSE error to the public hierarchy."""
     if isinstance(exc, httpx.TimeoutException):
         return ai_errors.ProviderTimeoutError(
             str(exc) or "xAI request timed out",
@@ -193,23 +190,12 @@ def map_transport_error(
     )
 
 
-def _status_from_code(value: Any) -> int | None:
-    if isinstance(value, str) and _HTTP_STATUS_CODE_RE.match(value):
-        status = int(value)
-    elif isinstance(value, int) and not isinstance(value, bool):
-        status = value
-    else:
-        return None
-    return status if 400 <= status <= 599 else None
-
-
 def map_stream_error(
     event: Mapping[str, Any],
     *,
     provider: str = "xai",
     model_id: str | None = None,
 ) -> ai_errors.ProviderStatusError:
-    """Map an xAI stream ``error`` or ``response.failed`` event to an error."""
     event_type = _as_str(event.get("type"))
     response_obj = event.get("response")
     # Never copy ``event["response"]`` into ``body``: xAI echoes MCP tool
@@ -248,7 +234,17 @@ def map_stream_error(
     if not message:
         message = "xAI stream failed"
 
-    status = _status_from_code(raw_code)
+    status: int | None = None
+    if isinstance(raw_code, str) and _HTTP_STATUS_CODE_RE.match(raw_code):
+        parsed_status = int(raw_code)
+        if 400 <= parsed_status <= 599:
+            status = parsed_status
+    elif (
+        isinstance(raw_code, int)
+        and not isinstance(raw_code, bool)
+        and 400 <= raw_code <= 599
+    ):
+        status = raw_code
     is_retryable: bool | None = None
 
     if status is not None:
@@ -292,8 +288,6 @@ def map_stream_error(
                     is_retryable=False,
                 )
         else:
-            # Matches openai/errors.py, openai/protocol.py, and
-            # anthropic/errors.py: unknown stream errors map to retryable 500.
             error_cls = ai_errors.ProviderInternalServerError
             is_retryable = True
 

@@ -77,7 +77,6 @@ class XAIProvider(base.Provider[client_module.XAIClient]):
 
     @property
     def client(self) -> client_module.XAIClient:
-        """Lazily-created HTTP client for xAI API requests."""
         if self._client is None:
             self._set_client(
                 client_module.XAIClient(
@@ -93,11 +92,9 @@ class XAIProvider(base.Provider[client_module.XAIClient]):
     def default_protocol(
         self,
     ) -> base.ProviderProtocol[client_module.XAIClient]:
-        """Return the default xAI Responses protocol."""
         return protocol_module.XAIResponsesProtocol()
 
     async def aclose(self) -> None:
-        """Close the provider-owned HTTP client, if any."""
         if self._client is not None:
             client, self._client = self._client, None
             await client.aclose()
@@ -135,7 +132,6 @@ class XAIProvider(base.Provider[client_module.XAIClient]):
         output_type: type[pydantic.BaseModel] | None = None,
         params: params_.InferenceRequestParams | None = None,
     ) -> AsyncGenerator[events.Event]:
-        """Stream a language-model response via the xAI protocol."""
         self._require_credentials(
             extra_headers=getattr(params, "extra_headers", None)
         )
@@ -154,7 +150,6 @@ class XAIProvider(base.Provider[client_module.XAIClient]):
         *,
         params: images_.ImageParams,
     ) -> items.Item[list[messages_.FilePart]]:
-        """Generate or edit images via the xAI protocol."""
         self._require_credentials()
         return await super().generate_image(model, prompt, params=params)
 
@@ -165,7 +160,6 @@ class XAIProvider(base.Provider[client_module.XAIClient]):
         *,
         params: videos_.VideoParams,
     ) -> items.Item[list[messages_.FilePart]]:
-        """Generate, edit, or extend videos via the xAI protocol."""
         self._require_credentials()
         return await super().generate_video(model, prompt, params=params)
 
@@ -176,7 +170,6 @@ class XAIProvider(base.Provider[client_module.XAIClient]):
         *,
         params: audio_.AudioParams,
     ) -> items.Item[list[messages_.FilePart]]:
-        """Synthesize speech via the xAI protocol."""
         self._require_credentials()
         return await super().generate_audio(model, prompt, params=params)
 
@@ -187,7 +180,6 @@ class XAIProvider(base.Provider[client_module.XAIClient]):
         *,
         params: transcriptions.TranscribeParams,
     ) -> items.Item[transcriptions.Transcription]:
-        """Transcribe audio via the xAI protocol."""
         self._require_credentials()
         return await super().transcribe(model, audio, params=params)
 
@@ -257,18 +249,13 @@ class XAIProvider(base.Provider[client_module.XAIClient]):
         )
 
     async def probe(self, model: model_.Model) -> None:
-        """Raise unless credentials are valid and the model exists.
+        """Verify credentials and model existence via ``GET /models``.
 
-        Hits ``GET /models/{id}`` for normal models (free metadata endpoint).
         Speech and transcription IDs (``tts``, ``stt``) are not listed in
         ``/models``, so probing those checks credentials with ``GET /models``
         only.
         """
-        if not self.is_configured():
-            raise ai_errors.ProviderNotConfiguredError(
-                f"provider {self.name!r} is not configured",
-                provider=self.name,
-            )
+        self._require_credentials()
         if model.id in _NON_LISTED_PROBE_MODELS:
             await self.client.request("GET", "/models")
             return

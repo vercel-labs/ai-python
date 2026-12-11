@@ -62,19 +62,6 @@ def _provider_options(
     return raw or {}
 
 
-def _multipart_value(value: Any) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    return str(value)
-
-
-def _decode_base64(value: str, *, label: str) -> bytes:
-    try:
-        return base64.b64decode(value)
-    except (binascii.Error, ValueError) as exc:
-        raise ValueError(f"Invalid base64 data in {label}") from exc
-
-
 async def generate_audio(
     client: client_.XAIClient,
     model: model_.Model,
@@ -181,12 +168,10 @@ async def generate_audio(
         raw_audio = payload.get("audio")
         if isinstance(raw_audio, str) and raw_audio:
             try:
-                audio_bytes = _decode_base64(
-                    raw_audio, label="xAI speech response"
-                )
-            except ValueError as exc:
+                audio_bytes = base64.b64decode(raw_audio)
+            except (binascii.Error, ValueError) as exc:
                 raise errors.ProviderResponseError(
-                    str(exc),
+                    "Invalid base64 data in xAI speech response",
                     provider=provider,
                     body=payload,
                 ) from exc
@@ -262,17 +247,20 @@ async def transcribe(
                 and downloaded_ct != "application/octet-stream"
             ):
                 media_type = downloaded_ct
-        elif audio.data.startswith("data:"):
-            data_mt, b64_content = media.split_data_url(audio.data)
-            if b64_content is None:
-                raise ValueError("Invalid data URL in audio FilePart")
-            audio_bytes = _decode_base64(
-                b64_content, label="audio FilePart data URL"
-            )
-            if not media_type and data_mt:
-                media_type = data_mt
         else:
-            audio_bytes = _decode_base64(audio.data, label="audio FilePart")
+            if audio.data.startswith("data:"):
+                data_mt, b64_content = media.split_data_url(audio.data)
+                if b64_content is None:
+                    raise ValueError("Invalid data URL in audio FilePart")
+                if not media_type and data_mt:
+                    media_type = data_mt
+                b64_source, label = b64_content, "audio FilePart data URL"
+            else:
+                b64_source, label = audio.data, "audio FilePart"
+            try:
+                audio_bytes = base64.b64decode(b64_source)
+            except (binascii.Error, ValueError) as exc:
+                raise ValueError(f"Invalid base64 data in {label}") from exc
     else:
         audio_bytes = audio
 
@@ -294,12 +282,20 @@ async def transcribe(
     for field, value in options.items():
         if value is None:
             continue
-        if isinstance(value, Sequence) and not isinstance(value, str | bytes):
-            for item in value:
-                if item is not None:
-                    form_parts.append((field, (None, _multipart_value(item))))
-        else:
-            form_parts.append((field, (None, _multipart_value(value))))
+        values = (
+            value
+            if isinstance(value, Sequence)
+            and not isinstance(value, str | bytes)
+            else (value,)
+        )
+        for item in values:
+            if item is not None:
+                text = (
+                    ("true" if item else "false")
+                    if isinstance(item, bool)
+                    else str(item)
+                )
+                form_parts.append((field, (None, text)))
 
     # xAI expects `file` as the final multipart field.
     form_parts.append(("file", (filename, audio_bytes, media_type)))

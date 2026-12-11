@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import json as json_
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -51,12 +51,10 @@ class XAIClient:
         )
 
     async def aclose(self) -> None:
-        """Close the underlying HTTP client when owned by this instance."""
         if self._owns_http and not self._http.is_closed:
             await self._http.aclose()
 
     def url(self, path: str) -> str:
-        """Join *path* onto :attr:`base_url`."""
         return f"{self.base_url.rstrip('/')}/{path.lstrip('/')}"
 
     def _build_headers(
@@ -178,15 +176,20 @@ class XAIClient:
                 ):
                     if not sse.data or sse.data == "[DONE]":
                         continue
+                    # Omit raw sse.data from body: truncated response.*
+                    # frames can carry echoed MCP authorization/headers.
                     try:
-                        payload = _decode_event_json(sse.data)
-                    except ValueError as exc:
-                        # Omit raw sse.data from body: truncated response.*
-                        # frames can carry echoed MCP authorization/headers.
+                        payload = json_.loads(sse.data)
+                    except json_.JSONDecodeError as exc:
                         raise ai_errors.ProviderResponseError(
-                            str(exc),
+                            "Invalid JSON in xAI event stream",
                             provider=self.provider,
                         ) from exc
+                    if not isinstance(payload, dict):
+                        raise ai_errors.ProviderResponseError(
+                            "Expected JSON object in xAI event stream",
+                            provider=self.provider,
+                        )
                     yield payload
             except httpx.HTTPError as exc:
                 raise errors.map_transport_error(
@@ -214,16 +217,6 @@ class XAIClient:
             raise errors.map_transport_error(
                 exc, provider=self.provider
             ) from exc
-
-
-def _decode_event_json(raw: str) -> dict[str, Any]:
-    try:
-        value = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise ValueError("Invalid JSON in xAI event stream") from exc
-    if not isinstance(value, dict):
-        raise ValueError("Expected JSON object in xAI event stream")
-    return value
 
 
 __all__ = ["XAIClient"]

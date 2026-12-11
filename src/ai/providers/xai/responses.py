@@ -6,7 +6,7 @@ import collections
 import dataclasses
 import json
 import mimetypes
-from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ... import types
@@ -90,21 +90,6 @@ class _BuiltinState:
     closed: bool = False
 
 
-@dataclasses.dataclass(frozen=True)
-class _BuiltinSpec:
-    default_family: str
-    args: Callable[[Mapping[str, Any], _BuiltinState], str]
-    result: Callable[[Mapping[str, Any], _BuiltinState], tuple[Any, bool]]
-
-
-def _json_dumps(value: Any) -> str:
-    return json.dumps(value, separators=(",", ":"), default=str)
-
-
-def _not_default(value: object) -> bool:
-    return not isinstance(value, params_.ModelProviderDefault)
-
-
 def _xai_metadata(part: Any) -> dict[str, Any]:
     metadata = getattr(part, "provider_metadata", None)
     if not isinstance(metadata, Mapping):
@@ -113,11 +98,6 @@ def _xai_metadata(part: Any) -> dict[str, Any]:
     if not isinstance(xai_meta, Mapping):
         return {}
     return dict(xai_meta)
-
-
-def _meta(**fields: Any) -> dict[str, Any] | None:
-    clean = {k: v for k, v in fields.items() if v is not None}
-    return {_XAI_METADATA_KEY: clean} if clean else None
 
 
 def _file_part_to_xai(part: types.messages.FilePart) -> dict[str, Any]:
@@ -164,22 +144,6 @@ def _file_part_to_xai(part: types.messages.FilePart) -> dict[str, Any]:
     }
 
 
-def _tool_result_to_xai(value: Any) -> str | list[dict[str, Any]]:
-    if isinstance(value, types.messages.ContentOutput):
-        parts: list[dict[str, Any]] = []
-        for item in value.value:
-            if isinstance(item, types.messages.FilePart):
-                parts.append(_file_part_to_xai(item))
-            else:
-                parts.append({"type": "input_text", "text": item.text})
-        return parts
-    if value is None:
-        return ""
-    if isinstance(value, str):
-        return value
-    return _json_dumps(value)
-
-
 def _messages_to_xai(
     messages: list[types.messages.Message],
 ) -> list[dict[str, Any]]:
@@ -207,14 +171,11 @@ def _messages_to_xai(
                 result.append({"role": "user", "content": content})
 
             case "assistant":
-                # xAI rejects item_reference (HTTP 422), so every assistant
-                # item is replayed inline. Only BuiltinToolCallPart carries
-                # raw_item for provider-executed tools; BuiltinToolReturnPart
-                # and assistant FilePart are skipped to avoid duplicates.
-                # Streamed multi-agent responses emit multiple reasoning items
-                # with the same id; xAI returns HTTP 400 trying to decrypt
-                # their encrypted_content on replay, so shared-id reasoning
-                # items are replayed with id/summary/status only.
+                # xAI rejects item_reference (HTTP 422), so assistant items are
+                # replayed inline. Streamed multi-agent responses emit multiple
+                # reasoning items with the same id; xAI returns HTTP 400 trying
+                # to decrypt their encrypted_content on replay, so shared-id
+                # reasoning items omit encrypted_content.
                 reasoning_id_counts = collections.Counter(
                     item_id
                     for part in msg.parts
@@ -299,13 +260,27 @@ def _messages_to_xai(
             case "tool":
                 for part in msg.parts:
                     if isinstance(part, types.messages.ToolResultPart):
+                        value = part.get_model_input()
+                        if isinstance(value, types.messages.ContentOutput):
+                            output: str | list[dict[str, Any]] = [
+                                _file_part_to_xai(item)
+                                if isinstance(item, types.messages.FilePart)
+                                else {"type": "input_text", "text": item.text}
+                                for item in value.value
+                            ]
+                        elif value is None:
+                            output = ""
+                        elif isinstance(value, str):
+                            output = value
+                        else:
+                            output = json.dumps(
+                                value, separators=(",", ":"), default=str
+                            )
                         result.append(
                             {
                                 "type": "function_call_output",
                                 "call_id": part.tool_call_id,
-                                "output": _tool_result_to_xai(
-                                    part.get_model_input()
-                                ),
+                                "output": output,
                             }
                         )
 
@@ -383,19 +358,28 @@ def _build_request(
             for sampler in params.sampling.values():
                 match sampler:
                     case params_.TemperatureSamplerParams(temperature=temp):
-                        if _not_default(temp):
+                        if not isinstance(temp, params_.ModelProviderDefault):
                             body["temperature"] = temp
                     case params_.TopPSamplerParams(top_p=top_p):
-                        if _not_default(top_p) and top_p is not None:
+                        if (
+                            not isinstance(top_p, params_.ModelProviderDefault)
+                            and top_p is not None
+                        ):
                             body["top_p"] = top_p
                     case params_.TopKSamplerParams(top_k=top_k):
-                        if _not_default(top_k) and top_k is not None:
+                        if (
+                            not isinstance(top_k, params_.ModelProviderDefault)
+                            and top_k is not None
+                        ):
                             body["top_k"] = top_k
                     case params_.MinPSamplerParams(min_p=min_p):
-                        if _not_default(min_p) and min_p is not None:
+                        if (
+                            not isinstance(min_p, params_.ModelProviderDefault)
+                            and min_p is not None
+                        ):
                             body["min_p"] = min_p
                     case params_.SeedSamplerParams(seed=seed):
-                        if _not_default(seed):
+                        if not isinstance(seed, params_.ModelProviderDefault):
                             if isinstance(seed, bool) or (
                                 seed is not None
                                 and not isinstance(
@@ -416,14 +400,19 @@ def _build_request(
                             "consideration_window",
                         ):
                             val = getattr(rep, field)
-                            if _not_default(val) and val is not None:
+                            if (
+                                not isinstance(
+                                    val, params_.ModelProviderDefault
+                                )
+                                and val is not None
+                            ):
                                 raise ValueError(
                                     f"xAI does not support {field}"
                                 )
 
         if not isinstance(params.reasoning, params_.ModelProviderDefault):
             effort = params.reasoning.effort
-            if _not_default(effort):
+            if not isinstance(effort, params_.ModelProviderDefault):
                 body["reasoning"] = {
                     "effort": "none" if effort is None else effort
                 }
@@ -434,10 +423,14 @@ def _build_request(
                 body["max_output_tokens"] = output.max_tokens
             if output.include is not None:
                 include_items.update(output.include)
-            if _not_default(output.reasoning_summary):
+            if not isinstance(
+                output.reasoning_summary, params_.ModelProviderDefault
+            ):
                 raise ValueError("xAI does not support reasoning_summary")
             if (
-                _not_default(output.text_verbosity)
+                not isinstance(
+                    output.text_verbosity, params_.ModelProviderDefault
+                )
                 and output.text_verbosity is not None
             ):
                 raise ValueError("xAI does not support text_verbosity")
@@ -445,14 +438,16 @@ def _build_request(
         if params.tool_calling is not None:
             tc = params.tool_calling
             if (
-                _not_default(tc.max_tool_calls)
+                not isinstance(tc.max_tool_calls, params_.ModelProviderDefault)
                 and tc.max_tool_calls is not None
             ):
                 raise ValueError(
                     "xAI does not support max_tool_calls; "
                     "use XAIParams(max_turns=...)"
                 )
-            if _not_default(tc.parallel_tool_calls):
+            if not isinstance(
+                tc.parallel_tool_calls, params_.ModelProviderDefault
+            ):
                 body["parallel_tool_calls"] = tc.parallel_tool_calls
             tool_choice = tc.tool_choice
             if isinstance(tool_choice, params_.ToolChoiceMode):
@@ -466,7 +461,10 @@ def _build_request(
                 raise ValueError("xAI does not support ToolSelection")
 
         if params.provider_service is not None:
-            if _not_default(params.provider_service.service_tier):
+            if not isinstance(
+                params.provider_service.service_tier,
+                params_.ModelProviderDefault,
+            ):
                 body["service_tier"] = params.provider_service.service_tier
 
         if params.safety_identifier is not None:
@@ -475,7 +473,9 @@ def _build_request(
         if params.cache is not None:
             if params.cache.key is not None:
                 body["prompt_cache_key"] = params.cache.key
-            if _not_default(params.cache.retention):
+            if not isinstance(
+                params.cache.retention, params_.ModelProviderDefault
+            ):
                 raise ValueError("xAI does not support cache.retention")
 
         if params.metadata is not None:
@@ -545,198 +545,133 @@ def _build_request(
     return body, extra_headers, extra_query, registered_families
 
 
-def _web_search_args(item: Mapping[str, Any], _state: _BuiltinState) -> str:
-    action = item.get("action")
-    if isinstance(action, Mapping):
-        clean = {k: v for k, v in action.items() if k != "sources"}
-        if clean:
-            return _json_dumps(clean)
-    return "{}"
-
-
-def _web_search_result(
-    item: Mapping[str, Any], _state: _BuiltinState
-) -> tuple[Any, bool]:
-    is_error = item.get("status") == "failed"
-    action = item.get("action")
-    if not isinstance(action, Mapping):
-        return {}, is_error
-    action_type = action.get("type")
-    mapped_action: dict[str, Any]
-    if action_type == "search":
-        mapped_action = {"type": "search"}
-        if isinstance(action.get("query"), str):
-            mapped_action["query"] = action["query"]
-        queries = action.get("queries")
-        if isinstance(queries, list) and all(
-            isinstance(q, str) for q in queries
-        ):
-            mapped_action["queries"] = list(queries)
-    elif action_type == "open_page":
-        mapped_action = {"type": "open_page"}
-        if isinstance(action.get("url"), str):
-            mapped_action["url"] = action["url"]
-    elif action_type == "find_in_page":
-        mapped_action = {"type": "find_in_page"}
-        if isinstance(action.get("url"), str):
-            mapped_action["url"] = action["url"]
-        if isinstance(action.get("pattern"), str):
-            mapped_action["pattern"] = action["pattern"]
-    else:
-        return {}, is_error
-    raw_sources = action.get("sources")
-    sources = (
-        [
-            {"type": "url", "url": src["url"]}
-            for src in raw_sources
-            if isinstance(src, Mapping)
-            and src.get("type") == "url"
-            and isinstance(src.get("url"), str)
-        ]
-        if isinstance(raw_sources, list)
-        else []
-    )
-    payload: dict[str, Any] = {"action": mapped_action}
-    if sources:
-        payload["sources"] = sources
-    return payload, is_error
-
-
-def _custom_tool_args(item: Mapping[str, Any], _state: _BuiltinState) -> str:
-    raw_input = item.get("input")
-    if isinstance(raw_input, str) and raw_input:
-        return raw_input
-    return "{}"
-
-
-def _empty_result(
-    item: Mapping[str, Any], _state: _BuiltinState
-) -> tuple[Any, bool]:
-    return {}, item.get("status") == "failed"
-
-
-def _code_interpreter_args(
-    item: Mapping[str, Any], state: _BuiltinState
-) -> str:
-    code = item.get("code")
-    text = code if isinstance(code, str) and code else state.code_buffer
-    return _json_dumps({"code": text}) if text else "{}"
-
-
-def _code_interpreter_result(
-    item: Mapping[str, Any], state: _BuiltinState
-) -> tuple[Any, bool]:
-    is_error = item.get("status") == "failed"
-    code = item.get("code")
-    text = code if isinstance(code, str) and code else state.code_buffer
-    payload: dict[str, Any] = {}
-    if text:
-        payload["code"] = text
-    if "outputs" in item:
-        payload["outputs"] = item["outputs"]
-    return payload, is_error
-
-
-def _file_search_args(item: Mapping[str, Any], _state: _BuiltinState) -> str:
-    queries = item.get("queries")
-    return _json_dumps({"queries": queries}) if queries else "{}"
-
-
-def _file_search_result(
-    item: Mapping[str, Any], _state: _BuiltinState
-) -> tuple[Any, bool]:
-    is_error = item.get("status") == "failed"
-    payload: dict[str, Any] = {}
-    if "queries" in item:
-        payload["queries"] = item["queries"]
-    if "results" in item:
-        payload["results"] = item["results"]
-    return payload, is_error
-
-
-def _mcp_args(item: Mapping[str, Any], _state: _BuiltinState) -> str:
-    arguments = item.get("arguments")
-    if isinstance(arguments, str) and arguments:
-        return arguments
-    return "{}"
-
-
-def _mcp_result(
-    item: Mapping[str, Any], _state: _BuiltinState
-) -> tuple[Any, bool]:
-    # Live xAI returns error="" (empty string) on successful MCP calls.
-    err = item.get("error")
-    has_error = isinstance(err, str) and bool(err)
-    is_error = item.get("status") == "failed" or has_error
-    payload: dict[str, Any] = {}
-    for key in ("server_label", "name", "output"):
-        if key in item and item[key] is not None:
-            payload[key] = item[key]
-    if has_error:
-        payload["error"] = err
-    return payload, is_error
-
-
-def _image_generation_args(
-    item: Mapping[str, Any], _state: _BuiltinState
-) -> str:
-    prompt = item.get("prompt")
-    if isinstance(prompt, str) and prompt:
-        return _json_dumps({"prompt": prompt})
-    return "{}"
-
-
-def _image_generation_result(
-    item: Mapping[str, Any], _state: _BuiltinState
-) -> tuple[Any, bool]:
-    b64 = item.get("result")
-    if isinstance(b64, str) and b64:
-        payload: dict[str, Any] = {"result": b64}
-        prompt = item.get("prompt")
-        if isinstance(prompt, str) and prompt:
-            payload["prompt"] = prompt
-        return payload, item.get("status") == "failed"
-    return {}, True
-
-
-_BUILTIN_SPECS: dict[str, _BuiltinSpec] = {
-    "web_search_call": _BuiltinSpec(
-        "web_search", _web_search_args, _web_search_result
-    ),
-    "x_search_call": _BuiltinSpec("x_search", _mcp_args, _empty_result),
-    "custom_tool_call": _BuiltinSpec(
-        "custom_tool", _custom_tool_args, _empty_result
-    ),
-    "code_interpreter_call": _BuiltinSpec(
-        "code_execution", _code_interpreter_args, _code_interpreter_result
-    ),
-    "code_execution_call": _BuiltinSpec(
-        "code_execution", _code_interpreter_args, _code_interpreter_result
-    ),
-    "file_search_call": _BuiltinSpec(
-        "file_search", _file_search_args, _file_search_result
-    ),
-    "mcp_call": _BuiltinSpec("mcp", _mcp_args, _mcp_result),
-    "image_generation_call": _BuiltinSpec(
-        "image_generation", _image_generation_args, _image_generation_result
-    ),
+_BUILTIN_DEFAULT_FAMILIES: dict[str, str] = {
+    "web_search_call": "web_search",
+    "x_search_call": "x_search",
+    "code_interpreter_call": "code_execution",
+    "code_execution_call": "code_execution",
+    "file_search_call": "file_search",
+    "image_generation_call": "image_generation",
+}
+_BUILTIN_ITEM_TYPES: frozenset[str] = frozenset(_BUILTIN_DEFAULT_FAMILIES) | {
+    "custom_tool_call",
+    "mcp_call",
 }
 
 
-def _resolve_builtin_name(
-    item_type: str,
-    item: Mapping[str, Any],
-    registered_families: Mapping[str, str],
-) -> str:
-    raw_name = item.get("name")
-    sub_name = raw_name if isinstance(raw_name, str) and raw_name else None
-    if item_type == "custom_tool_call":
-        family = _SUB_TOOL_FAMILIES.get(sub_name or "", sub_name or "")
-        return registered_families.get(family, family)
-    if item_type == "mcp_call":
-        return registered_families.get("mcp") or sub_name or "mcp"
-    spec = _BUILTIN_SPECS[item_type]
-    return registered_families.get(spec.default_family, spec.default_family)
+def _parse_builtin_item(
+    item_type: str, item: Mapping[str, Any], state: _BuiltinState
+) -> tuple[str, Any, bool]:
+    is_error = item.get("status") == "failed"
+
+    if item_type == "web_search_call":
+        action = item.get("action")
+        if not isinstance(action, Mapping):
+            return "{}", {}, is_error
+        clean = {k: v for k, v in action.items() if k != "sources"}
+        args_str = (
+            json.dumps(clean, separators=(",", ":"), default=str)
+            if clean
+            else "{}"
+        )
+        action_type = action.get("type")
+        mapped_action: dict[str, Any]
+        if action_type == "search":
+            mapped_action = {"type": "search"}
+            if isinstance(action.get("query"), str):
+                mapped_action["query"] = action["query"]
+            queries = action.get("queries")
+            if isinstance(queries, list) and all(
+                isinstance(q, str) for q in queries
+            ):
+                mapped_action["queries"] = list(queries)
+        elif action_type == "open_page":
+            mapped_action = {"type": "open_page"}
+            if isinstance(action.get("url"), str):
+                mapped_action["url"] = action["url"]
+        elif action_type == "find_in_page":
+            mapped_action = {"type": "find_in_page"}
+            if isinstance(action.get("url"), str):
+                mapped_action["url"] = action["url"]
+            if isinstance(action.get("pattern"), str):
+                mapped_action["pattern"] = action["pattern"]
+        else:
+            return args_str, {}, is_error
+        raw_sources = action.get("sources")
+        sources = (
+            [
+                {"type": "url", "url": src["url"]}
+                for src in raw_sources
+                if isinstance(src, Mapping)
+                and src.get("type") == "url"
+                and isinstance(src.get("url"), str)
+            ]
+            if isinstance(raw_sources, list)
+            else []
+        )
+        payload: dict[str, Any] = {"action": mapped_action}
+        if sources:
+            payload["sources"] = sources
+        return args_str, payload, is_error
+
+    if item_type in {"custom_tool_call", "x_search_call", "mcp_call"}:
+        raw_args = item.get(
+            "input" if item_type == "custom_tool_call" else "arguments"
+        )
+        args_str = raw_args if isinstance(raw_args, str) and raw_args else "{}"
+        if item_type != "mcp_call":
+            return args_str, {}, is_error
+        # Live xAI returns error="" (empty string) on successful MCP calls.
+        err = item.get("error")
+        has_error = isinstance(err, str) and bool(err)
+        mcp_payload: dict[str, Any] = {
+            key: item[key]
+            for key in ("server_label", "name", "output")
+            if key in item and item[key] is not None
+        }
+        if has_error:
+            mcp_payload["error"] = err
+        return args_str, mcp_payload, is_error or has_error
+
+    if item_type in {"code_interpreter_call", "code_execution_call"}:
+        code = item.get("code")
+        text = code if isinstance(code, str) and code else state.code_buffer
+        args_str = (
+            json.dumps({"code": text}, separators=(",", ":"), default=str)
+            if text
+            else "{}"
+        )
+        code_payload: dict[str, Any] = {}
+        if text:
+            code_payload["code"] = text
+        if "outputs" in item:
+            code_payload["outputs"] = item["outputs"]
+        return args_str, code_payload, is_error
+
+    if item_type == "file_search_call":
+        queries = item.get("queries")
+        args_str = (
+            json.dumps({"queries": queries}, separators=(",", ":"), default=str)
+            if queries
+            else "{}"
+        )
+        fs_payload = {k: item[k] for k in ("queries", "results") if k in item}
+        return args_str, fs_payload, is_error
+
+    prompt = item.get("prompt")
+    has_prompt = isinstance(prompt, str) and bool(prompt)
+    args_str = (
+        json.dumps({"prompt": prompt}, separators=(",", ":"), default=str)
+        if has_prompt
+        else "{}"
+    )
+    b64 = item.get("result")
+    if isinstance(b64, str) and b64:
+        img_payload: dict[str, Any] = {"result": b64}
+        if has_prompt:
+            img_payload["prompt"] = prompt
+        return args_str, img_payload, is_error
+    return args_str, {}, True
 
 
 def _extract_url_citation(ann: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -747,50 +682,6 @@ def _extract_url_citation(ann: Mapping[str, Any]) -> dict[str, Any] | None:
         if key in ann and ann[key] is not None:
             citation[key] = ann[key]
     return citation
-
-
-def _extract_message_extras(
-    item: Mapping[str, Any],
-) -> tuple[str, list[dict[str, Any]]]:
-    texts: list[str] = []
-    annotations: list[dict[str, Any]] = []
-    content = item.get("content")
-    if isinstance(content, list):
-        for part in content:
-            if not isinstance(part, Mapping):
-                continue
-            text = part.get("text")
-            if isinstance(text, str) and text:
-                texts.append(text)
-            part_annotations = part.get("annotations")
-            if isinstance(part_annotations, list):
-                for ann in part_annotations:
-                    if isinstance(ann, Mapping):
-                        citation = _extract_url_citation(ann)
-                        if citation is not None:
-                            annotations.append(citation)
-    return "".join(texts), annotations
-
-
-def _usage_from_response(
-    response: Mapping[str, Any],
-) -> types.usage.Usage | None:
-    usage = response.get("usage")
-    if not isinstance(usage, Mapping):
-        return None
-    input_details = usage.get("input_tokens_details")
-    output_details = usage.get("output_tokens_details")
-    if not isinstance(input_details, Mapping):
-        input_details = {}
-    if not isinstance(output_details, Mapping):
-        output_details = {}
-    return types.usage.Usage(
-        input_tokens=int(usage.get("input_tokens") or 0),
-        output_tokens=int(usage.get("output_tokens") or 0),
-        reasoning_tokens=output_details.get("reasoning_tokens"),
-        cache_read_tokens=input_details.get("cached_tokens"),
-        raw=dict(usage),
-    )
 
 
 def _finish_reason_from_response(
@@ -863,22 +754,16 @@ async def stream(
     has_function_call = False
     final_response: Mapping[str, Any] | None = None
 
-    def _index_of(data: Mapping[str, Any]) -> int | None:
-        idx = data.get("output_index")
-        return (
-            idx if isinstance(idx, int) and not isinstance(idx, bool) else None
-        )
-
     def _lookup[S](
         by_item: dict[str, S],
         by_index: dict[int, S],
         data: Mapping[str, Any],
+        idx: int | None,
         item_id: str | None = None,
     ) -> S | None:
         key = item_id or data.get("item_id")
         if isinstance(key, str) and key in by_item:
             return by_item[key]
-        idx = _index_of(data)
         if idx is not None and idx in by_index:
             return by_index[idx]
         return None
@@ -893,7 +778,24 @@ async def stream(
         out: list[types.events.Event] = []
         annotations = state.annotations
         if item is not None:
-            fallback_text, item_annotations = _extract_message_extras(item)
+            texts: list[str] = []
+            item_annotations: list[dict[str, Any]] = []
+            content = item.get("content")
+            if isinstance(content, list):
+                for part in content:
+                    if not isinstance(part, Mapping):
+                        continue
+                    text = part.get("text")
+                    if isinstance(text, str) and text:
+                        texts.append(text)
+                    part_annotations = part.get("annotations")
+                    if isinstance(part_annotations, list):
+                        for ann in part_annotations:
+                            if isinstance(ann, Mapping):
+                                citation = _extract_url_citation(ann)
+                                if citation is not None:
+                                    item_annotations.append(citation)
+            fallback_text = "".join(texts)
             if not state.delta_emitted and fallback_text:
                 state.delta_emitted = True
                 out.append(
@@ -904,13 +806,13 @@ async def stream(
                 )
             if item_annotations:
                 annotations = item_annotations
+        xai_meta: dict[str, Any] = {"item_id": state.block_id}
+        if annotations:
+            xai_meta["annotations"] = annotations
         out.append(
             types.events.TextEnd(
                 block_id=state.block_id,
-                provider_metadata=_meta(
-                    item_id=state.block_id,
-                    annotations=annotations or None,
-                ),
+                provider_metadata={_XAI_METADATA_KEY: xai_meta},
             )
         )
         return out
@@ -946,13 +848,13 @@ async def stream(
                                 chunk=summary_text,
                             )
                         )
+        xai_meta: dict[str, Any] = {"item_id": state.block_id}
+        if encrypted_content is not None:
+            xai_meta["reasoning_encrypted_content"] = encrypted_content
         out.append(
             types.events.ReasoningEnd(
                 block_id=state.block_id,
-                provider_metadata=_meta(
-                    item_id=state.block_id,
-                    reasoning_encrypted_content=encrypted_content,
-                ),
+                provider_metadata={_XAI_METADATA_KEY: xai_meta},
             )
         )
         return out
@@ -983,7 +885,11 @@ async def stream(
             types.events.ToolEnd(
                 tool_call_id=state.tool_call_id,
                 tool_call=types.messages.DUMMY_TOOL_CALL,
-                provider_metadata=_meta(item_id=state.item_id),
+                provider_metadata=(
+                    {_XAI_METADATA_KEY: {"item_id": state.item_id}}
+                    if state.item_id is not None
+                    else None
+                ),
             )
         )
         return out
@@ -996,10 +902,11 @@ async def stream(
             return []
         state.closed = True
         out: list[types.events.Event] = []
-        spec = _BUILTIN_SPECS[state.item_type]
         effective_item: Mapping[str, Any] = item if item is not None else {}
 
-        args_str = spec.args(effective_item, state)
+        args_str, result_payload, is_error = _parse_builtin_item(
+            state.item_type, effective_item, state
+        )
         if not state.delta_emitted and args_str:
             state.delta_emitted = True
             out.append(
@@ -1009,11 +916,17 @@ async def stream(
                 )
             )
 
-        call_meta = _meta(
-            item_id=state.item_id,
-            raw_item=dict(item) if item is not None else None,
+        call_fields: dict[str, Any] = {}
+        if state.item_id is not None:
+            call_fields["item_id"] = state.item_id
+        if item is not None:
+            call_fields["raw_item"] = dict(item)
+        call_meta = {_XAI_METADATA_KEY: call_fields} if call_fields else None
+        light_meta = (
+            {_XAI_METADATA_KEY: {"item_id": state.item_id}}
+            if state.item_id is not None
+            else None
         )
-        light_meta = _meta(item_id=state.item_id)
         out.append(
             types.events.BuiltinToolEnd(
                 tool_call_id=state.tool_call_id,
@@ -1038,11 +951,10 @@ async def stream(
                             or "image/png"
                         ),
                         data=b64,
-                        provider_metadata=_meta(item_id=state.item_id),
+                        provider_metadata=light_meta,
                     )
                 )
 
-        result_payload, is_error = spec.result(effective_item, state)
         out.append(
             types.events.BuiltinToolResult(
                 tool_call_id=state.tool_call_id,
@@ -1068,7 +980,7 @@ async def stream(
         open_order.append(state)
         return state, types.events.TextStart(
             block_id=block_id,
-            provider_metadata=_meta(item_id=block_id),
+            provider_metadata={_XAI_METADATA_KEY: {"item_id": block_id}},
         )
 
     def _open_reasoning(
@@ -1081,7 +993,7 @@ async def stream(
         open_order.append(state)
         return state, types.events.ReasoningStart(
             block_id=block_id,
-            provider_metadata=_meta(item_id=block_id),
+            provider_metadata={_XAI_METADATA_KEY: {"item_id": block_id}},
         )
 
     def _open_function(
@@ -1107,7 +1019,11 @@ async def stream(
         return state, types.events.ToolStart(
             tool_call_id=tool_call_id,
             tool_name=tool_name,
-            provider_metadata=_meta(item_id=item_id),
+            provider_metadata=(
+                {_XAI_METADATA_KEY: {"item_id": item_id}}
+                if item_id is not None
+                else None
+            ),
         )
 
     def _open_builtin(
@@ -1122,7 +1038,16 @@ async def stream(
             if isinstance(call_id, str) and call_id
             else (item_id or f"bt:{idx}")
         )
-        tool_name = _resolve_builtin_name(item_type, item, registered_families)
+        raw_name = item.get("name")
+        sub_name = raw_name if isinstance(raw_name, str) and raw_name else None
+        if item_type == "custom_tool_call":
+            family = _SUB_TOOL_FAMILIES.get(sub_name or "", sub_name or "")
+            tool_name = registered_families.get(family, family)
+        elif item_type == "mcp_call":
+            tool_name = registered_families.get("mcp") or sub_name or "mcp"
+        else:
+            default_family = _BUILTIN_DEFAULT_FAMILIES[item_type]
+            tool_name = registered_families.get(default_family, default_family)
         state = _BuiltinState(
             item_type=item_type,
             tool_call_id=tool_call_id,
@@ -1137,7 +1062,11 @@ async def stream(
         return state, types.events.BuiltinToolStart(
             tool_call_id=tool_call_id,
             tool_name=tool_name,
-            provider_metadata=_meta(item_id=item_id),
+            provider_metadata=(
+                {_XAI_METADATA_KEY: {"item_id": item_id}}
+                if item_id is not None
+                else None
+            ),
         )
 
     async with client.stream_events(
@@ -1151,6 +1080,12 @@ async def stream(
 
         async for data in sse_events:
             event_type = data.get("type")
+            raw_idx = data.get("output_index")
+            idx = (
+                raw_idx
+                if isinstance(raw_idx, int) and not isinstance(raw_idx, bool)
+                else None
+            )
             response = data.get("response")
             is_failed = (
                 isinstance(response, Mapping)
@@ -1172,7 +1107,6 @@ async def stream(
                 if not isinstance(item, Mapping):
                     continue
                 item_type = item.get("type")
-                idx = _index_of(data)
                 raw_id = item.get("id")
                 item_id = raw_id if isinstance(raw_id, str) and raw_id else None
 
@@ -1188,16 +1122,18 @@ async def stream(
                     has_function_call = True
                     _, f_start = _open_function(item, item_id, idx)
                     yield f_start
-                elif isinstance(item_type, str) and item_type in _BUILTIN_SPECS:
+                elif (
+                    isinstance(item_type, str)
+                    and item_type in _BUILTIN_ITEM_TYPES
+                ):
                     _, b_start = _open_builtin(item_type, item, item_id, idx)
                     yield b_start
                 continue
 
             if event_type == "response.output_text.delta":
-                t_state = _lookup(text_by_item, text_by_index, data)
+                t_state = _lookup(text_by_item, text_by_index, data, idx)
                 if t_state is None:
                     raw_id = data.get("item_id")
-                    idx = _index_of(data)
                     t_state, t_start = _open_text(
                         raw_id
                         if isinstance(raw_id, str) and raw_id
@@ -1214,7 +1150,7 @@ async def stream(
                 continue
 
             if event_type == "response.output_text.annotation.added":
-                t_state = _lookup(text_by_item, text_by_index, data)
+                t_state = _lookup(text_by_item, text_by_index, data, idx)
                 ann = data.get("annotation")
                 if t_state is not None and isinstance(ann, Mapping):
                     citation = _extract_url_citation(ann)
@@ -1223,10 +1159,11 @@ async def stream(
                 continue
 
             if event_type == "response.reasoning_summary_part.added":
-                r_state = _lookup(reasoning_by_item, reasoning_by_index, data)
+                r_state = _lookup(
+                    reasoning_by_item, reasoning_by_index, data, idx
+                )
                 if r_state is None:
                     raw_id = data.get("item_id")
-                    idx = _index_of(data)
                     _, r_start = _open_reasoning(
                         raw_id
                         if isinstance(raw_id, str) and raw_id
@@ -1240,10 +1177,11 @@ async def stream(
                 "response.reasoning_summary_text.delta",
                 "response.reasoning_text.delta",
             }:
-                r_state = _lookup(reasoning_by_item, reasoning_by_index, data)
+                r_state = _lookup(
+                    reasoning_by_item, reasoning_by_index, data, idx
+                )
                 if r_state is None:
                     raw_id = data.get("item_id")
-                    idx = _index_of(data)
                     r_state, r_start = _open_reasoning(
                         raw_id
                         if isinstance(raw_id, str) and raw_id
@@ -1260,7 +1198,7 @@ async def stream(
                 continue
 
             if event_type == "response.function_call_arguments.delta":
-                fn_state = _lookup(func_by_item, func_by_index, data)
+                fn_state = _lookup(func_by_item, func_by_index, data, idx)
                 delta = data.get("delta")
                 if fn_state is not None and isinstance(delta, str) and delta:
                     fn_state.delta_emitted = True
@@ -1270,7 +1208,7 @@ async def stream(
                 continue
 
             if event_type == "response.function_call_arguments.done":
-                fn_state = _lookup(func_by_item, func_by_index, data)
+                fn_state = _lookup(func_by_item, func_by_index, data, idx)
                 arguments = data.get("arguments")
                 if (
                     fn_state is not None
@@ -1288,7 +1226,7 @@ async def stream(
                 "response.custom_tool_call_input.delta",
                 "response.mcp_call_arguments.delta",
             }:
-                bt_state = _lookup(builtin_by_item, builtin_by_index, data)
+                bt_state = _lookup(builtin_by_item, builtin_by_index, data, idx)
                 delta = data.get("delta")
                 if bt_state is not None and isinstance(delta, str) and delta:
                     bt_state.delta_emitted = True
@@ -1301,7 +1239,7 @@ async def stream(
                 "response.custom_tool_call_input.done",
                 "response.mcp_call_arguments.done",
             }:
-                bt_state = _lookup(builtin_by_item, builtin_by_index, data)
+                bt_state = _lookup(builtin_by_item, builtin_by_index, data, idx)
                 chunk = data.get("input") or data.get("arguments")
                 if (
                     bt_state is not None
@@ -1316,14 +1254,14 @@ async def stream(
                 continue
 
             if event_type == "response.code_interpreter_call_code.delta":
-                bt_state = _lookup(builtin_by_item, builtin_by_index, data)
+                bt_state = _lookup(builtin_by_item, builtin_by_index, data, idx)
                 delta = data.get("delta")
                 if bt_state is not None and isinstance(delta, str):
                     bt_state.code_buffer += delta
                 continue
 
             if event_type == "response.code_interpreter_call_code.done":
-                bt_state = _lookup(builtin_by_item, builtin_by_index, data)
+                bt_state = _lookup(builtin_by_item, builtin_by_index, data, idx)
                 code = data.get("code")
                 if bt_state is not None and isinstance(code, str):
                     bt_state.code_buffer = code
@@ -1334,13 +1272,12 @@ async def stream(
                 if not isinstance(item, Mapping):
                     continue
                 item_type = item.get("type")
-                idx = _index_of(data)
                 raw_id = item.get("id")
                 item_id = raw_id if isinstance(raw_id, str) and raw_id else None
 
                 if item_type == "message":
                     t_state = _lookup(
-                        text_by_item, text_by_index, data, item_id=item_id
+                        text_by_item, text_by_index, data, idx, item_id=item_id
                     )
                     if t_state is None:
                         t_state, t_start = _open_text(
@@ -1354,6 +1291,7 @@ async def stream(
                         reasoning_by_item,
                         reasoning_by_index,
                         data,
+                        idx,
                         item_id=item_id,
                     )
                     if r_state is None:
@@ -1366,18 +1304,22 @@ async def stream(
                 elif item_type == "function_call":
                     has_function_call = True
                     fn_state = _lookup(
-                        func_by_item, func_by_index, data, item_id=item_id
+                        func_by_item, func_by_index, data, idx, item_id=item_id
                     )
                     if fn_state is None:
                         fn_state, f_start = _open_function(item, item_id, idx)
                         yield f_start
                     for ev in _close_function(fn_state, item):
                         yield ev
-                elif isinstance(item_type, str) and item_type in _BUILTIN_SPECS:
+                elif (
+                    isinstance(item_type, str)
+                    and item_type in _BUILTIN_ITEM_TYPES
+                ):
                     bt_state = _lookup(
                         builtin_by_item,
                         builtin_by_index,
                         data,
+                        idx,
                         item_id=item_id,
                     )
                     if bt_state is None:
@@ -1441,19 +1383,39 @@ async def stream(
         finish_reason, raw_status = _finish_reason_from_response(
             final_response, has_function_call=has_function_call
         )
+        raw_usage = final_response.get("usage")
+        usage: types.usage.Usage | None = None
+        if isinstance(raw_usage, Mapping):
+            input_details = raw_usage.get("input_tokens_details")
+            output_details = raw_usage.get("output_tokens_details")
+            usage = types.usage.Usage(
+                input_tokens=int(raw_usage.get("input_tokens") or 0),
+                output_tokens=int(raw_usage.get("output_tokens") or 0),
+                reasoning_tokens=(
+                    output_details.get("reasoning_tokens")
+                    if isinstance(output_details, Mapping)
+                    else None
+                ),
+                cache_read_tokens=(
+                    input_details.get("cached_tokens")
+                    if isinstance(input_details, Mapping)
+                    else None
+                ),
+                raw=dict(raw_usage),
+            )
+        end_fields: dict[str, Any] = {}
         service_tier = final_response.get("service_tier")
+        if isinstance(service_tier, str) and service_tier:
+            end_fields["service_tier"] = service_tier
+        if raw_status is not None:
+            end_fields["status"] = raw_status
         rid = final_response.get("id")
         rmodel = final_response.get("model")
         yield types.events.StreamEnd(
-            usage=_usage_from_response(final_response),
+            usage=usage,
             finish_reason=finish_reason,
-            provider_metadata=_meta(
-                service_tier=(
-                    service_tier
-                    if isinstance(service_tier, str) and service_tier
-                    else None
-                ),
-                status=raw_status,
+            provider_metadata=(
+                {_XAI_METADATA_KEY: end_fields} if end_fields else None
             ),
             response_id=rid if isinstance(rid, str) else None,
             response_model=rmodel if isinstance(rmodel, str) else None,

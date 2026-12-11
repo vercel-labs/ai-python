@@ -5,66 +5,44 @@ type: reference
 summary: Reference for xAI provider tool factories under ai.providers.xai.tools.
 ---
 
-xAI tool helpers create provider-executed `ai.Tool` declarations with
-`kind="provider"` and `tool_config.id="xai.<name>"`. All arguments are
-keyword-only and use snake_case; `None` values are omitted from the request.
+`ai.providers.xai.tools` (also accessible as `provider.tools`) creates
+provider-executed `ai.Tool` declarations with `kind="provider"` and
+`tool_config.id="xai.<name>"`. All arguments are keyword-only and use
+snake_case. `None` values are omitted from the request.
 
 ```python
 from ai.providers.xai import tools as xai_tools
 ```
 
-You can also access the same module through `provider.tools`.
-
 ## Tools
 
 ### `web_search`
 
-Search the web on xAI servers (wire type `web_search`).
+Server-side web search (wire type `web_search`).
 
-```python
-tool = xai_tools.web_search(
-    allowed_domains=["x.ai"],
-    excluded_domains=None,
-    enable_image_search=True,
-    enable_image_understanding=True,
-)
-```
-
-| Argument | Description |
-| --- | --- |
-| `allowed_domains` | Restrict results to these domains. Cannot be combined with `excluded_domains`. |
-| `excluded_domains` | Exclude results from these domains. Cannot be combined with `allowed_domains`. |
-| `enable_image_search` | Include image search results. |
-| `enable_image_understanding` | Allow the model to inspect images found during search. |
+| Argument | Type | Effect |
+| --- | --- | --- |
+| `allowed_domains` | `list[str] \| None` | Restrict results to these domains. Cannot be combined with `excluded_domains`. |
+| `excluded_domains` | `list[str] \| None` | Exclude results from these domains. Cannot be combined with `allowed_domains`. |
+| `enable_image_search` | `bool \| None` | Include image search results. |
+| `enable_image_understanding` | `bool \| None` | Allow the model to inspect images found during search. |
 
 ### `x_search`
 
-Search posts and users on X (wire type `x_search`).
+Server-side X post and user search (wire type `x_search`).
 
-```python
-tool = xai_tools.x_search(
-    allowed_x_handles=["xai"],
-    excluded_x_handles=None,
-    from_date="2026-01-01",
-    to_date="2026-12-31",
-    enable_image_understanding=True,
-    enable_video_understanding=False,
-)
-```
-
-| Argument | Description |
-| --- | --- |
-| `allowed_x_handles` | Restrict search to these X handles. Cannot be combined with `excluded_x_handles`. |
-| `excluded_x_handles` | Exclude these X handles from search. Cannot be combined with `allowed_x_handles`. |
-| `from_date` | Start date filter (`YYYY-MM-DD`). |
-| `to_date` | End date filter (`YYYY-MM-DD`). |
-| `enable_image_understanding` | Allow the model to inspect images in X posts. |
-| `enable_video_understanding` | Allow the model to inspect videos in X posts. |
+| Argument | Type | Effect |
+| --- | --- | --- |
+| `allowed_x_handles` | `list[str] \| None` | Restrict search to these X handles. Cannot be combined with `excluded_x_handles`. |
+| `excluded_x_handles` | `list[str] \| None` | Exclude these X handles. Cannot be combined with `allowed_x_handles`. |
+| `from_date` | `str \| None` | Start date filter in `YYYY-MM-DD` format. |
+| `to_date` | `str \| None` | End date filter in `YYYY-MM-DD` format. |
+| `enable_image_understanding` | `bool \| None` | Allow the model to inspect images in X posts. |
+| `enable_video_understanding` | `bool \| None` | Allow the model to inspect videos in X posts. |
 
 ### `code_execution`
 
-Run Python code in xAI's sandboxed code interpreter (wire type
-`code_interpreter`). Takes no arguments.
+Server-side Python execution (wire type `code_interpreter`). Takes no arguments.
 
 ```python
 tool = xai_tools.code_execution()
@@ -72,67 +50,47 @@ tool = xai_tools.code_execution()
 
 ### `image_generation`
 
-Generate or edit images inside a Responses turn (wire type `image_generation`).
+Server-side image generation and editing inside a Responses turn (wire type
+`image_generation`). Emits both `BuiltinTool*` events and a `FileEvent` with the
+generated image.
 
-```python
-tool = xai_tools.image_generation(action="auto")
-```
-
-| Argument | Description |
-| --- | --- |
-| `action` | Optional generation action: `"auto"`, `"generate"`, or `"edit"`. |
-
-When the model calls `image_generation`, the stream emits both
-`BuiltinTool*` events and a `FileEvent` carrying the generated image.
+| Argument | Type | Effect |
+| --- | --- | --- |
+| `action` | `"auto"`, `"generate"`, `"edit"`, or `None` | Selects generation or editing behavior. |
 
 ### `file_search`
 
-Search xAI collections / vector stores (wire type `file_search`).
+Server-side search over xAI collections and vector stores (wire type
+`file_search`).
 
-```python
-tool = xai_tools.file_search(
-    vector_store_ids=["collection_id"],
-    max_num_results=5,
-)
-```
-
-| Argument | Description |
-| --- | --- |
-| `vector_store_ids` | Required list of vector store / collection IDs to search. |
-| `max_num_results` | Optional maximum number of results to return. |
+| Argument | Type | Effect |
+| --- | --- | --- |
+| `vector_store_ids` | `list[str]` | Required list of collection or vector store IDs to search. |
+| `max_num_results` | `int \| None` | Maximum number of results to return. |
 
 ### `mcp`
 
-Connect a remote Model Context Protocol (MCP) server for xAI to call (wire type
+Server-side remote Model Context Protocol (MCP) server connection (wire type
 `mcp`).
 
-```python
-tool = xai_tools.mcp(
-    server_url="https://mcp.deepwiki.com/mcp",
-    server_label="deepwiki",
-    server_description="Repository documentation",
-    allowed_tools=None,
-    headers=None,
-    authorization=None,
-)
-```
-
-| Argument | Description |
-| --- | --- |
-| `server_url` | Required remote MCP server URL. |
-| `server_label` | Required short label identifying the server. |
-| `server_description` | Optional description of the server's capabilities. |
-| `allowed_tools` | Optional allowlist of remote tool names. |
-| `headers` | Optional custom HTTP headers sent to the MCP server. |
-| `authorization` | Optional authorization token or header value. |
+| Argument | Type | Effect |
+| --- | --- | --- |
+| `server_url` | `str` | Required remote MCP server URL. |
+| `server_label` | `str` | Required short label that identifies the server. |
+| `server_description` | `str \| None` | Description of the server capabilities. |
+| `allowed_tools` | `list[str] \| None` | Allowlist of remote tool names. |
+| `headers` | `dict[str, str] \| None` | Custom HTTP headers sent to the MCP server. |
+| `authorization` | `str \| None` | Authorization token or header value. |
 
 ## Events and tool names
 
-Provider-executed calls arrive as `BuiltinToolStart`, `BuiltinToolDelta`,
-`BuiltinToolEnd`, and `BuiltinToolResult` events. Function tools and xAI
-provider tools can be passed together in the same `tools=[...]` list.
+Provider-executed calls emit `BuiltinToolStart`, `BuiltinToolDelta`,
+`BuiltinToolEnd`, and `BuiltinToolResult` events.
 
 ```python
+import ai
+from ai.providers.xai import tools as xai_tools
+
 async with ai.stream(
     ai.get_model("xai:grok-4.7"),
     [ai.user_message("Compute the sum of 1..100 with Python.")],
@@ -147,29 +105,28 @@ async with ai.stream(
             print(event.chunk, end="", flush=True)
 ```
 
-`tool_name` uses the registered tool name (`web_search`, `x_search`,
-`code_execution`, `file_search`, `image_generation`, `mcp`); with more than one
-`mcp` tool, all MCP calls get the name of the first registered one (use
-`raw_item["server_label"]` to tell them apart). When xAI invokes a sub-tool
-through `custom_tool_call` (`x_keyword_search`, `x_user_search`,
-`x_semantic_search`, `x_thread_fetch` for `x_search`;
-`web_search_with_snippets`, `browse_page` for `web_search`), `tool_name` maps
-back to the family name and the wire sub-tool name stays reachable in
-`provider_metadata["xai"]["raw_item"]["name"]` on `BuiltinToolEnd.tool_call`
-and `BuiltinToolCallPart` (not on `BuiltinToolStart`); the same holds for
-remote tool names on `mcp_call`. When a PDF input triggers an unregistered
-internal tool (`pdf_search`, `pdf_browse`), it arrives as a provider-executed
-tool with its wire name as `tool_name`.
-
-For `web_search`, `BuiltinToolResult.result` has the shape
-`{"action": ..., "sources": [...]}` (with `sources` present when returned).
-
-Passing a provider tool whose `tool_config.id` does not start with `"xai."`
-raises `ValueError`.
+- `tool_name` uses the registered tool name (`web_search`, `x_search`,
+  `code_execution`, `file_search`, `image_generation`, or `mcp`).
+- When you register more than one `mcp` tool, all MCP calls use the first
+  registered tool name. Read `raw_item["server_label"]` to tell them apart.
+- Sub-tools invoked through `custom_tool_call` map `tool_name` back to the
+  family name. `x_keyword_search`, `x_user_search`, `x_semantic_search`, and
+  `x_thread_fetch` map to `x_search`. `web_search_with_snippets` and
+  `browse_page` map to `web_search`.
+- The wire sub-tool name (and the remote tool name on `mcp_call`) stays in
+  `provider_metadata["xai"]["raw_item"]["name"]` on `BuiltinToolEnd.tool_call`
+  and `BuiltinToolCallPart`, not on `BuiltinToolStart`.
+- When a PDF input triggers an unregistered internal tool (`pdf_search` or
+  `pdf_browse`), it arrives as a provider-executed tool with its wire name as
+  `tool_name`. See
+  [Image and file inputs](/docs/reference/ai.providers/xai#image-and-file-inputs).
+- For `web_search`, `BuiltinToolResult.result` has the shape
+  `{"action": ..., "sources": [...]}` with `sources` present when returned.
+- Passing a provider tool whose `tool_config.id` does not start with `"xai."`
+  raises `ValueError`.
 
 ## Not included
 
-`view_image` and `view_x_video` are not exposed as tool factories because the
-xAI API rejects both as top-level tools with HTTP 422. Use
-`enable_image_understanding` and `enable_video_understanding` on `web_search`
-and `x_search` instead.
+`view_image` and `view_x_video` are not exposed as tool factories because xAI
+rejects both as top-level tools with HTTP 422. Use `enable_image_understanding`
+and `enable_video_understanding` on `web_search` and `x_search` instead.

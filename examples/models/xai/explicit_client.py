@@ -34,7 +34,6 @@ async def main() -> None:
                     print(event.chunk, end="", flush=True)
         print()
     finally:
-        # Explicit providers need explicit cleanup.
         await provider.aclose()
 
 

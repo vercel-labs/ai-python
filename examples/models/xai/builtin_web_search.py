@@ -26,11 +26,10 @@ async def main() -> None:
         return
 
     params = ai.InferenceRequestParams(
-        reasoning=ai.ReasoningParams(effort="low"),
         output=ai.OutputParams(
             include=frozenset({"web_search_call.action.sources"})
         ),
-    ).with_provider_params(xai.XAIParams(store=False, max_turns=2))
+    )
 
     async with ai.stream(model, messages, tools=tools, params=params) as s:
         async for event in s:

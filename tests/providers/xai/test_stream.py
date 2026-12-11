@@ -473,7 +473,7 @@ async def test_x_search_custom_tool_call_and_tco_reasoning() -> None:
 
 
 async def test_pdf_search_custom_tool_call_keeps_wire_name() -> None:
-    sse = (FIXTURES / "responses_document_search.sse").read_bytes()
+    sse = (FIXTURES / "responses_pdf_search.sse").read_bytes()
     model = _make_model(sse)
 
     async with ai.stream(model, [ai.user_message("Read PDF")]) as s:

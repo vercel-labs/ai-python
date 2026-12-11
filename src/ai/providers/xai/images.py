@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import mimetypes
+import urllib.parse
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -18,7 +20,7 @@ if TYPE_CHECKING:
 _HANDLED_OPTIONS = frozenset(
     {"response_format", "aspect_ratio", "storage_options"}
 )
-_FILE_OUTPUT_KEYS = (
+FILE_OUTPUT_KEYS = (
     "file_id",
     "filename",
     "expires_at",
@@ -28,54 +30,59 @@ _FILE_OUTPUT_KEYS = (
 )
 
 
-def _image_to_xai_url(
+def media_kind_and_url(
     value: types.messages.FilePart | bytes | str,
-) -> str:
-    """Convert an image input to an ``http(s)://`` URL or ``data:`` URI."""
+) -> tuple[str | None, str]:
+    media_type: str | None = None
+    data: bytes | str
     if isinstance(value, types.messages.FilePart):
-        if isinstance(value.data, str) and types.media.is_url(value.data):
-            return value.data
+        media_type = value.media_type or None
+        data = value.data
+    else:
+        data = value
+
+    if isinstance(data, str) and types.media.is_downloadable_url(data):
+        if media_type is None:
+            media_type, _ = mimetypes.guess_type(
+                urllib.parse.urlsplit(data).path
+            )
+        url = data
+    elif isinstance(data, str) and data.startswith("data:"):
+        if media_type is None:
+            media_type, _ = types.media.split_data_url(data)
+        url = data
+    else:
         media_type = (
-            value.media_type
-            or types.media.detect_image_media_type(value.data)
+            media_type
+            or types.media.detect_image_media_type(data)
+            or types.media.detect_audio_media_type(data)
+            or types.media.detect_video_media_type(data)
             or "image/png"
         )
-        return types.media.data_to_data_url(value.data, media_type)
-    if isinstance(value, str):
-        if types.media.is_url(value):
-            return value
-        media_type = types.media.detect_image_media_type(value) or "image/png"
-        return types.media.data_to_data_url(value, media_type)
-    media_type = types.media.detect_image_media_type(value) or "image/png"
-    return types.media.data_to_data_url(value, media_type)
+        url = types.media.data_to_data_url(data, media_type)
+
+    top_level = media_type.split("/", 1)[0].lower() if media_type else None
+    return top_level, url
 
 
-def _is_int_in_range(value: Any, low: int, high: int) -> bool:
-    return (
-        isinstance(value, int)
-        and not isinstance(value, bool)
-        and low <= value <= high
-    )
-
-
-def _parse_storage_options(raw: Any) -> dict[str, Any]:
+def parse_storage_options(raw: Any, *, opt_key: str = "xai") -> dict[str, Any]:
+    prefix = f"provider_options[{opt_key!r}]['storage_options']"
     if not isinstance(raw, Mapping):
-        raise ValueError(
-            "provider_options['xai']['storage_options'] must be a mapping"
-        )
+        raise ValueError(f"{prefix} must be a mapping")
     filename = raw.get("filename")
     if not isinstance(filename, str) or not filename:
-        raise ValueError(
-            "provider_options['xai']['storage_options']['filename'] "
-            "must be a non-empty string"
-        )
+        raise ValueError(f"{prefix}['filename'] must be a non-empty string")
     result: dict[str, Any] = {"filename": filename}
     expires_after = raw.get("expires_after")
     if expires_after is not None:
-        if not _is_int_in_range(expires_after, 1, 2_592_000):
+        if (
+            isinstance(expires_after, bool)
+            or not isinstance(expires_after, int)
+            or not 1 <= expires_after <= 2_592_000
+        ):
             raise ValueError(
-                "provider_options['xai']['storage_options']['expires_after'] "
-                "must be an integer between 1 and 2592000"
+                f"{prefix}['expires_after'] must be an integer between 1 and "
+                "2592000"
             )
         result["expires_after"] = expires_after
     public_url = raw.get("public_url")
@@ -85,19 +92,19 @@ def _parse_storage_options(raw: Any) -> dict[str, Any]:
         pub: dict[str, Any] = {}
         pub_expires = public_url.get("expires_after")
         if pub_expires is not None:
-            if not _is_int_in_range(pub_expires, 3_600, 2_592_000):
+            if (
+                isinstance(pub_expires, bool)
+                or not isinstance(pub_expires, int)
+                or not 3_600 <= pub_expires <= 2_592_000
+            ):
                 raise ValueError(
-                    "provider_options['xai']['storage_options']['public_url']"
-                    "['expires_after'] must be an integer between 3600 and "
-                    "2592000"
+                    f"{prefix}['public_url']['expires_after'] must be an "
+                    "integer between 3600 and 2592000"
                 )
             pub["expires_after"] = pub_expires
         result["public_url"] = pub
     elif public_url is not None:
-        raise ValueError(
-            "provider_options['xai']['storage_options']['public_url'] "
-            "must be a bool or mapping"
-        )
+        raise ValueError(f"{prefix}['public_url'] must be a bool or mapping")
     return result
 
 
@@ -151,7 +158,6 @@ async def generate_image(
     params: images_.ImageParams,
     provider: str,
 ) -> items.Item[list[types.messages.FilePart]]:
-    """Generate or edit images via the xAI image endpoints."""
     warnings: list[items.Warning] = []
     if params.size is not None:
         warnings.append(
@@ -202,11 +208,11 @@ async def generate_image(
             body[key] = value
 
     if xai_opts.get("storage_options") is not None:
-        body["storage_options"] = _parse_storage_options(
-            xai_opts["storage_options"]
+        body["storage_options"] = parse_storage_options(
+            xai_opts["storage_options"], opt_key=opt_key
         )
 
-    image_urls = [_image_to_xai_url(image) for image in prompt.images]
+    image_urls = [media_kind_and_url(image)[1] for image in prompt.images]
     if len(image_urls) == 1:
         endpoint = "/images/edits"
         body["image"] = {"url": image_urls[0], "type": "image_url"}
@@ -288,7 +294,7 @@ async def generate_image(
         if isinstance(raw_file_output, Mapping):
             meta["file_output"] = {
                 key: raw_file_output[key]
-                for key in _FILE_OUTPUT_KEYS
+                for key in FILE_OUTPUT_KEYS
                 if raw_file_output.get(key) is not None
             }
         if entry.get("storage_error") is not None:
@@ -310,4 +316,9 @@ async def generate_image(
     )
 
 
-__all__ = ["generate_image"]
+__all__ = [
+    "FILE_OUTPUT_KEYS",
+    "generate_image",
+    "media_kind_and_url",
+    "parse_storage_options",
+]

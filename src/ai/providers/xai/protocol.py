@@ -41,7 +41,6 @@ class XAIResponsesProtocol(base.ProviderProtocol[client_module.XAIClient]):
         params: params_.InferenceRequestParams | None = None,
         provider: str,
     ) -> AsyncGenerator[events.Event]:
-        """Stream a language-model response from the xAI Responses API."""
         return responses.stream(
             client,
             model,
@@ -61,7 +60,6 @@ class XAIResponsesProtocol(base.ProviderProtocol[client_module.XAIClient]):
         params: images_.ImageParams,
         provider: str,
     ) -> items.Item[list[messages_.FilePart]]:
-        """Generate or edit images via the xAI image endpoints."""
         return await images.generate_image(
             client,
             model,
@@ -79,7 +77,6 @@ class XAIResponsesProtocol(base.ProviderProtocol[client_module.XAIClient]):
         params: videos_.VideoParams,
         provider: str,
     ) -> items.Item[list[messages_.FilePart]]:
-        """Generate, edit, or extend videos via the xAI video endpoints."""
         return await videos.generate_video(
             client,
             model,
@@ -97,7 +94,6 @@ class XAIResponsesProtocol(base.ProviderProtocol[client_module.XAIClient]):
         params: audio_.AudioParams,
         provider: str,
     ) -> items.Item[list[messages_.FilePart]]:
-        """Synthesize speech via the xAI ``/tts`` endpoint."""
         return await audio_module.generate_audio(
             client,
             model,
@@ -115,7 +111,6 @@ class XAIResponsesProtocol(base.ProviderProtocol[client_module.XAIClient]):
         params: transcriptions.TranscribeParams,
         provider: str,
     ) -> items.Item[transcriptions.Transcription]:
-        """Transcribe audio via the xAI ``/stt`` endpoint."""
         return await audio_module.transcribe(
             client,
             model,
