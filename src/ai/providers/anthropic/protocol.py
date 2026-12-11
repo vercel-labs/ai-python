@@ -695,8 +695,9 @@ async def stream(
     Pure delta emitter — the :class:`~ai.models.Stream` wrapper aggregates
     parts into the final :class:`~ai.types.messages.Message`.
 
-    ``params`` may be a raw dict of Anthropic SDK kwargs. Provider-specific
-    request options are forwarded without local validation or translation.
+    ``params`` must be an ``InferenceRequestParams`` instance or ``None``.
+    Structured options are translated to Anthropic SDK kwargs; unsupported
+    values may raise an exception. Extra headers, query, and body are forwarded.
     """
     anthropic_sdk = _sdk.import_sdk(provider=provider)
     stream_params = _coerce_params(params)
