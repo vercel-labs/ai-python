@@ -1,0 +1,195 @@
+---
+title: "Hooks"
+description: Suspend and resume agent work for external input.
+type: reference
+summary: "Suspend, resolve, defer, and cancel agent hooks with a hook registry."
+---
+
+The hook APIs are stable. Import `hook`, `resolve_hook`, `defer_hook`,
+`cancel_hook`, `HookRegistry`, `HookDeferredException`, and `get_hook_registry`
+from `ai` or `ai.agents`. Import `use_hook_registry` from `ai.agents.hooks`.
+A hook requires an active agent runtime, including when a resolution was
+pre-registered. A registry alone does not create a runtime.
+
+## API
+
+```python signature=ai.hook
+async def hook(
+    hook: str | ai.messages.HookPart[Any],
+    *,
+    payload: type[T],
+    metadata: dict[str, Any] | None = None,
+    tool_call_id: str | None = None,
+    registry: ai.HookRegistry | None = None,
+) -> T: ...
+```
+
+```python signature=ai.resolve_hook
+def resolve_hook(
+    hook: str | ai.messages.HookPart[Any],
+    data: pydantic.BaseModel | dict[str, Any] | BaseException,
+    *,
+    payload: type[pydantic.BaseModel] | None = None,
+    registry: ai.HookRegistry | None = None,
+) -> None: ...
+```
+
+```python signature=ai.defer_hook
+def defer_hook(
+    hook_part: ai.messages.HookPart[Any],
+    *,
+    registry: ai.HookRegistry | None = None,
+) -> None: ...
+```
+
+```python signature=ai.cancel_hook
+async def cancel_hook(
+    hook: str | ai.messages.HookPart[Any],
+    *,
+    reason: str | None = None,
+    registry: ai.HookRegistry | None = None,
+) -> None: ...
+```
+
+```python signature=ai.agents.hooks.HookRegistry.__init__
+def __init__(self) -> None: ...
+```
+
+```python signature=ai.get_hook_registry
+def get_hook_registry() -> ai.HookRegistry: ...
+```
+
+```python signature=ai.agents.hooks.use_hook_registry
+def use_hook_registry(registry: ai.HookRegistry) -> AsyncIterator[None]: ...
+```
+
+```python signature=ai.HookDeferredException.__init__
+def __init__(self, hook: ai.messages.HookPart[Any]) -> None: ...
+```
+
+The hook target is a label string or a `HookPart` whose `hook_id` supplies the
+label. `hook` copies `metadata`, emits a pending event, and validates the
+resolution with `payload`. `tool_call_id` associates the pending and resolved
+hook events with a tool call. `HookDeferredException` exposes `hook`, has class
+attribute `type = "gateway_error"`, and sets `args` to `(hook.hook_id,)`.
+Pickling preserves the hook and exception instance state.
+
+`resolve_hook` accepts a dictionary, a Pydantic model, or an exception. A model
+is converted with `model_dump()`. The optional `payload` validates dictionaries
+at resolution time; the awaiting `hook` also validates on return. An exception
+is raised at the await site. `defer_hook` supplies `HookDeferredException` as
+that exception; deferral is not cancellation and is not a `HookPart` status.
+
+## Lifecycle
+
+Scope and omitted paths: the diagram covers one hook label and a gated tool.
+It omits invalid payloads, other exceptions, external task cancellation,
+concurrent labels, and run teardown.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Pending: hook without preregistered value
+    Pending --> Resolved: resolve_hook
+    Pending --> Cancelled: cancel_hook
+    Pending --> Deferred: defer_hook
+    Deferred --> Replay: save messages and start a new run
+    Replay --> Resolved: preregister resolution before iteration
+    [*] --> Resolved: preregister then call hook
+```
+
+- Live resolution completes the waiting future. `hook` emits a resolved event
+  before validating and returning the payload. A second resolution before
+  cleanup can raise `InvalidStateError`. If the live future is already cancelled,
+  `resolve_hook` does nothing. After the live entry is removed, a resolution of
+  the same label is instead stored for a later hook; it does not change the
+  already finished run.
+- With no live hook, `resolve_hook` stores one value or exception by label;
+  a later registration for the same label replaces it. The next `hook` consumes
+  it before suspension, validates it, and emits no pending or resolved hook event.
+- `cancel_hook` requires a live hook. It removes and cancels the future, then
+  emits a cancelled event whose `hook_type` is `""` and `tool_call_id` is `None`.
+  The awaiter receives `CancelledError`. Cancellation cannot pre-register a
+  future cancellation.
+- For request/response deferral, call `defer_hook` on a pending hook, drain the
+  stream, and persist `stream.messages` plus the hook information. A gated
+  tool converts deferral to a placeholder. On the next run, register the
+  resolution on that run's registry before iteration. Replay resumes the call;
+  the preregistered path emits no resolved event. Do not rely on a post-resume
+  hook event to update a UI; reconcile the persisted hook separately.
+
+The following no-network example defers an approval and resumes the run. The
+second `FakeModel` script includes the replay-marked assistant message because
+`FakeModel` compares that flag when it matches history.
+
+```python test
+import asyncio
+
+import ai
+import ai.testing
+
+seen = []
+
+
+@ai.tool(require_approval=True)
+async def double(value: int) -> int:
+    seen.append(value)
+    return value * 2
+
+
+async def main():
+    user = ai.user_message("double 2")
+    assistant = ai.assistant_message(ai.testing.tool_call(double, value=2))
+    first_model = ai.testing.FakeModel([user, assistant])
+    agent = ai.Agent(tools=[double])
+    async with agent.run(first_model, [user]) as stream:
+        async for event in stream:
+            if isinstance(event, ai.events.PendingHookEvent):
+                ai.defer_hook(event.hook)
+        assert stream.blocked
+        messages = stream.messages
+        hook = stream.deferred_hooks[0]
+    assert not seen
+
+    replayed = assistant.model_copy(update={"replay": True})
+    next_model = ai.testing.FakeModel([user, replayed, ai.assistant_message("done")])
+    async with agent.run(next_model, messages) as resumed:
+        ai.resolve_hook(hook, {"granted": True})
+        async for event in resumed:
+            pass
+        assert resumed.output == "done"
+    assert seen == [2]
+
+
+asyncio.run(main())
+```
+
+A run installs its registry in its consumer context and loop. Nested runs reuse
+that registry unless another is supplied. `get_hook_registry` returns the
+current registry. Use `async with use_hook_registry(registry):` to install a
+registry in the current task and inherited task contexts; the context manager
+restores the prior value on exit. Pass an explicit
+registry to independent tasks. Pending registrations remain in a retained
+registry until consumed or the registry is discarded. Labels must be unique
+among concurrently live hooks in a registry: a duplicate overwrites the live
+entry.
+
+## Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `LookupError` | No active runtime for `hook`, or no current registry and none supplied | Propagates | No new hook registration |
+| `TypeError` | `resolve_hook` receives unsupported data | Propagates | Registry unchanged |
+| `ValidationError` | Dictionary fails optional resolver validation, or hook payload validation | Propagates at that site | Resolver validation leaves registry unchanged; hook validation happens after resolution is consumed or emitted |
+| `ValueError` | `cancel_hook` finds no live label | Propagates | Registry unchanged |
+| `InvalidStateError` | Resolve a live future that is already completed | Propagates | Existing resolution stays in the future |
+| `CancelledError` | Live hook is cancelled | Raised at `hook` await site | Live entry removed; cancelled event emitted |
+| `HookDeferredException` | `defer_hook` resolves a hook | Raised at await site; built-in gate converts it to a deferred result | Hook suspended for replay, not cancelled |
+
+## Limits and non-guarantees
+
+- `HookPart.status` is `pending`, `resolved`, or `cancelled`; no `aborted` or
+  `deferred` status exists.
+- Registries and futures are in-memory runtime state, not durable storage.
+  Save messages and external resolution data yourself.
+- `defer_hook` is not a general rollback mechanism. A custom hook caller must
+  handle `HookDeferredException` if a placeholder is needed.

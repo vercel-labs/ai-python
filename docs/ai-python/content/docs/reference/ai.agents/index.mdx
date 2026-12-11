@@ -1,52 +1,270 @@
 ---
 title: "ai.agents"
-description: "Reference for advanced agent namespace APIs."
+description: Advanced agent namespace APIs.
 type: reference
-summary: "Reference for public APIs that are intentionally used from ai.agents."
+summary: "Find advanced agent primitives for execution, tool calls, aggregation, and hooks."
 ---
 
-Most agent APIs are documented as top-level `ai` exports. Use `ai.agents`
-for advanced agent namespace APIs and types that are not promoted to the
-top-level namespace.
+These APIs are stable. Import them from `ai.agents`; the agent and hook APIs
+also have [agent](/docs/reference/ai/agent) and [hook](/docs/reference/ai/hooks)
+references. The [tool decorator](/docs/reference/ai/tool-decorator) describes
+tool construction.
+
+## Namespace exports
+
+All 34 names below are exported by `ai.agents`:
+
+- Agent execution: [`Agent`](/docs/reference/ai/agent),
+  [`Context`](/docs/reference/ai/agent#context),
+  [`current_agent`](/docs/reference/ai/agent#current-execution-context),
+  [`current_tool_call`](/docs/reference/ai/agent#current-execution-context).
+- Tools: [`AgentTool`](/docs/reference/ai/tool-decorator),
+  [`Tool`](/docs/reference/tools), [`tool`](/docs/reference/ai/tool-decorator),
+  [`ToolResolver`](#tool-calls-and-runner), [`ToolCall`](#tool-calls-and-runner),
+  [`ToolCallCallable`](#tool-calls-and-runner), [`BoundToolCall`](#tool-calls-and-runner),
+  [`GatedToolCall`](#tool-calls-and-runner), [`ToolRunner`](#tool-calls-and-runner),
+  [`tool_result`](#construct-tool-results), [`deferred_tool_result`](#construct-tool-results).
+- Aggregation: [`Aggregate`](#aggregators), [`SimpleAggregator`](#aggregators),
+  [`ConcatAggregator`](#aggregators), [`LastAggregator`](#aggregators),
+  [`MessageAggregator`](#aggregators), [`StreamingStatusTool`](#aggregators),
+  [`StreamingTextTool`](#aggregators), [`SubAgentTool`](#aggregators),
+  [`MessageBundle`](/docs/reference/messages), [`yield_from`](#forward-a-stream).
+- Hooks: [`HookRegistry`](/docs/reference/ai/hooks),
+  [`HookDeferredException`](/docs/reference/ai/hooks),
+  [`hook`](/docs/reference/ai/hooks), [`resolve_hook`](/docs/reference/ai/hooks),
+  [`defer_hook`](/docs/reference/ai/hooks), [`cancel_hook`](/docs/reference/ai/hooks),
+  [`get_hook_registry`](/docs/reference/ai/hooks),
+  [`TOOL_APPROVAL_HOOK_TYPE`](#approval-hook-type).
+- MCP: [`mcp`](/docs/reference/mcp). Import the module as `ai.agents.mcp`,
+  not `ai.mcp`.
 
 ## Aggregators
 
-Aggregators collect yielded values from streaming tools and decide what value is
-stored and what value is sent back to the model.
+An `ai.events.Aggregator[Item, Result, ModelInput]` implements `feed(item)`,
+`snapshot()`, and class method `to_model_input(snapshot)`. Its default
+`get_model_input()` converts the current snapshot. A tool stores the snapshot
+as the rich result and sends the converted value to the model.
 
-APIs:
-
-- `Aggregate`
-- `yield_from`
-- `SimpleAggregator`
-- `ConcatAggregator`
-- `LastAggregator`
-- `MessageAggregator`
-
-Custom aggregators implement `ai.events.Aggregator`.
-
-`yield_from` forwards values from an async iterable and returns the
-aggregator's model-facing result.
-
-```python
-result = await ai.agents.yield_from(
-    stream,
-    aggregator=ai.agents.MessageAggregator,
-)
+```python signature=ai.agents.Aggregate.__init__
+def __init__(
+    self,
+    factory: Callable[..., ai.events.Aggregator[Any, Any, Any]],
+    /,
+    **kwargs: Any,
+) -> None: ...
 ```
 
-Optional `tool_name`, `tool_call_id`, and `label` values are attached to the
-forwarded `PartialToolCallResult` events.
+`Aggregate` is an `Annotated` return-type marker and callable factory. Each
+call passes the captured keyword arguments to `factory`.
 
-## Tool calls
+```python signature=ai.agents.ConcatAggregator.__init__
+def __init__(self, *, delim: str = "") -> None: ...
+```
 
-- `BoundToolCall`
-- `ToolCallCallable`
+```python signature=ai.agents.LastAggregator.__init__
+def __init__(self) -> None: ...
+```
 
-## GatedToolCall
+```python signature=ai.agents.MessageAggregator.__init__
+def __init__(self) -> None: ...
+```
 
-`GatedToolCall` wraps a tool call that requires approval or another gate before
-execution.
+`SimpleAggregator` uses its snapshot as model input. `ConcatAggregator` joins
+strings with `delim`; an empty stream produces `""`. `LastAggregator` keeps
+the last item; an empty stream produces `None`. `MessageAggregator` collects
+message snapshots by ID, replaces earlier snapshots with later ones, ignores
+partial tool results and run-blocked events, and removes the in-progress
+response and subsequent messages on retry. Its snapshot is a
+[`MessageBundle`](/docs/reference/messages), not a tuple. Its model input is the
+text of the last assistant message with text, or `""`; an empty stream gives an
+empty bundle and `""`.
 
-Use it in custom agent loops when you need to delay or externally approve a
-scheduled tool call.
+`StreamingStatusTool[T]`, `StreamingTextTool`, and `SubAgentTool` are
+`Annotated` async-generator aliases using `LastAggregator`, `ConcatAggregator`,
+and `MessageAggregator` respectively. A custom delimiter can use
+`Aggregate(ConcatAggregator, delim="\n")` in `Annotated` metadata.
+
+```python test
+from ai.agents import ConcatAggregator, LastAggregator, MessageAggregator
+
+joined = ConcatAggregator(delim=",")
+assert joined.snapshot() == ""
+joined.feed("a")
+joined.feed("b")
+assert joined.get_model_input() == "a,b"
+assert LastAggregator().snapshot() is None
+messages = MessageAggregator()
+assert messages.snapshot().messages == ()
+assert messages.get_model_input() == ""
+```
+
+### Forward a stream
+
+```python signature=ai.agents.yield_from
+async def yield_from(
+    source: AsyncIterable[T],
+    *,
+    aggregator: Callable[[], ai.events.Aggregator[T, S, R]],
+    tool_name: str | None = None,
+    tool_call_id: str | None = None,
+    label: object = None,
+) -> R: ...
+```
+
+`yield_from` requires an active agent runtime, even for an empty source. It
+creates an aggregator, drains and closes the source when supported, feeds each
+item, and forwards a `PartialToolCallResult` with the supplied identifiers and
+label. The return value is `get_model_input()`, not the snapshot. Source errors
+and aggregator errors propagate. The source is not added to parent history.
+
+## Tool calls and runner
+
+`AgentTool` is a frozen dataclass pairing a model declaration with its Python
+executor and optional validation and conversion configuration. See its
+[field contract](/docs/reference/ai/tool-decorator).
+
+```python signature=ai.agents.ToolResolver.__init__
+def __init__(self, tools: Sequence[ai.AgentTool]) -> None: ...
+```
+
+```python signature=ai.agents.ToolResolver.get
+def get(self, name: str) -> ai.AgentTool | None: ...
+```
+
+```python signature=ai.agents.ToolResolver.resolve
+@overload
+def resolve(self, tool_part: ai.messages.ToolCallPart) -> ai.ToolCall: ...
+
+
+@overload
+def resolve(
+    self, tool_part: Sequence[ai.messages.ToolCallPart]
+) -> list[ai.ToolCall]: ...
+
+
+def resolve(
+    self,
+    tool_part: ai.messages.ToolCallPart | Sequence[ai.messages.ToolCallPart],
+) -> ai.ToolCall | list[ai.ToolCall]: ...
+```
+
+`ToolResolver` maps executable tool names to tools; later duplicate names win.
+`get` returns `None` for a missing name. `resolve` raises `KeyError` for a
+missing name and wraps approval-required calls in `GatedToolCall`. See the
+[resolution and execution stages](/docs/reference/ai/agent#resolve-and-execute-tools).
+
+```python signature=ai.agents.BoundToolCall.__init__
+def __init__(
+    self, part: ai.messages.ToolCallPart, tool: ai.AgentTool
+) -> None: ...
+```
+
+```python signature=ai.agents.GatedToolCall.__init__
+def __init__(self, tc: ai.ToolCall) -> None: ...
+```
+
+```python signature=ai.agents.BoundToolCall.__call__
+async def __call__(self, **overrides: Any) -> ai.events.ToolCallResult: ...
+```
+
+```python signature=ai.agents.GatedToolCall.__call__
+async def __call__(self) -> ai.events.ToolCallResult: ...
+```
+
+`ToolCall` exposes `id`, `name`, `fn`, `kwargs`, and an async call returning
+`ai.events.ToolCallResult`. `BoundToolCall` supports keyword overrides;
+`GatedToolCall` does not. `ToolCallCallable` requires only a zero-argument call
+returning a coroutine of `ToolCallResult`.
+
+```python signature=ai.agents.ToolRunner.__init__
+def __init__(self) -> None: ...
+```
+
+```python signature=ai.agents.ToolRunner.schedule
+def schedule(
+    self, tc: ai.agents.ToolCallCallable
+) -> asyncio.Task[ai.events.ToolCallResult]: ...
+```
+
+```python signature=ai.agents.ToolRunner.discard_all
+def discard_all(self, *, except_: Collection[ai.ToolCall] = ()) -> None: ...
+```
+
+```python signature=ai.agents.ToolRunner.events
+def events(self) -> ai.agents.agent._RestartableToolStream: ...
+```
+
+```python signature=ai.agents.ToolRunner.discard
+def discard(self, task: asyncio.Task[ai.events.ToolCallResult]) -> None: ...
+```
+
+```python signature=ai.agents.ToolRunner.add_result
+def add_result(self, res: ai.events.ToolCallResult) -> None: ...
+```
+
+```python signature=ai.agents.ToolRunner.get_tool_message
+def get_tool_message(self) -> ai.messages.Message | None: ...
+```
+
+Use `ToolRunner` as an async context manager. `schedule` starts a task and
+reuses an existing non-discarded task with the same `id`. Calls without an
+`id` are not deduplicated. Iterate `events()` to collect results;
+`get_tool_message()` combines collected results or returns `None`. `add_result`
+queues a result. `discard(task)` cancels the task and ignores its result;
+`discard_all(except_=...)` keeps scheduled IDs in the supplied calls. Discard
+cannot undo side effects already performed.
+
+### Construct tool results
+
+```python signature=ai.tool_result
+def tool_result(
+    *items: ai.messages.Message
+    | ai.messages.ToolResultPart
+    | ai.events.ToolCallResult
+    | list[ai.messages.Message],
+    tool_call_id: str | None = None,
+    result: Any = None,
+    tool_name: str = "",
+    is_error: bool = False,
+    exception: BaseException | None = None,
+) -> ai.events.ToolCallResult: ...
+```
+
+```python signature=ai.deferred_tool_result
+def deferred_tool_result(
+    hook: ai.messages.HookPart[Any], *, tool_call_id: str, tool_name: str = ""
+) -> ai.events.ToolCallResult: ...
+```
+
+`tool_result` combines supplied messages, parts, or results. When
+`tool_call_id` is supplied, it builds one result from the keyword arguments
+instead. `exception` is attached to the event and excluded from serialization.
+`deferred_tool_result` builds an error result with `is_hook_deferred=True`;
+the hook is emitted separately. A custom gate can use this placeholder when
+handling `HookDeferredException`.
+
+## Approval hook type
+
+`ai.agents.TOOL_APPROVAL_HOOK_TYPE` is the stable string `"ToolApproval"`,
+derived from the `ToolApproval` class name. The built-in gate uses that payload
+with fields `granted: bool` and `reason: str | None = None`. See
+[hooks](/docs/reference/ai/hooks) and
+[AI SDK UI approvals](/docs/reference/ai.ui/ai-sdk/approvals).
+
+## Failures and exceptions
+
+| Exception | Trigger condition | SDK handling | State after failure |
+| --- | --- | --- | --- |
+| `LookupError` | `yield_from` without an active runtime | Propagates | Aggregator created; source not drained |
+| `KeyError` | Resolve an unregistered tool name | Propagates | No call returned for that name |
+| Source or aggregator exception | Drain or conversion fails | Propagates | Partial events already sent remain sent; source is closed when supported |
+| Task exception | A scheduled custom callable raises | Task group propagates failure | Other tasks may be cancelled; prior side effects remain |
+
+## Limits and non-guarantees
+
+- `yield_from` forwards values but does not create an agent runtime or persist
+  parent history.
+- Tool completion and emitted result order are not guaranteed to match schedule
+  order. Cancellation does not reverse external effects.
+- A streaming tool needs an aggregator; a missing aggregator becomes an error
+  tool result during bound execution.

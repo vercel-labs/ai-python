@@ -1,369 +1,158 @@
 ---
 title: "ai"
-description: "Reference for top-level ai exports."
+description: "Checked index of the 113 public top-level exports and their canonical contracts."
 type: reference
-summary: "Full record of names imported directly from ai."
+summary: "Find canonical contracts for the 113 public top-level ai exports."
 ---
 
-`ai` is the application-facing namespace. This page mirrors the public names
-re-exported from `ai.__all__`.
-
-```python
-import ai
-
-model = ai.get_model("anthropic/claude-sonnet-4")
-messages = [ai.user_message("Hello")]
-```
-
-## Linked pages
-
-These top-level exports have their own pages under `ai`.
-
-- [`stream`](/docs/reference/ai/stream): Call a model and iterate response
-  events. The same page documents `Stream`.
-- [`generate`](/docs/reference/ai/experimental-generate): Call a
-  model and return a buffered `Message`.
-- [`get_model`](/docs/reference/ai/get-model): Resolve a model id into a
-  `Model`.
-- [`get_provider`](/docs/reference/ai/get-provider): Resolve and configure a
-  provider.
-- [`@ai.tool`](/docs/reference/ai/tool-decorator): Define executable tools from
-  Python functions.
-- [`Agent`](/docs/reference/ai/agent): Run the default agent loop.
-
-## Module aliases
-
-These module aliases are also re-exported from `ai`.
-
-- [`errors`](/docs/reference/errors): Error classes and HTTP error helpers.
-- [`events`](/docs/reference/events): Stream, agent, tool, and hook events.
-- [`messages`](/docs/reference/messages): Message and message part models.
-- `models`: Model namespace used by the top-level model exports on this page.
-- [`mcp`](/docs/reference/mcp): MCP tool loading helpers.
-- [`ops`](/docs/reference/ops): Dedicated model operations.
-- [`providers`](/docs/reference/ai.providers): Provider classes and
-  provider-specific namespaces.
-- [`testing`](/docs/reference/testing): Scripted model and agent testing.
-- [`tools`](/docs/reference/tools): Model-facing tool schema types.
-- [`ui`](/docs/reference/ai.ui/ai-sdk): UI adapter namespaces.
-- [`util`](/docs/reference/util): Async utility helpers.
-- [`telemetry`](/docs/reference/telemetry): Tracing and
-  observability APIs.
-
-## Models
-
-### Model
-
-`Model` identifies what to call. Providers own credentials, clients,
-endpoints, model listing, and wire translation.
-
-```python
-model = ai.Model(id="gpt-5", provider=provider)
-model.id
-model.provider
-model.protocol
-model.with_protocol(protocol)
-```
-
-`Model` is a lightweight reference. It does not own network state.
-
-Fields:
-
-- `id`: Provider model id.
-- `provider`: Provider instance.
-- `protocol`: Optional provider protocol override.
-
-Methods:
-
-- `with_protocol(protocol)`: Return a copy that uses a specific provider
-  protocol.
-
-### probe
-
-`probe` asks the model provider to verify that a model exists and is reachable.
-
-```python
-await ai.probe(model)
-```
-
-## Providers
-
-### Provider
-
-`Provider` is the base class for provider instances. Providers own credentials,
-clients, endpoints, model listing, and wire translation.
-
-```python
-provider.name
-provider.base_url
-provider.api_key
-provider.headers
-provider.protocol
-await provider.list_models()
-await provider.probe(model)
-```
-
-Subclasses implement provider-specific configuration and clients. Application
-code usually gets a provider with `get_provider`.
-
-### ProviderProtocol
-
-`ProviderProtocol` translates messages, tools, params, and dedicated model
-operations to provider wire formats.
-
-Provider instances use a protocol for language-model calls and `ai.ops`.
-
-```python
-protocol.stream(
-    client,
-    model,
-    messages,
-    tools=tools,
-    params=params,
-    provider=provider.name,
-)
-await protocol.generate(
-    client,
-    model,
-    messages,
-    tools=tools,
-    output_type=output_type,
-    params=params,
-    provider=provider.name,
-)
-```
-
-## Request Params
-
-Model params are top-level `ai` types.
-
-Use `InferenceRequestParams` with `stream` and `Agent.run`.
-
-```python
-params = ai.InferenceRequestParams().with_temperature(0)
-async with ai.stream(model, messages, params=params) as stream:
-    ...
-```
-
-Request params:
-
-- `InferenceRequestParams`: Inference request options.
-- `ProviderServiceParams`: Provider service tier options.
-- `ReasoningParams`: Provider reasoning or thinking options.
-- `OutputParams`: Output token, include, verbosity, and reasoning summary
-  options.
-- `CacheParams`: Prompt cache options.
-- `ContextManagementParams`: Server-side context management options.
-- `TokenThreshold`: Token count used as a trigger threshold.
-
-Sampling params:
-
-- `TemperatureSamplerParams`
-- `TopKSamplerParams`
-- `TopPSamplerParams`
-- `MinPSamplerParams`
-- `RepetitionPenaltyParams`
-- `SeedSamplerParams`
-- `RandomSeed`
-- `RANDOM`
-- `DEFAULT`
-- `UNSET`
-- `ModelProviderDefault`
-- `Unset`
-
-Tool calling params:
-
-- `ToolCallingParams`
-- `ToolChoiceMode`
-- `ToolSelection`
-- `ToolRef`
-
-Routing params:
-
-- `RoutingParams`
-- `RoutingTarget`
-- `RoutingTargetChain`
-- `GeoRegion`
-- `CloudRegion`
-- `ProviderRankingStrategy`
-- `GLOBAL`
-
-## Messages
-
-Message builders create `Message` values.
-
-```python
-ai.message("Hello", role="user")
-ai.system_message("You are concise.")
-ai.user_message("Hello", ai.file_part(data, media_type="image/png"))
-ai.assistant_message("Hi")
-ai.tool_message(tool_call_id="tc_1", result="done", tool_name="lookup")
-```
-
-Message builder exports:
-
-- `message`
-- `system_message`
-- `user_message`
-- `assistant_message`
-- `tool_message`
-
-Part builders create message part values.
-
-```python
-ai.text_part("hello")
-ai.file_part(data, media_type="image/png", filename="image.png")
-ai.thinking("reasoning text")
-ai.content_output("caption", ai.file_part(png_bytes, media_type="image/png"))
-ai.tool_result_part("tc_1", result={"ok": True}, tool_name="lookup")
-```
-
-Part builder exports:
-
-- `text_part`
-- `file_part`
-- `thinking`
-- `content_output`
-- `tool_result_part`
-
-## Tools and Agents
-
-### Agent
-
-`Agent` runs the default agent loop.
-
-```python
-agent = ai.Agent(tools=[contact_mothership])
-```
-
-Arguments:
-
-- `tools`: Optional `AgentTool` values from `tool` and schema-only `Tool`
-  declarations for provider-executed tools.
-
-### AgentTool
-
-`AgentTool` binds a model-facing `Tool` declaration to an executable Python
-function.
-
-```python
-tool.name
-tool.tool
-tool.fn
-tool.validator
-tool.require_approval
-```
-
-Pass `AgentTool` values to `Agent(tools=[...])`.
-
-### Context
-
-Custom loops use `Context` to resolve model tool calls and `ToolRunner` to run
-them.
-
-```python
-context.model
-context.messages
-context.tools
-context.output_type
-context.params
-```
-
-Useful methods:
-
-- `keep_running()`: Return `True` while the last message still needs work.
-- `resolve(tool_call)`: Convert model tool call parts into executable
-  `ToolCall` objects.
-- `add(message)`: Append messages to history.
-
-### ToolCall
-
-`ToolCall` is the executable runtime object produced by `Agent.resolve`.
-`Context.resolve` remains available for backward compatibility.
-
-```python
-tool_call.id
-tool_call.name
-tool_call.fn
-tool_call.kwargs
-result = await tool_call()
-```
-
-### ToolRunner
-
-`ToolRunner` schedules tool calls and collects their result messages.
-
-```python
-async with ai.ToolRunner() as runner:
-    runner.schedule(tool_call)
-    async for result in runner.events():
-        ...
-    message = runner.get_tool_message()
-```
-
-Use `add_result(result)` when a custom loop executes a tool itself but still
-wants the runner to aggregate the result message.
-
-Scheduling a tool call whose `id` is already scheduled returns the existing
-task instead of running the tool again, so a loop can schedule calls
-speculatively (e.g. as soon as each `ToolEnd` arrives) and again once the
-response is final.
-
-`discard(task)` cancels a task and drops its result. `discard_all()` discards
-every scheduled task; pass `except_=[...]` to keep the tasks for specific tool
-calls. Call it on a `Retry` event to drop tool calls from the discarded
-response.
-
-### Streaming tool aliases
-
-Async-iterable tools can yield partial output while they run.
-
-- `StreamingTextTool`: Concatenate yielded strings.
-- `StreamingStatusTool[T]`: Treat intermediate yields as status updates and
-  the last yielded value as the final result.
-- `SubAgentTool`: Forward nested agent events and use the nested final text as
-  model input.
-
-### Tool result helpers
-
-```python
-ai.tool_result(tool_call_id="tc_1", tool_name="lookup", result={"ok": True})
-ai.deferred_tool_result(hook_part, tool_call_id="tc_1", tool_name="lookup")
-```
-
-Exports:
-
-- `tool_result`: Create a `ToolCallResult`.
-- `deferred_tool_result`: Create a deferred hook placeholder result.
-
-### Hooks
-
-Hooks let an agent pause while another process or UI supplies a decision.
-
-```python
-approval = await ai.hook(
-    "approve_contact_mothership",
-    payload=ai.tools.ToolApproval,
-    metadata={"tool": "contact_mothership"},
-)
-```
-
-Hook exports:
-
-- `hook`: Emit a deferred hook event and wait for a matching resolution.
-- `resolve_hook`: Resolve a live or future hook.
-- `defer_hook`: Mark a serialized deferred hook as aborted.
-- `cancel_hook`: Cancel a live hook by label.
-- `HookRegistry`: Store live and pre-registered hook resolutions.
-- `get_hook_registry`: Return the current hook registry.
-- `HookDeferredException`: Signal that a hook was deferred for a later run.
-
-### yield_from
-
-`yield_from` forwards values from an async iterable through the current agent
-runtime and returns the aggregator's model-facing result. See
-[`ai.agents`](/docs/reference/ai.agents) for the advanced API.
-
-## Errors
-
-Top-level error exports are documented in [`ai.errors`](/docs/reference/errors).
+Import the names below from `ai`. The index follows `ai.__all__` in
+`src/ai/__init__.py`. Each link leads to the owning contract, not a second
+copy of that contract.
+
+Stability: `stable` unless the linked contract states `experimental` or
+`deprecated`. Experimental namespaces can contain stable data types.
+
+## Public export index
+
+The index has 113 unique exports. `ModelLike` and `ProviderLike` are available
+from `ai.models`, not directly from `ai`.
+
+| Export | Canonical contract |
+| --- | --- |
+| `DEFAULT` | [DEFAULT](/docs/reference/ai/params) |
+| `GLOBAL` | [GLOBAL](/docs/reference/ai/params) |
+| `RANDOM` | [RANDOM](/docs/reference/ai/params) |
+| `UNSET` | [UNSET](/docs/reference/ai/params) |
+| `AIError` | [AIError](/docs/reference/errors) |
+| `Agent` | [Agent](/docs/reference/ai/agent) |
+| `AgentTool` | [AgentTool](/docs/reference/ai/tool-decorator) |
+| `CacheParams` | [CacheParams](/docs/reference/ai/params) |
+| `CloudRegion` | [CloudRegion](/docs/reference/ai/params) |
+| `ConfigurationError` | [ConfigurationError](/docs/reference/errors) |
+| `Context` | [Context](/docs/reference/ai/agent) |
+| `ContextManagementParams` | [ContextManagementParams](/docs/reference/ai/params) |
+| `GeoRegion` | [GeoRegion](/docs/reference/ai/params) |
+| `HTTPErrorContext` | [HTTPErrorContext](/docs/reference/errors) |
+| `HookDeferredException` | [HookDeferredException](/docs/reference/ai/hooks) |
+| `HookRegistry` | [HookRegistry](/docs/reference/ai/hooks) |
+| `InferenceRequestParams` | [InferenceRequestParams](/docs/reference/ai/params) |
+| `InstallationError` | [InstallationError](/docs/reference/errors) |
+| `MinPSamplerParams` | [MinPSamplerParams](/docs/reference/ai/params) |
+| `Model` | [Model](/docs/reference/ai/models) |
+| `ModelProviderDefault` | [ModelProviderDefault](/docs/reference/ai/params) |
+| `OutputParams` | [OutputParams](/docs/reference/ai/params) |
+| `Provider` | [Provider](/docs/reference/ai.providers) |
+| `ProviderAPIError` | [ProviderAPIError](/docs/reference/errors) |
+| `ProviderAuthenticationError` | [ProviderAuthenticationError](/docs/reference/errors) |
+| `ProviderBadRequestError` | [ProviderBadRequestError](/docs/reference/errors) |
+| `ProviderConflictError` | [ProviderConflictError](/docs/reference/errors) |
+| `ProviderConnectionError` | [ProviderConnectionError](/docs/reference/errors) |
+| `ProviderDeadlineExceededError` | [ProviderDeadlineExceededError](/docs/reference/errors) |
+| `ProviderError` | [ProviderError](/docs/reference/errors) |
+| `ProviderInternalServerError` | [ProviderInternalServerError](/docs/reference/errors) |
+| `ProviderModelNotFoundError` | [ProviderModelNotFoundError](/docs/reference/errors) |
+| `ProviderNotConfiguredError` | [ProviderNotConfiguredError](/docs/reference/errors) |
+| `ProviderNotFoundError` | [ProviderNotFoundError](/docs/reference/errors) |
+| `ProviderOverloadedError` | [ProviderOverloadedError](/docs/reference/errors) |
+| `ProviderPermissionDeniedError` | [ProviderPermissionDeniedError](/docs/reference/errors) |
+| `ProviderProtocol` | [ProviderProtocol](/docs/reference/ai.providers) |
+| `ProviderRankingStrategy` | [ProviderRankingStrategy](/docs/reference/ai/params) |
+| `ProviderRateLimitError` | [ProviderRateLimitError](/docs/reference/errors) |
+| `ProviderRequestTooLargeError` | [ProviderRequestTooLargeError](/docs/reference/errors) |
+| `ProviderResponseError` | [ProviderResponseError](/docs/reference/errors) |
+| `ProviderServiceParams` | [ProviderServiceParams](/docs/reference/ai/params) |
+| `ProviderServiceUnavailableError` | [ProviderServiceUnavailableError](/docs/reference/errors) |
+| `ProviderStatusError` | [ProviderStatusError](/docs/reference/errors) |
+| `ProviderTimeoutError` | [ProviderTimeoutError](/docs/reference/errors) |
+| `ProviderUnprocessableEntityError` | [ProviderUnprocessableEntityError](/docs/reference/errors) |
+| `RandomSeed` | [RandomSeed](/docs/reference/ai/params) |
+| `ReasoningParams` | [ReasoningParams](/docs/reference/ai/params) |
+| `RepetitionPenaltyParams` | [RepetitionPenaltyParams](/docs/reference/ai/params) |
+| `RoutingParams` | [RoutingParams](/docs/reference/ai/params) |
+| `RoutingTarget` | [RoutingTarget](/docs/reference/ai/params) |
+| `RoutingTargetChain` | [RoutingTargetChain](/docs/reference/ai/params) |
+| `SeedSamplerParams` | [SeedSamplerParams](/docs/reference/ai/params) |
+| `Stream` | [Stream](/docs/reference/ai/stream) |
+| `StreamingStatusTool` | [StreamingStatusTool](/docs/reference/ai.agents) |
+| `StreamingTextTool` | [StreamingTextTool](/docs/reference/ai.agents) |
+| `SubAgentTool` | [SubAgentTool](/docs/reference/ai.agents) |
+| `TemperatureSamplerParams` | [TemperatureSamplerParams](/docs/reference/ai/params) |
+| `TokenThreshold` | [TokenThreshold](/docs/reference/ai/params) |
+| `Tool` | [Tool](/docs/reference/tools) |
+| `ToolCall` | [ToolCall](/docs/reference/ai.agents) |
+| `ToolCallingParams` | [ToolCallingParams](/docs/reference/ai/params) |
+| `ToolChoiceMode` | [ToolChoiceMode](/docs/reference/ai/params) |
+| `ToolRef` | [ToolRef](/docs/reference/ai/params) |
+| `ToolResolver` | [ToolResolver](/docs/reference/ai.agents) |
+| `ToolRunner` | [ToolRunner](/docs/reference/ai.agents) |
+| `ToolSelection` | [ToolSelection](/docs/reference/ai/params) |
+| `TopKSamplerParams` | [TopKSamplerParams](/docs/reference/ai/params) |
+| `TopPSamplerParams` | [TopPSamplerParams](/docs/reference/ai/params) |
+| `Unset` | [Unset](/docs/reference/ai/params) |
+| `UnsupportedProviderError` | [UnsupportedProviderError](/docs/reference/errors) |
+| `assistant_message` | [assistant_message](/docs/reference/messages) |
+| `cancel_hook` | [cancel_hook](/docs/reference/ai/hooks) |
+| `content_output` | [content_output](/docs/reference/messages) |
+| `current_agent` | [current_agent](/docs/reference/ai/agent) |
+| `current_tool_call` | [current_tool_call](/docs/reference/ai/agent) |
+| `defer_hook` | [defer_hook](/docs/reference/ai/hooks) |
+| `deferred_tool_result` | [deferred_tool_result](/docs/reference/ai.agents) |
+| `durable` | [durable](/docs/reference/durable) |
+| `errors` | [errors](/docs/reference/errors) |
+| `events` | [events](/docs/reference/events) |
+| `experimental_generate` | [experimental_generate](/docs/reference/ai/experimental-generate) |
+| `experimental_telemetry` | [experimental_telemetry](/docs/reference/telemetry) |
+| `external` | [external](/docs/reference/external) |
+| `file_part` | [file_part](/docs/reference/messages) |
+| `generate` | [generate](/docs/reference/ai/experimental-generate) |
+| `get_hook_registry` | [get_hook_registry](/docs/reference/ai/hooks) |
+| `get_model` | [get_model](/docs/reference/ai/get-model) |
+| `get_provider` | [get_provider](/docs/reference/ai/get-provider) |
+| `hook` | [hook](/docs/reference/ai/hooks) |
+| `mcp` | [mcp](/docs/reference/mcp) |
+| `message` | [message](/docs/reference/messages) |
+| `messages` | [messages](/docs/reference/messages) |
+| `models` | [models](/docs/reference/ai/models) |
+| `ops` | [ops](/docs/reference/ops) |
+| `probe` | [probe](/docs/reference/ai/models) |
+| `providers` | [providers](/docs/reference/ai.providers) |
+| `resolve_hook` | [resolve_hook](/docs/reference/ai/hooks) |
+| `stream` | [stream](/docs/reference/ai/stream) |
+| `system_message` | [system_message](/docs/reference/messages) |
+| `telemetry` | [telemetry](/docs/reference/telemetry) |
+| `testing` | [testing](/docs/reference/testing) |
+| `text_part` | [text_part](/docs/reference/messages) |
+| `thinking` | [thinking](/docs/reference/messages) |
+| `tool` | [tool](/docs/reference/ai/tool-decorator) |
+| `tool_message` | [tool_message](/docs/reference/messages) |
+| `tool_result` | [tool_result](/docs/reference/ai.agents) |
+| `tool_result_part` | [tool_result_part](/docs/reference/messages) |
+| `tools` | [tools](/docs/reference/tools) |
+| `ui` | [ui](/docs/reference/ai.ui/ai-sdk) |
+| `user_message` | [user_message](/docs/reference/messages) |
+| `util` | [util](/docs/reference/util) |
+| `yield_from` | [yield_from](/docs/reference/ai.agents) |
+
+## Compatibility and lifecycle
+
+- `durable`, `errors`, `events`, `external`, `mcp`, `messages`, `models`,
+  `ops`, `providers`, `telemetry`, `testing`, `tools`, `ui`, and `util`
+  are module namespace attributes. A namespace attribute is not necessarily
+  an importable submodule. Use the import form on the canonical page.
+
+- `ai.experimental_generate` emits `DeprecationWarning`. Use `ai.generate`.
+- `ai.experimental_telemetry` emits `DeprecationWarning`. Use `ai.telemetry`.
+- `Context.resolve` is deprecated. Use `Agent.resolve` or a `ToolResolver`.
+- `defer_hook` suspends a hook for replay. Deferral does not create an
+  `"aborted"` hook status. See [hooks](/docs/reference/ai/hooks).
+
+## Failures and exceptions
+
+The index executes no SDK operation. Failures and exceptions: None.
+Import-time dependency failures and call failures belong to the linked contracts.
+
+## Limits and non-guarantees
+
+- Export coverage does not imply provider support for every request parameter.
+- The index does not list every member of a public submodule.
+- Deprecated aliases can warn even when the replacement is stable.
