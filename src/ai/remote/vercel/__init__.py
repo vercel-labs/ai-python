@@ -1,4 +1,4 @@
-"""Run functions in a Vercel sandbox, in an ``ai.contrib.sandbox`` runner.
+"""Run functions in a Vercel sandbox, in an ``ai.remote`` runner.
 
 Needs the ``sandbox`` extra: ``pip install 'ai[sandbox]'``.
 """
@@ -28,9 +28,9 @@ from vercel.sandbox import SandboxApiError, SandboxStdinError
 if TYPE_CHECKING:
     from vercel.sandbox import Command, Sandbox
 
-from . import runner as runner_
-from .runner import Process, Runner
-from .util import protected
+from .. import _runner as runner_
+from .._runner import Process, Runner
+from .._util import protected
 
 type StrPath = str | PathLike[str]
 

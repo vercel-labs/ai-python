@@ -1,4 +1,4 @@
-"""Helpers for :mod:`ai.contrib.sandbox`."""
+"""Helpers for :mod:`ai.remote`."""
 
 from __future__ import annotations
 
