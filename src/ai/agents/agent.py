@@ -935,7 +935,7 @@ class BoundToolCall:
 
 
 async def _run_remotely(
-    runner: runner_.Runner, tool: AgentTool, kwargs: dict[str, Any]
+    runner: runner_.RunnerLike, tool: AgentTool, kwargs: dict[str, Any]
 ) -> Any:
     call = functools.partial(tool.fn, **kwargs)
     result = await runner.run(_run_in_runner, call)
@@ -943,7 +943,7 @@ async def _run_remotely(
 
 
 async def _iterate_remotely(
-    runner: runner_.Runner, tool: AgentTool, kwargs: dict[str, Any]
+    runner: runner_.RunnerLike, tool: AgentTool, kwargs: dict[str, Any]
 ) -> AsyncGenerator[Any]:
     adapter = pydantic.TypeAdapter(_item_type(tool.fn))
     call = functools.partial(tool.fn, **kwargs)

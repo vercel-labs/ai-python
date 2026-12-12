@@ -71,8 +71,8 @@ class InProcessRunner:
         return _Iterator(*_copy((func, args)))
 
 
-def _runner() -> remote.Runner:
-    return cast("remote.Runner", InProcessRunner())
+def _runner() -> remote.RunnerLike:
+    return cast("remote.RunnerLike", InProcessRunner())
 
 
 class _Iterator:
@@ -281,7 +281,7 @@ async def test_where_tools_run(
     agent_cls: type[ai.Agent], expected: dict[str, str]
 ) -> None:
     runner = InProcessRunner()
-    async with remote.use_runner(cast("remote.Runner", runner)):
+    async with remote.use_runner(cast("remote.RunnerLike", runner)):
         stream, hooks = await _run(agent_cls(tools=_TOOLS), *_CALLS)
     assert _results(stream) == expected
     assert [h.tool_call_id for h in hooks] == [
@@ -328,7 +328,7 @@ async def test_streaming_tool(
     agent = agent_cls(tools=[count, local_count])
     partials: dict[str, list[str]] = {}
     runner = InProcessRunner()
-    async with remote.use_runner(cast("remote.Runner", runner)):
+    async with remote.use_runner(cast("remote.RunnerLike", runner)):
         async with agent.run(
             _script(
                 ai.testing.tool_call(count, n=2),

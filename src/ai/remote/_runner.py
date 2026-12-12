@@ -1,4 +1,4 @@
-"""Client side of :mod:`ai.remote`: :class:`Runner`."""
+"""Client side of :mod:`ai.remote`: the :class:`Runner` base class."""
 
 from __future__ import annotations
 
@@ -17,13 +17,12 @@ from contextlib import (
     AsyncExitStack,
     suppress,
 )
-from typing import TYPE_CHECKING, Any, Protocol, Self
+from typing import TYPE_CHECKING, Any, Self
 
 import anyio
 from anyio.streams.buffered import BufferedByteReceiveStream
 
-from . import _protocol
-from ._util import protected
+from . import _protocol, _util
 
 if TYPE_CHECKING:
     from anyio.abc import ByteReceiveStream, ByteSendStream
@@ -54,42 +53,22 @@ class _Pending:
         self.error: BaseException | None = None
 
 
-class Process(Protocol):
-    """A running runner process: its stdin, its stdout, and how it ended.
-
-    ``Runner`` takes an async context manager that starts one and, on
-    exit, stops it.
-    """
-
-    @property
-    def stdin(self) -> ByteSendStream: ...
-
-    @property
-    def stdout(self) -> ByteReceiveStream: ...
-
-    async def exit_message(self) -> str:
-        """Describe how the process ended, once its output has closed."""
-        ...
-
-
 class Runner:
-    """A connection to a runner, used as an async context manager.
+    """Base class for a runner that talks to a worker over a byte pipe.
 
-    ``process`` starts the runner process on entry and stops it on exit.
-    ``main_path``, if given, is loaded as the runner's ``__main__``.
-    Calls can be made concurrently from several tasks; each waits only for its
-    own reply.
+    Subclasses implement :meth:`connect` to start the worker, yield its
+    stdin and stdout, and stop it on exit.  ``main_path``, if given, is
+    loaded as the worker's ``__main__``.  Calls can be made concurrently
+    from several tasks; each waits only for its own reply.
     """
 
     def __init__(
         self,
-        process: AbstractAsyncContextManager[Process],
         main_path: str | None = None,
         *,
         max_reply_bytes: int = DEFAULT_MAX_REPLY_BYTES,
         max_buffered_bytes: int = DEFAULT_MAX_BUFFERED_BYTES,
     ) -> None:
-        self._process_cm = process
         self._main_path = main_path
         self._max_reply_bytes = max_reply_bytes
         self._max_buffered_bytes = max_buffered_bytes
@@ -100,12 +79,25 @@ class Runner:
         self._streams: dict[int, _Stream] = {}
         self._closed = False
         self._read_error: Exception | None = None
-        # Commands from RemoteIterator.__del__, sent with the next request.
+        # Commands from _RemoteIterator.__del__, sent with the next request.
         self._abandoned: list[tuple[Any, ...]] = []
+
+    def connect(
+        self,
+    ) -> AbstractAsyncContextManager[tuple[ByteSendStream, ByteReceiveStream]]:
+        """Start the worker. Yield its stdin and stdout. Stop it on exit."""
+        raise NotImplementedError
+
+    async def exit_message(self) -> str:
+        """Describe how the worker ended, once its output has closed."""
+        return "worker exited"
 
     async def __aenter__(self) -> Self:
         async with AsyncExitStack() as stack:
-            self._process = await stack.enter_async_context(self._process_cm)
+            self._stdin, stdout = await stack.enter_async_context(
+                self.connect()
+            )
+            self._stdout = BufferedByteReceiveStream(stdout)
             await self._start()
             stack.push_async_callback(self._stop)
             self._exit_stack = stack.pop_all()
@@ -121,8 +113,6 @@ class Runner:
 
     async def _start(self) -> None:
         """Start reading replies, then send ``init``."""
-        self._stdin = self._process.stdin
-        self._stdout = BufferedByteReceiveStream(self._process.stdout)
         self._send_lock = anyio.Lock()
         self._reader_scope = anyio.CancelScope()
         self._task_group = anyio.create_task_group()
@@ -140,7 +130,7 @@ class Runner:
         await self._task_group.__aexit__(None, None, None)
 
     async def _closed_error(self) -> Exception:
-        return self._read_error or EOFError(await self._process.exit_message())
+        return self._read_error or EOFError(await self.exit_message())
 
     async def _read_replies(self) -> None:
         with self._reader_scope:
@@ -154,7 +144,7 @@ class Runner:
                 )
                 if size > self._max_reply_bytes:
                     raise ValueError(
-                        f"runner sent a {size}-byte reply; the limit is "
+                        f"worker sent a {size}-byte reply; the limit is "
                         f"{self._max_reply_bytes}"
                     )
                 request_id, status, value = json.loads(
@@ -236,7 +226,7 @@ class Runner:
 
             # XXX: but is this actually quite what we want?? We might
             # still want some kind of timeout... Hm.
-            await protected(self._stdin.send(b"".join(closes) + data))
+            await _util.protected(self._stdin.send(b"".join(closes) + data))
 
     async def _call(self, command: tuple[Any, ...]) -> Any:
         if self._closed:
@@ -250,7 +240,7 @@ class Runner:
             if not pending.done.is_set() and not self._closed:
                 # We are already cancelled, and taking the send lock is an
                 # anyio checkpoint, so the whole send has to be protected.
-                await protected(
+                await _util.protected(
                     self._send(next(self._request_ids), ("cancel", request_id))
                 )
             raise
@@ -266,7 +256,7 @@ class Runner:
     ) -> tuple[int, _Stream, MemoryObjectReceiveStream[_Reply]]:
         """Send ``command`` and return its id and a stream of its replies.
 
-        The stream also gets the error if the runner goes away.  Each
+        The stream also gets the error if the worker goes away.  Each
         reply is buffered until it is received, so the command should
         limit how many it gets.
         """
@@ -274,7 +264,7 @@ class Runner:
             raise await self._closed_error()
         request_id = next(self._request_ids)
         # Room for a window of items, the reply that ends the stream, and
-        # an error from here; a runner that fills it has ignored its credit.
+        # an error from here; a worker that fills it has ignored its credit.
         send, receive = anyio.create_memory_object_stream[_Reply](window + 2)
         stream = _Stream(send)
         self._streams[request_id] = stream
@@ -301,7 +291,7 @@ class Runner:
             return
         popped.send.close()
         if cancel and not self._closed:
-            await protected(
+            await _util.protected(
                 self._send(next(self._request_ids), ("cancel", request_id))
             )
 
@@ -315,30 +305,30 @@ class Runner:
         *args: *Ts,
         free_running: bool = False,
         window: int = DEFAULT_WINDOW,
-    ) -> RemoteIterator:
+    ) -> _RemoteIterator:
         """Iterate remotely over ``func(*args)``, an item per trip.
 
         Items come back as JSON data.
 
-        With ``free_running``, the runner advances the iterator without
+        With ``free_running``, the worker advances the iterator without
         waiting to be asked and sends each item as it comes, saving a
         round trip per item.  Up to ``window`` items not yet taken are
-        buffered here; with that many, the runner waits.  Credit for
+        buffered here; with that many, the worker waits.  Credit for
         more goes back once half the window has been taken, so a window
         that covers a round trip's worth of items never stalls.
 
         Use ``async with`` to close the remote iterator if you stop early;
-        otherwise it stays open in the runner until the runner exits.
+        otherwise it stays open in the worker until the worker exits.
         """
         if window < 1:
             raise ValueError(f"window must be at least 1, not {window}")
-        return RemoteIterator(
+        return _RemoteIterator(
             self, func, args, free_running=free_running, window=window
         )
 
 
-class RemoteIterator:
-    """An async iterator over a sync or async iterable in a runner."""
+class _RemoteIterator:
+    """An async iterator over a sync or async iterable in a worker."""
 
     def __init__(
         self,
@@ -357,8 +347,7 @@ class RemoteIterator:
         self._id = next(runner._iter_ids)
         self._request_id = -1
         self._stream: _Stream | None = None
-        self._replies: MemoryObjectReceiveStream[_Reply] | None
-        self._replies = None
+        self._replies: MemoryObjectReceiveStream[_Reply] | None = None
         self._started = False
         self._finished = False
 
@@ -405,7 +394,7 @@ class RemoteIterator:
         if self._taken >= max(1, self._window // 2):
             credit = ("credit", self._request_id, self._taken)
             self._taken = 0
-            await protected(
+            await _util.protected(
                 self._runner._send(next(self._runner._request_ids), credit)
             )
         ended = False
@@ -416,7 +405,7 @@ class RemoteIterator:
                 ended = True
                 if self._stream.error is not None:
                     raise self._stream.error from None
-                raise RuntimeError("runner sent more than its credit") from None
+                raise RuntimeError("worker sent more than its credit") from None
             if isinstance(item, BaseException):
                 ended = True
                 raise item
@@ -452,7 +441,7 @@ class RemoteIterator:
                     with anyio.fail_after(_CLOSE_TIMEOUT):
                         await self._runner._call(("close", self._id))
 
-                await protected(close())
+                await _util.protected(close())
         self._finished = True
 
     async def __aenter__(self) -> Self:
