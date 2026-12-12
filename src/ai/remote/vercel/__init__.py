@@ -39,18 +39,61 @@ type StrPath = str | PathLike[str]
 async def sync_dir(box: Sandbox, src_dir: StrPath, target_dir: str) -> None:
     """Copy a local directory to a sandbox.
 
-    Skips .venv*, .env*, .git, .tau.
+    Skips .venv*, .env*, .git, .tau, symlinks, and files reached through
+    symlinked directories below ``src_dir``.
     """
     await sync_paths(box, src_dir, target_dir, _walk(Path(src_dir)))
+
+
+def _has_symlink(src: Path, rel: Path) -> bool:
+    cur = src
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return True
+    return False
+
+
+def _read_regular_file(
+    src: Path, src_resolved: Path, rel: Path
+) -> tuple[bytes, int] | None:
+    if rel.is_absolute() or os.pardir in rel.parts:
+        return None
+    if _has_symlink(src, rel):
+        return None
+    path = src / rel
+    if not path.resolve().is_relative_to(src_resolved):
+        return None
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return None
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        with os.fdopen(fd, "rb") as f:
+            fd = -1
+            return f.read(), stat.S_IMODE(st.st_mode)
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def _walk(src: Path) -> list[Path]:
     paths = []
     for root, dirs, files in os.walk(src):
-        dirs[:] = [d for d in dirs if not _skipped(d)]
+        root_path = Path(root)
+        dirs[:] = [
+            d
+            for d in dirs
+            if not _skipped(d) and not (root_path / d).is_symlink()
+        ]
         for name in files:
-            if not _skipped(name):
-                paths.append(Path(root, name).relative_to(src))
+            if not _skipped(name) and not (root_path / name).is_symlink():
+                paths.append((root_path / name).relative_to(src))
     return paths
 
 
@@ -59,20 +102,20 @@ async def sync_paths(
 ) -> None:
     """Copy the given paths, relative to ``src_dir``, to a sandbox.
 
-    Paths that aren't regular files are skipped.
+    Paths that aren't regular files inside ``src_dir``, symlinks, or paths
+    through symlinked directories below ``src_dir`` are skipped.
     """
     src = Path(src_dir)
+    src_resolved = src.resolve()
     await box.fs.mkdir(target_dir)
     async with box.fs.batch(cwd=target_dir) as batch:
         for rel in paths:
-            path = src / rel
-            if not path.is_file():
+            rel_path = Path(rel)
+            loaded = _read_regular_file(src, src_resolved, rel_path)
+            if loaded is None:
                 continue
-            batch.write_bytes(
-                Path(rel).as_posix(),
-                path.read_bytes(),
-                mode=stat.S_IMODE(path.stat().st_mode),
-            )
+            data, mode = loaded
+            batch.write_bytes(rel_path.as_posix(), data, mode=mode)
 
 
 def project_paths(src_dir: StrPath) -> list[Path]:
@@ -98,11 +141,17 @@ def project_paths(src_dir: StrPath) -> list[Path]:
         ).stdout
     except (OSError, subprocess.CalledProcessError):
         return _walk(Path(src_dir))
-    return [
-        Path(p)
-        for p in os.fsdecode(listed).split("\0")
-        if p and not any(_skipped(part) for part in Path(p).parts)
-    ]
+    src = Path(src_dir)
+    paths: list[Path] = []
+    for p in os.fsdecode(listed).split("\0"):
+        if not p:
+            continue
+        rel = Path(p)
+        if not any(_skipped(part) for part in rel.parts) and not _has_symlink(
+            src, rel
+        ):
+            paths.append(rel)
+    return paths
 
 
 async def sync_workspace(
@@ -341,6 +390,7 @@ def sandbox_runner(
     target_dir: str = "workspace",
     env: dict[str, str] | None = None,
     max_reply_bytes: int = runner_.DEFAULT_MAX_REPLY_BYTES,
+    max_buffered_bytes: int = runner_.DEFAULT_MAX_BUFFERED_BYTES,
 ) -> Runner:
     """Make a sandbox runner, running a copy of ``src_dir`` with ``uv run``.
 
@@ -356,6 +406,7 @@ def sandbox_runner(
         process,
         _remote_main(main_path, src_dir),
         max_reply_bytes=max_reply_bytes,
+        max_buffered_bytes=max_buffered_bytes,
     )
 
 
