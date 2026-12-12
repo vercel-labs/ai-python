@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import itertools
-import json
 import pickle
 import types
 from collections.abc import (
@@ -147,7 +146,7 @@ class Runner:
                         f"worker sent a {size}-byte reply; the limit is "
                         f"{self._max_reply_bytes}"
                     )
-                request_id, status, value = json.loads(
+                request_id, status, value = _protocol.decode_reply(
                     await self._stdout.receive_exactly(size)
                 )
                 if pending := self._pending.get(request_id):

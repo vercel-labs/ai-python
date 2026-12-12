@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import os
 from collections.abc import AsyncGenerator, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
@@ -62,7 +61,11 @@ class ExternalHarnessProvider(pydantic.BaseModel):
         output_type: type[pydantic.BaseModel] | None = None,
         params: params_.InferenceRequestParams | None = None,
     ) -> AsyncGenerator[events_.Event]:
-        """Answer `messages` with one assistant message, as a model does.
+        """Answer `messages` with an assistant turn, as a model does.
+
+        Normally one call yields one assistant message. When `session.send()`
+        steers the turn mid-flight, the CLI splits the reply and one call can
+        yield more than one assistant message until the steered turn completes.
 
         Use `ai.stream(harness, messages)` or `ai.Agent.run(harness, ...)` in
         the block of the external harness (`async with harness`): the call
@@ -117,10 +120,16 @@ class ExternalHarnessProvider(pydantic.BaseModel):
                     if not started:
                         continue  # the end of a message that began earlier
                     if isinstance(event, events_.StreamEnd):
-                        ended = True
                         error = run.failures.pop(event.message.id, None)
                         if error is not None:
+                            ended = True
                             raise error
+                        if event.message.id in run.steer_splits:
+                            run.steer_splits.discard(event.message.id)
+                            yield event
+                            started = False
+                            continue
+                        ended = True
                         yield event
                         return
                     yield event
@@ -189,8 +198,8 @@ class ExternalHarness:
     """The CLI that runs the session."""
     model_name: str | None = None
     """The CLI's model. None: the CLI default."""
-    cwd: str = dataclasses.field(default_factory=os.getcwd)
-    """Where the CLI runs."""
+    cwd: str = "."
+    """Where the CLI runs. Defaults to ``"."`` for the target process cwd."""
     instructions: str | None = None
     """Added to the CLI's system prompt when the session starts."""
     tools: list[tools_.Tool] = dataclasses.field(default_factory=list)

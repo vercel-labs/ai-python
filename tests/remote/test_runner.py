@@ -391,3 +391,25 @@ def test_import_ai_defers_optional_remote_dependencies() -> None:
         "assert cls.__name__ == 'LocalRunner'"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def _return_bytes(data: bytes) -> bytes:
+    return data
+
+
+def _yield_bytes(chunks: list[bytes]) -> Generator[bytes]:
+    yield from chunks
+
+
+async def test_raw_bytes_result_and_stream_items() -> None:
+    blob = bytes(range(256))
+    chunks = [b"\x80\x81\xfe\xff", b"\x00\x01\x02", b"", blob]
+    async with remote.LocalRunner(main_path=__file__) as w:
+        result = await w.run(_return_bytes, blob)
+        assert isinstance(result, bytes)
+        assert result == blob
+
+        async with w.iterate(_yield_bytes, chunks) as it:
+            received = [item async for item in it]
+        assert all(isinstance(item, bytes) for item in received)
+        assert received == chunks
