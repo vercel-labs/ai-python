@@ -1,0 +1,75 @@
+event: response.created
+data: {"sequence_number":0,"type":"response.created","response":{"created_at":1796884202,"completed_at":null,"id":"ff7992ca-e97a-488a-9729-df4ce245b620","max_output_tokens":256,"model":"grok-4.20-0309-non-reasoning","object":"response","output":[],"parallel_tool_calls":true,"previous_response_id":null,"reasoning":{"effort":null,"summary":null},"temperature":0.7,"text":{"format":{"type":"text"}},"tool_choice":"auto","tools":[{"type":"image_generation"}],"top_p":0.95,"usage":null,"user":null,"incomplete_details":null,"status":"in_progress","store":false,"metadata":{"system_fingerprint":"fp_ea6d9c906b"},"background":false,"service_tier":"default","truncation":"disabled","top_logprobs":0,"presence_penalty":0.0,"frequency_penalty":0.0,"prompt_cache_key":null,"max_tool_calls":null,"safety_identifier":null,"error":null,"instructions":null}}
+
+event: response.in_progress
+data: {"sequence_number":1,"type":"response.in_progress","response":{"created_at":1796884202,"completed_at":null,"id":"ff7992ca-e97a-488a-9729-df4ce245b620","max_output_tokens":256,"model":"grok-4.20-0309-non-reasoning","object":"response","output":[],"parallel_tool_calls":true,"previous_response_id":null,"reasoning":{"effort":null,"summary":null},"temperature":0.7,"text":{"format":{"type":"text"}},"tool_choice":"auto","tools":[{"type":"image_generation"}],"top_p":0.95,"usage":null,"user":null,"incomplete_details":null,"status":"in_progress","store":false,"metadata":{"system_fingerprint":"fp_ea6d9c906b"},"background":false,"service_tier":"default","truncation":"disabled","top_logprobs":0,"presence_penalty":0.0,"frequency_penalty":0.0,"prompt_cache_key":null,"max_tool_calls":null,"safety_identifier":null,"error":null,"instructions":null}}
+
+event: response.output_item.added
+data: {"sequence_number":2,"type":"response.output_item.added","item":{"id":"ig_ff7992ca-e97a-488a-9729-df4ce245b620_call-232f3860-9676-4424-a375-b6f21c6cc7bb-0","type":"image_generation_call","status":"in_progress","result":null},"output_index":0}
+
+event: response.image_generation_call.in_progress
+data: {"sequence_number":3,"type":"response.image_generation_call.in_progress","item_id":"ig_ff7992ca-e97a-488a-9729-df4ce245b620_call-232f3860-9676-4424-a375-b6f21c6cc7bb-0","output_index":0}
+
+event: response.image_generation_call.generating
+data: {"sequence_number":4,"type":"response.image_generation_call.generating","item_id":"ig_ff7992ca-e97a-488a-9729-df4ce245b620_call-232f3860-9676-4424-a375-b6f21c6cc7bb-0","output_index":0}
+
+event: response.image_generation_call.completed
+data: {"sequence_number":5,"type":"response.image_generation_call.completed","item_id":"ig_ff7992ca-e97a-488a-9729-df4ce245b620_call-232f3860-9676-4424-a375-b6f21c6cc7bb-0","output_index":0}
+
+event: response.output_item.done
+data: {"sequence_number":6,"type":"response.output_item.done","item":{"id":"ig_ff7992ca-e97a-488a-9729-df4ce245b620_call-232f3860-9676-4424-a375-b6f21c6cc7bb-0","type":"image_generation_call","status":"completed","result":"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUE","prompt":"simple minimal blue circle icon on a white background"},"output_index":0}
+
+event: response.output_item.added
+data: {"sequence_number":7,"type":"response.output_item.added","item":{"content":[],"id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","role":"assistant","type":"message","status":"in_progress"},"output_index":1}
+
+event: response.content_part.added
+data: {"sequence_number":8,"type":"response.content_part.added","content_index":0,"item_id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","output_index":1,"part":{"type":"output_text","text":"","logprobs":[],"annotations":[]}}
+
+event: response.output_text.delta
+data: {"sequence_number":9,"type":"response.output_text.delta","content_index":0,"delta":"Here's","item_id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":10,"type":"response.output_text.delta","content_index":0,"delta":" a","item_id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":11,"type":"response.output_text.delta","content_index":0,"delta":" simple","item_id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":12,"type":"response.output_text.delta","content_index":0,"delta":" minimal","item_id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":13,"type":"response.output_text.delta","content_index":0,"delta":" blue","item_id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":14,"type":"response.output_text.delta","content_index":0,"delta":" circle","item_id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":15,"type":"response.output_text.delta","content_index":0,"delta":" icon","item_id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":16,"type":"response.output_text.delta","content_index":0,"delta":" on","item_id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":17,"type":"response.output_text.delta","content_index":0,"delta":" a","item_id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":18,"type":"response.output_text.delta","content_index":0,"delta":" white","item_id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":19,"type":"response.output_text.delta","content_index":0,"delta":" background","item_id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":20,"type":"response.output_text.delta","content_index":0,"delta":":\n\n","item_id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","output_index":1,"logprobs":[]}
+
+event: response.output_text.done
+data: {"sequence_number":21,"type":"response.output_text.done","content_index":0,"item_id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","output_index":1,"text":"Here's a simple minimal blue circle icon on a white background:\n\n","logprobs":[]}
+
+event: response.content_part.done
+data: {"sequence_number":22,"type":"response.content_part.done","content_index":0,"item_id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","output_index":1,"part":{"type":"output_text","text":"Here's a simple minimal blue circle icon on a white background:\n\n","logprobs":[],"annotations":[]}}
+
+event: response.output_item.done
+data: {"sequence_number":23,"type":"response.output_item.done","item":{"content":[{"type":"output_text","text":"Here's a simple minimal blue circle icon on a white background:\n\n","logprobs":[],"annotations":[]}],"id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","role":"assistant","type":"message","status":"completed"},"output_index":1}
+
+event: response.completed
+data: {"sequence_number":24,"type":"response.completed","response":{"created_at":1796884202,"completed_at":1796884210,"id":"ff7992ca-e97a-488a-9729-df4ce245b620","max_output_tokens":256,"model":"grok-4.20-0309-non-reasoning","object":"response","output":[{"id":"ig_ff7992ca-e97a-488a-9729-df4ce245b620_call-232f3860-9676-4424-a375-b6f21c6cc7bb-0","type":"image_generation_call","status":"completed","result":"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUE","prompt":"simple minimal blue circle icon on a white background"},{"content":[{"type":"output_text","text":"Here's a simple minimal blue circle icon on a white background:\n\n","logprobs":[],"annotations":[]}],"id":"msg_ff7992ca-e97a-488a-9729-df4ce245b620","role":"assistant","type":"message","status":"completed"}],"parallel_tool_calls":true,"previous_response_id":null,"reasoning":{"effort":null,"summary":null},"temperature":0.7,"text":{"format":{"type":"text"}},"tool_choice":"auto","tools":[{"type":"image_generation"}],"top_p":0.95,"usage":{"input_tokens":4775,"input_tokens_details":{"cached_tokens":128},"output_tokens":50,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":4825,"num_sources_used":0,"num_server_side_tools_used":1,"cost_in_usd_ticks":559593500,"server_side_tool_usage_details":{"web_search_calls":0,"x_search_calls":0,"x_posts_fetched":0,"x_users_fetched":0,"code_interpreter_calls":0,"file_search_calls":0,"mcp_calls":0,"document_search_calls":0,"image_generation_calls":1},"context_details":{"input_tokens":3405,"output_tokens":28}},"user":null,"incomplete_details":null,"status":"completed","store":false,"metadata":{"system_fingerprint":"fp_ea6d9c906b"},"background":false,"service_tier":"default","truncation":"disabled","top_logprobs":0,"presence_penalty":0.0,"frequency_penalty":0.0,"prompt_cache_key":null,"max_tool_calls":null,"safety_identifier":null,"error":null,"instructions":null}}
+

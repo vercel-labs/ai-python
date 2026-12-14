@@ -1,0 +1,54 @@
+event: response.created
+data: {"sequence_number":0,"type":"response.created","response":{"created_at":1796886716,"completed_at":null,"id":"fbfe847d-2f31-4257-9d5f-b4aba7fd60f7","max_output_tokens":64,"model":"grok-4.20-0309-non-reasoning","object":"response","output":[],"parallel_tool_calls":true,"previous_response_id":null,"reasoning":{"effort":null,"summary":null},"temperature":0.7,"text":{"format":{"type":"text"}},"tool_choice":"auto","tools":[],"top_p":0.95,"usage":null,"user":null,"incomplete_details":null,"status":"in_progress","store":false,"metadata":{"system_fingerprint":"fp_ea6d9c906b"},"background":false,"service_tier":"default","truncation":"disabled","top_logprobs":0,"presence_penalty":0.0,"frequency_penalty":0.0,"prompt_cache_key":null,"max_tool_calls":null,"safety_identifier":null,"error":null,"instructions":null}}
+
+event: response.in_progress
+data: {"sequence_number":1,"type":"response.in_progress","response":{"created_at":1796886716,"completed_at":null,"id":"fbfe847d-2f31-4257-9d5f-b4aba7fd60f7","max_output_tokens":64,"model":"grok-4.20-0309-non-reasoning","object":"response","output":[],"parallel_tool_calls":true,"previous_response_id":null,"reasoning":{"effort":null,"summary":null},"temperature":0.7,"text":{"format":{"type":"text"}},"tool_choice":"auto","tools":[],"top_p":0.95,"usage":null,"user":null,"incomplete_details":null,"status":"in_progress","store":false,"metadata":{"system_fingerprint":"fp_ea6d9c906b"},"background":false,"service_tier":"default","truncation":"disabled","top_logprobs":0,"presence_penalty":0.0,"frequency_penalty":0.0,"prompt_cache_key":null,"max_tool_calls":null,"safety_identifier":null,"error":null,"instructions":null}}
+
+event: response.output_item.added
+data: {"sequence_number":2,"type":"response.output_item.added","item":{"call_id":"as_call-23c919ae-fd02-4774-84ec-96dc96417bb6-0","input":"","name":"pdf_search","type":"custom_tool_call","id":"ctc_fbfe847d-2f31-4257-9d5f-b4aba7fd60f7_call-23c919ae-fd02-4774-84ec-96dc96417bb6-0","status":"in_progress"},"output_index":0}
+
+event: response.custom_tool_call_input.delta
+data: {"sequence_number":3,"type":"response.custom_tool_call_input.delta","item_id":"ctc_fbfe847d-2f31-4257-9d5f-b4aba7fd60f7_call-23c919ae-fd02-4774-84ec-96dc96417bb6-0","output_index":0,"delta":"{\"document_id\":\"kpKBM\",\"search_term\":\"SECRET CODE\",\"mode\":\"keyword\"}"}
+
+event: response.custom_tool_call_input.done
+data: {"sequence_number":4,"type":"response.custom_tool_call_input.done","item_id":"ctc_fbfe847d-2f31-4257-9d5f-b4aba7fd60f7_call-23c919ae-fd02-4774-84ec-96dc96417bb6-0","output_index":0,"input":"{\"document_id\":\"kpKBM\",\"search_term\":\"SECRET CODE\",\"mode\":\"keyword\"}"}
+
+event: response.output_item.done
+data: {"sequence_number":5,"type":"response.output_item.done","item":{"call_id":"as_call-23c919ae-fd02-4774-84ec-96dc96417bb6-0","input":"{\"document_id\":\"kpKBM\",\"search_term\":\"SECRET CODE\",\"mode\":\"keyword\"}","name":"pdf_search","type":"custom_tool_call","id":"ctc_fbfe847d-2f31-4257-9d5f-b4aba7fd60f7_call-23c919ae-fd02-4774-84ec-96dc96417bb6-0","status":"completed"},"output_index":0}
+
+event: response.output_item.added
+data: {"sequence_number":6,"type":"response.output_item.added","item":{"content":[],"id":"msg_fbfe847d-2f31-4257-9d5f-b4aba7fd60f7","role":"assistant","type":"message","status":"in_progress"},"output_index":1}
+
+event: response.content_part.added
+data: {"sequence_number":7,"type":"response.content_part.added","content_index":0,"item_id":"msg_fbfe847d-2f31-4257-9d5f-b4aba7fd60f7","output_index":1,"part":{"type":"output_text","text":"","logprobs":[],"annotations":[]}}
+
+event: response.output_text.delta
+data: {"sequence_number":8,"type":"response.output_text.delta","content_index":0,"delta":"EM","item_id":"msg_fbfe847d-2f31-4257-9d5f-b4aba7fd60f7","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":9,"type":"response.output_text.delta","content_index":0,"delta":"ERAL","item_id":"msg_fbfe847d-2f31-4257-9d5f-b4aba7fd60f7","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":10,"type":"response.output_text.delta","content_index":0,"delta":"D","item_id":"msg_fbfe847d-2f31-4257-9d5f-b4aba7fd60f7","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":11,"type":"response.output_text.delta","content_index":0,"delta":"-","item_id":"msg_fbfe847d-2f31-4257-9d5f-b4aba7fd60f7","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":12,"type":"response.output_text.delta","content_index":0,"delta":"991","item_id":"msg_fbfe847d-2f31-4257-9d5f-b4aba7fd60f7","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":13,"type":"response.output_text.delta","content_index":0,"delta":"8","item_id":"msg_fbfe847d-2f31-4257-9d5f-b4aba7fd60f7","output_index":1,"logprobs":[]}
+
+event: response.output_text.done
+data: {"sequence_number":14,"type":"response.output_text.done","content_index":0,"item_id":"msg_fbfe847d-2f31-4257-9d5f-b4aba7fd60f7","output_index":1,"text":"EMERALD-9918","logprobs":[]}
+
+event: response.content_part.done
+data: {"sequence_number":15,"type":"response.content_part.done","content_index":0,"item_id":"msg_fbfe847d-2f31-4257-9d5f-b4aba7fd60f7","output_index":1,"part":{"type":"output_text","text":"EMERALD-9918","logprobs":[],"annotations":[]}}
+
+event: response.output_item.done
+data: {"sequence_number":16,"type":"response.output_item.done","item":{"content":[{"type":"output_text","text":"EMERALD-9918","logprobs":[],"annotations":[]}],"id":"msg_fbfe847d-2f31-4257-9d5f-b4aba7fd60f7","role":"assistant","type":"message","status":"completed"},"output_index":1}
+
+event: response.completed
+data: {"sequence_number":17,"type":"response.completed","response":{"created_at":1796886716,"completed_at":1796886718,"id":"fbfe847d-2f31-4257-9d5f-b4aba7fd60f7","max_output_tokens":64,"model":"grok-4.20-0309-non-reasoning","object":"response","output":[{"call_id":"as_call-23c919ae-fd02-4774-84ec-96dc96417bb6-0","input":"{\"document_id\":\"kpKBM\",\"search_term\":\"SECRET CODE\",\"mode\":\"keyword\"}","name":"pdf_search","type":"custom_tool_call","id":"ctc_fbfe847d-2f31-4257-9d5f-b4aba7fd60f7_call-23c919ae-fd02-4774-84ec-96dc96417bb6-0","status":"completed"},{"content":[{"type":"output_text","text":"EMERALD-9918","logprobs":[],"annotations":[]}],"id":"msg_fbfe847d-2f31-4257-9d5f-b4aba7fd60f7","role":"assistant","type":"message","status":"completed"}],"parallel_tool_calls":true,"previous_response_id":null,"reasoning":{"effort":null,"summary":null},"temperature":0.7,"text":{"format":{"type":"text"}},"tool_choice":"auto","tools":[],"top_p":0.95,"usage":{"input_tokens":2368,"input_tokens_details":{"cached_tokens":1280},"output_tokens":29,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":2397,"num_sources_used":0,"num_server_side_tools_used":1,"cost_in_usd_ticks":66885000,"server_side_tool_usage_details":{"web_search_calls":0,"x_search_calls":0,"x_posts_fetched":0,"x_users_fetched":0,"code_interpreter_calls":0,"file_search_calls":0,"mcp_calls":0,"document_search_calls":1,"image_generation_calls":0},"context_details":{"input_tokens":1210,"output_tokens":11}},"user":null,"incomplete_details":null,"status":"completed","store":false,"metadata":{"system_fingerprint":"fp_ea6d9c906b"},"background":false,"service_tier":"default","truncation":"disabled","top_logprobs":0,"presence_penalty":0.0,"frequency_penalty":0.0,"prompt_cache_key":null,"max_tool_calls":null,"safety_identifier":null,"error":null,"instructions":null}}
+

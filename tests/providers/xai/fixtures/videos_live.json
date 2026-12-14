@@ -1,0 +1,257 @@
+{
+  "create_try1": {
+    "request": {
+      "model": "grok-imagine-video-1.5-lite",
+      "prompt": "A gently flickering candle flame in a dark room",
+      "duration": 1,
+      "aspect_ratio": "16:9",
+      "resolution": "480p"
+    },
+    "response": {
+      "status_code": 200,
+      "headers": {
+        "date": "Thu, 10 Dec 2026 06:32:16 GMT",
+        "content-type": "application/json",
+        "transfer-encoding": "chunked",
+        "connection": "keep-alive",
+        "x-ratelimit-limit-requests": "480",
+        "x-ratelimit-remaining-requests": "480",
+        "strict-transport-security": "max-age=31536000",
+        "x-request-id": "05da2a00-24e8-90bf-8f9b-9a134275f5ed",
+        "x-zero-data-retention": "false",
+        "x-data-retention": "general",
+        "traceparent": "00-673eccb672ead68c257774b3412f4359-125fb46d00001b4d-01",
+        "set-cookie": "<REDACTED>",
+        "vary": "origin, access-control-request-method, access-control-request-headers",
+        "access-control-allow-origin": "*",
+        "access-control-expose-headers": "*",
+        "cf-cache-status": "DYNAMIC",
+        "content-encoding": "gzip",
+        "server": "cloudflare",
+        "cf-ray": "a67a361aacdac52e-SJC"
+      },
+      "body": {
+        "request_id": "05da2a00-24e8-90bf-8f9b-9a134275f5ed"
+      }
+    }
+  },
+  "polls": [
+    {
+      "poll_num": 1,
+      "elapsed_s": 0.3,
+      "response": {
+        "status_code": 202,
+        "headers": {
+          "date": "Thu, 10 Dec 2026 06:32:16 GMT",
+          "content-type": "application/json",
+          "content-length": "33",
+          "connection": "keep-alive",
+          "x-request-id": "05da2a00-24e8-90bf-8f9b-9a134275f5ed",
+          "x-zero-data-retention": "false",
+          "x-data-retention": "general",
+          "strict-transport-security": "max-age=31536000",
+          "vary": "origin, access-control-request-method, access-control-request-headers",
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "*",
+          "cf-cache-status": "DYNAMIC",
+          "server": "cloudflare",
+          "cf-ray": "a67a361eeb7dc52e-SJC"
+        },
+        "body": {
+          "status": "pending",
+          "progress": 1
+        }
+      }
+    },
+    {
+      "poll_num": 9,
+      "elapsed_s": 26.4,
+      "response": {
+        "status_code": 200,
+        "headers": {
+          "date": "Thu, 10 Dec 2026 06:32:42 GMT",
+          "content-type": "application/json",
+          "transfer-encoding": "chunked",
+          "connection": "keep-alive",
+          "x-request-id": "05da2a00-24e8-90bf-8f9b-9a134275f5ed",
+          "x-zero-data-retention": "false",
+          "x-data-retention": "general",
+          "strict-transport-security": "max-age=31536000",
+          "vary": "origin, access-control-request-method, access-control-request-headers",
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "*",
+          "cf-cache-status": "DYNAMIC",
+          "content-encoding": "gzip",
+          "server": "cloudflare",
+          "cf-ray": "a67a36c1dea3c52e-SJC"
+        },
+        "body": {
+          "status": "done",
+          "video": {
+            "url": "https://vidgen.x.ai/xai-vidgen-bucket/xai-video-05da2a00-24e8-90bf-8f9b-9a134275f5ed.mp4",
+            "duration": 1,
+            "respect_moderation": true
+          },
+          "model": "grok-imagine-video-1.5-lite",
+          "usage": {
+            "cost_in_usd_ticks": 200000000
+          },
+          "progress": 100
+        }
+      }
+    }
+  ],
+  "validation_probes": {
+    "edit_missing_video": {
+      "endpoint": "/videos/edits",
+      "request": {
+        "model": "grok-imagine-video",
+        "prompt": "make it brighter"
+      },
+      "response": {
+        "status_code": 422,
+        "headers": {
+          "date": "Thu, 10 Dec 2026 06:32:42 GMT",
+          "content-type": "text/plain; charset=utf-8",
+          "content-length": "99",
+          "connection": "keep-alive",
+          "strict-transport-security": "max-age=31536000",
+          "vary": "origin, access-control-request-method, access-control-request-headers",
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "*",
+          "cf-cache-status": "DYNAMIC",
+          "server": "cloudflare",
+          "cf-ray": "a67a36c3ad3bc52e-SJC"
+        },
+        "body": "Failed to deserialize the JSON body into the target type: missing field `video` at line 1 column 58"
+      }
+    },
+    "edit_bad_url": {
+      "endpoint": "/videos/edits",
+      "request": {
+        "model": "grok-imagine-video",
+        "prompt": "make it brighter",
+        "video": {
+          "url": "not-a-valid-url"
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "headers": {
+          "date": "Thu, 10 Dec 2026 06:32:43 GMT",
+          "content-type": "application/json",
+          "transfer-encoding": "chunked",
+          "connection": "keep-alive",
+          "x-ratelimit-limit-requests": "480",
+          "x-ratelimit-remaining-requests": "480",
+          "strict-transport-security": "max-age=31536000",
+          "x-request-id": "96024940-63c1-9728-b7f1-7fb51019961a",
+          "x-zero-data-retention": "false",
+          "x-data-retention": "general",
+          "traceparent": "00-6b99bc3062030892b4ee0bc8682243a9-b67e0acf000005ed-01",
+          "vary": "origin, access-control-request-method, access-control-request-headers",
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "*",
+          "cf-cache-status": "DYNAMIC",
+          "content-encoding": "gzip",
+          "server": "cloudflare",
+          "cf-ray": "a67a36c46fbec52e-SJC"
+        },
+        "body": {
+          "request_id": "96024940-63c1-9728-b7f1-7fb51019961a"
+        }
+      }
+    },
+    "extend_missing_video": {
+      "endpoint": "/videos/extensions",
+      "request": {
+        "model": "grok-imagine-video",
+        "prompt": "continue smoothly"
+      },
+      "response": {
+        "status_code": 422,
+        "headers": {
+          "date": "Thu, 10 Dec 2026 06:32:43 GMT",
+          "content-type": "text/plain; charset=utf-8",
+          "content-length": "99",
+          "connection": "keep-alive",
+          "strict-transport-security": "max-age=31536000",
+          "vary": "origin, access-control-request-method, access-control-request-headers",
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "*",
+          "cf-cache-status": "DYNAMIC",
+          "server": "cloudflare",
+          "cf-ray": "a67a36c83e16c52e-SJC"
+        },
+        "body": "Failed to deserialize the JSON body into the target type: missing field `video` at line 1 column 59"
+      }
+    },
+    "extend_bad_url": {
+      "endpoint": "/videos/extensions",
+      "request": {
+        "model": "grok-imagine-video",
+        "prompt": "continue smoothly",
+        "video": {
+          "url": "not-a-valid-url"
+        },
+        "duration": 999
+      },
+      "response": {
+        "status_code": 400,
+        "headers": {
+          "date": "Thu, 10 Dec 2026 06:32:43 GMT",
+          "content-type": "application/json",
+          "content-length": "79",
+          "connection": "keep-alive",
+          "x-request-id": "ce81d726-9990-9597-8b9f-fa74036e28a6",
+          "strict-transport-security": "max-age=31536000",
+          "x-zero-data-retention": "false",
+          "x-data-retention": "general",
+          "vary": "origin, access-control-request-method, access-control-request-headers",
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "*",
+          "cf-cache-status": "DYNAMIC",
+          "server": "cloudflare",
+          "cf-ray": "a67a36c8f8dfc52e-SJC"
+        },
+        "body": {
+          "code": "invalid-argument",
+          "error": "Duration must be between 1 and 15 seconds"
+        }
+      }
+    },
+    "r2v_bad_refs": {
+      "endpoint": "/videos/generations",
+      "request": {
+        "model": "grok-imagine-video",
+        "prompt": "combine them",
+        "reference_images": [],
+        "resolution": "1080p",
+        "duration": 999
+      },
+      "response": {
+        "status_code": 400,
+        "headers": {
+          "date": "Thu, 10 Dec 2026 06:32:43 GMT",
+          "content-type": "application/json",
+          "content-length": "79",
+          "connection": "keep-alive",
+          "x-request-id": "7208a2cd-24ff-9063-9831-2e71338c01c5",
+          "strict-transport-security": "max-age=31536000",
+          "x-zero-data-retention": "false",
+          "x-data-retention": "general",
+          "vary": "origin, access-control-request-method, access-control-request-headers",
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "*",
+          "cf-cache-status": "DYNAMIC",
+          "server": "cloudflare",
+          "cf-ray": "a67a36c99b8fc52e-SJC"
+        },
+        "body": {
+          "code": "invalid-argument",
+          "error": "Duration must be between 1 and 15 seconds"
+        }
+      }
+    }
+  }
+}

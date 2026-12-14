@@ -9,8 +9,9 @@ Use `ai.ops` for model calls that do not produce a language-model message.
 These operations return an `ai.ops.Item` instead of adding output to message
 history.
 
-The built-in provider currently supports these operations through AI Gateway.
-Use an unprefixed model ID to route the request through Gateway.
+AI Gateway supports all of these operations through an unprefixed model ID.
+The direct xAI provider (`xai:...`) also supports image, video, speech, and
+transcription operations.
 
 ## Generate images
 

@@ -12,6 +12,7 @@ from ai.providers.openai import (
     OpenAIChatCompletionsProtocol,
     OpenAIResponsesProtocol,
 )
+from ai.providers.xai import XAIProvider, XAIResponsesProtocol
 
 
 def test_modelsdev_lookups_are_cached_after_alias_canonicalization(
@@ -48,6 +49,41 @@ def test_get_resolves_provider_qualified_anthropic_model_id() -> None:
     assert model.id == "claude-sonnet-4-5"
     assert model.provider.name == "anthropic"
     assert isinstance(model.provider.protocol, AnthropicMessagesProtocol)
+
+
+def test_get_resolves_provider_qualified_xai_model_id() -> None:
+    model = ai.get_model("xai:grok-4.7")
+
+    assert model.id == "grok-4.7"
+    assert model.provider.name == "xai"
+    assert isinstance(model.provider, XAIProvider)
+    assert isinstance(model.provider.protocol, XAIResponsesProtocol)
+    assert model.provider.default_base_url == "https://api.x.ai/v1"
+    assert model.provider.api_key_env == "XAI_API_KEY"
+    assert model.provider.base_url_env == "XAI_BASE_URL"
+
+
+def test_model_json_and_pickle_roundtrip_restores_xai_provider() -> None:
+    provider = ai.get_provider(
+        "xai",
+        base_url="https://custom.xai.example/v1",
+        api_key="xai-custom",
+        headers={"X-Custom": "1"},
+    )
+    model = ai.Model(id="grok-4.7", provider=provider)
+
+    from_json = ai.Model.model_validate_json(model.model_dump_json())
+    assert isinstance(from_json.provider, XAIProvider)
+    assert isinstance(from_json.provider.protocol, XAIResponsesProtocol)
+    assert from_json.provider.base_url == "https://custom.xai.example/v1"
+    assert from_json.provider.api_key == "xai-custom"
+    assert from_json.provider.headers == {"X-Custom": "1"}
+    assert from_json == model
+    assert hash(from_json) == hash(model)
+
+    from_pickle = pickle.loads(pickle.dumps(model))
+    assert from_pickle == model
+    assert hash(from_pickle) == hash(model)
 
 
 def test_get_defaults_to_gateway_when_provider_is_omitted() -> None:

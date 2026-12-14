@@ -1,0 +1,355 @@
+---
+title: "ai.providers.xai"
+description: Reference for xAI models, authentication, Responses parameters, provider tools, and media operations.
+type: reference
+summary: Reference for xAI Grok language, image, video, speech, and transcription APIs.
+---
+
+`ai.providers.xai` is the first-party xAI provider. It uses `httpx2` and ships
+with the base `ai` package with no optional extra.
+
+```python
+import ai
+
+model = ai.get_model("xai:grok-4.7")
+```
+
+## Setup and authentication
+
+`XAIProvider` registers the handles `"xai"` and `"@ai-sdk/xai"`.
+
+| Variable | Effect |
+| --- | --- |
+| `XAI_API_KEY` | API key sent as `Authorization: Bearer <key>`. |
+| `XAI_BASE_URL` | Base URL override. Default is `https://api.x.ai/v1`. Ignored when you pass `base_url`. |
+
+Pass `api_key`, `base_url`, `headers`, `env`, `client`, or `protocol` to
+`ai.get_provider("xai", ...)`:
+
+```python
+import httpx2 as httpx
+
+import ai
+
+http_client = httpx.AsyncClient(timeout=60.0)
+provider = ai.get_provider(
+    "xai",
+    base_url="https://api.x.ai/v1",
+    api_key="your_xai_api_key_here",
+    headers={"X-Application": "example"},
+    client=http_client,
+)
+model = ai.Model(id="grok-4.7", provider=provider)
+```
+
+Call `await provider.aclose()` to close an HTTP client created by the provider.
+If you pass your own `client`, your code owns it and must close it.
+
+## List and check models
+
+- `await provider.list_models()` fetches sorted model IDs from `GET /models`.
+- `await ai.probe(model)` calls `GET /models/{id}` for normal models. Because
+  `tts` and `stt` are not listed in `/models`, probing `xai:tts` or `xai:stt`
+  checks credentials with `GET /models` only.
+
+## Language models
+
+Language models call `POST /responses` with `stream: true`.
+
+- `StreamEnd.provider_metadata["xai"]` contains `service_tier` and the raw
+  `status` when `finish_reason` is `"other"`.
+- `stream.usage.raw["cost_in_usd_ticks"]` gives the cost in `10^-10` USD.
+
+### Standard request parameters
+
+| `InferenceRequestParams` field | xAI mapping |
+| --- | --- |
+| `sampling` | `temperature`, `top_p`, `top_k`, and `min_p`. |
+| `reasoning.effort` | Sent as `reasoning.effort`. `None` sends `"none"`. |
+| `output` | `max_tokens` (`max_output_tokens`) and `include`. |
+| `tool_calling` | `tool_choice` and `parallel_tool_calls`. |
+| `provider_service.service_tier` | Sent as `service_tier`. |
+| `safety_identifier` | Sent as `user`. |
+| `cache.key` | Sent as `prompt_cache_key`. |
+| `extra_headers`, `extra_query`, `extra_body` | Forwarded to the request. `extra_body` cannot override `model`, `input`, or `stream`. |
+
+Ignored fields are `tags`, `routing`, and `cache.mode`. Unsupported fields raise
+`ValueError`:
+
+- `sampling`: `seed` (except `DEFAULT`, `RANDOM`, `-1`, and `None`),
+  `frequency_penalty`, `presence_penalty`, `repetition_penalty`, and
+  `consideration_window`.
+- `output`: `reasoning_summary` and `text_verbosity`.
+- `tool_calling`: `max_tool_calls` (use `XAIParams(max_turns=...)`),
+  `ToolSelection`, and forcing a provider tool.
+- `cache.retention` when not `DEFAULT`.
+- `metadata` and `context_management`.
+
+### `XAIParams`
+
+```python
+import ai
+from ai.providers import xai
+
+params = ai.InferenceRequestParams(
+    reasoning=ai.ReasoningParams(effort="low"),
+).with_provider_params(xai.XAIParams(store=False, max_turns=3))
+```
+
+| Field | Type | Effect |
+| --- | --- | --- |
+| `store` | `bool \| None` | Controls whether xAI stores the response. Omitted when `None`. |
+| `max_turns` | `int \| None` | Maximum number of server-side agentic tool turns. |
+
+`XAIParams` omits `previous_response_id` because sending it with full message
+history duplicates context. For server-side continuation, pass
+`previous_response_id` in `extra_body` with only the new messages.
+
+### Reasoning
+
+The provider has no static model capability catalog. The xAI API validates which
+`effort` values a model accepts and reports them on `GET /language-models`.
+
+The provider always includes `reasoning.encrypted_content` because xAI rejects
+`item_reference` with HTTP 422. Each reasoning item stores `item_id` and
+`reasoning_encrypted_content` in `provider_metadata["xai"]` and replays inline.
+When multiple reasoning items in one message share an `item_id` (streamed
+multi-agent responses), they replay without `encrypted_content` because xAI
+returns HTTP 400 trying to decrypt them. Empty reasoning summaries still emit
+`ReasoningStart` and `ReasoningEnd` so encrypted state stays in history.
+
+### Provider tools
+
+Six provider-executed tool factories live in `ai.providers.xai.tools` (also
+`provider.tools`): `web_search`, `x_search`, `code_execution`,
+`image_generation`, `file_search`, and `mcp`. See
+[xAI tools](/docs/reference/ai.providers/xai/tools) for arguments and events.
+
+Function tools and provider tools can be combined in the same request and in
+`ai.Agent`. Multi-agent models (for example `grok-4.20-multi-agent-0309`) reject
+client-side function tools without xAI beta access (HTTP 400).
+
+### Citations
+
+URL citations arrive in `provider_metadata["xai"]["annotations"]` on `TextEnd`
+and on each hydrated `ai.messages.TextPart`. Each entry has
+`"type": "url_citation"` plus `url`, `title`, `start_index`, and `end_index`
+when returned.
+
+### Image and file inputs
+
+- Images send `input_image` with an HTTP URL, an HTTPS URL, or a `data:` URI.
+  Set `provider_metadata={"xai": {"image_detail": "low" | "high" | "auto"}}` on
+  `ai.messages.FilePart` to control detail (other values raise `ValueError`).
+- Inline non-image files (PDF, `text/*`, JSON, and other media types) send
+  `input_file` with `file_data` and `filename`.
+- An HTTP or HTTPS URL sends `input_file` with `file_url`.
+- To reference a file uploaded to `POST /files`, set
+  `provider_metadata={"xai": {"file_id": "..."}}` on `ai.messages.FilePart` (see
+  `examples/models/xai/uploaded_file.py`).
+
+PDF inputs may trigger internal xAI tools. See
+[Events and tool names](/docs/reference/ai.providers/xai/tools#events-and-tool-names).
+
+### Structured output
+
+Passing a Pydantic model as `output_type` sends `text.format` with
+`type: "json_schema"` and `strict: true`.
+
+## Image generation and editing
+
+Use `ai.ops.generate_image` with `xai:grok-imagine-image` or
+`xai:grok-imagine-image-2.0`. Zero input images call `POST /images/generations`.
+One input image calls `POST /images/edits` with `image`, and two or more call
+`POST /images/edits` with `images`.
+
+```python
+result = await ai.ops.generate_image(
+    ai.get_model("xai:grok-imagine-image"),
+    "A red fox in snow, simple flat illustration.",
+    params=ai.ops.ImageParams(
+        n=1,
+        aspect_ratio="16:9",
+        provider_options={"xai": {"resolution": "1k"}},
+    ),
+)
+```
+
+| `provider_options["xai"]` key | Type or values | Effect |
+| --- | --- | --- |
+| `response_format` | `"b64_json"` or `"url"` | Default is `"b64_json"`. `"url"` downloads the image into `FilePart`. |
+| `aspect_ratio` | `str` | Fallback when `ImageParams.aspect_ratio` is `None`. |
+| `resolution` | `str` | Output resolution, such as `"1k"`, `"1.5k"`, or `"2k"`. |
+| `quality` | `str` | Output quality, such as `"low"`, `"medium"`, or `"auto"`. |
+| `user` | `str` | End-user identifier. |
+| `storage_options` | `dict` | Required `filename`, optional `expires_after` (1 to 2592000), optional `public_url` (`bool` or `{"expires_after": 3600 to 2592000}`). |
+
+Additional keys in `provider_options["xai"]` are forwarded unchanged.
+Unsupported `size`, `seed`, and `mask` emit `Item.warnings`. A response with
+`respect_moderation: false` raises non-retryable `ProviderResponseError` with
+`code="content_policy_violation"`. Usage data (such as `cost_in_usd_ticks`) is
+stored on `result.usage.raw`, and `result.provider_metadata["xai"]["images"]`
+lists per-image `revised_prompt`, `url`, `file_output`, and `storage_error`
+when present.
+
+## Video generation, editing, and extension
+
+Use `ai.ops.generate_video` with `xai:grok-imagine-video`,
+`xai:grok-imagine-video-1.5`, or `xai:grok-imagine-video-1.5-lite`.
+
+```python
+result = await ai.ops.generate_video(
+    ai.get_model("xai:grok-imagine-video-1.5-lite"),
+    "A red fox walking across snow.",
+    params=ai.ops.VideoParams(
+        duration=1,
+        aspect_ratio="16:9",
+        provider_options={"xai": {"resolution": "480p", "poll_timeout": 180}},
+    ),
+)
+```
+
+### Video modes
+
+| Mode | Selection | Endpoint |
+| --- | --- | --- |
+| Text-to-video | Text prompt only | `POST /videos/generations` |
+| Image-to-video | `VideoPrompt(text=..., image=...)` | `POST /videos/generations` |
+| First and last frame | `VideoPrompt(text=..., frame_images=[...])` | `POST /videos/generations` |
+| Reference-to-video | `VideoPrompt(text=..., references=[...])`, or `mode="reference-to-video"` with `reference_image_urls` or `reference_voice_ids` (up to 7 images and 3 audio or voice references) | `POST /videos/generations` |
+| Edit video | `video_url` in `provider_options["xai"]` (with or without `mode="edit-video"`) | `POST /videos/edits` |
+| Extend video | `mode="extend-video"` with `video_url` | `POST /videos/extensions` |
+
+### Video provider options
+
+Additional keys in `provider_options["xai"]` are forwarded unchanged. Passing
+`output` raises `ValueError` because the provider returns videos as files.
+
+| Key | Type or values | Effect |
+| --- | --- | --- |
+| `mode` | `"edit-video"`, `"extend-video"`, or `"reference-to-video"` | Explicit video mode. |
+| `video_url` | `str` | Required for `"edit-video"` and `"extend-video"`. Accepts an HTTPS URL or `data:` URI. |
+| `reference_image_urls` | sequence of 1 to 7 `str` | Image URLs for reference-to-video when `VideoPrompt.references` is empty. |
+| `reference_voice_ids` | sequence of up to 3 `str` | Voice IDs for reference-to-video. |
+| `keyframes` | sequence of up to 4 `dict` | Entries with `image_url` and positive `timestamp_seconds`. |
+| `resolution` | `"480p"`, `"720p"`, or `"1080p"` | Native xAI resolution. `VideoParams.resolution` maps `"1920x1080"`, `"1280x720"`, `"854x480"`, and `"640x480"`. |
+| `storage_options` | `dict` | Same shape as image `storage_options`. |
+| `user` | `str` | End-user identifier. Omitted on extensions. |
+| `poll_timeout` | positive `float` | Total polling deadline in seconds. Default is `600.0`. |
+
+Unsupported parameters (`fps`, `seed`, `n > 1`, and mode-incompatible options)
+emit `Item.warnings`.
+
+### Polling and timeouts
+
+The provider polls `GET /videos/{request_id}` every 5 seconds. HTTP 202,
+`status: "pending"`, and retryable poll errors (HTTP 429, 5xx, and connection
+errors) continue polling until `poll_timeout`, honoring `Retry-After`. Each poll
+request is bounded by the remaining time.
+
+On `"done"`, the video downloads into a `FilePart`. `"failed"`, `"expired"`,
+moderation rejection, non-retryable poll errors, a missing URL, or
+`poll_timeout` expiry raise a non-retryable error carrying `request_id` on the
+error and in its message. `result.provider_metadata["xai"]` includes
+`request_id`, `video_url`, and when present `duration`, `cost_in_usd_ticks`,
+`progress`, `file_output`, and `storage_error`.
+
+## Speech synthesis
+
+Use `ai.ops.generate_audio` with `xai:tts`. The `POST /tts` endpoint takes no
+model field.
+
+```python
+result = await ai.ops.generate_audio(
+    ai.get_model("xai:tts"),
+    "Hello from xAI.",
+    params=ai.ops.AudioParams(
+        voice="eve",
+        language="en",
+        output_format="wav",
+        provider_options={"xai": {"sample_rate": 24000}},
+    ),
+)
+```
+
+| Parameter or option | Values or default | Effect |
+| --- | --- | --- |
+| `AudioParams.language` | Default `"auto"` | Sent as `language` (required by `/tts`). |
+| `AudioParams.voice` | Optional `str` | Sent as `voice_id` when set. Otherwise xAI picks its default. |
+| `AudioParams.output_format` | `"mp3"`, `"wav"`, `"pcm"`, `"mulaw"`, `"alaw"` | Sent when set, or when `sample_rate` or `bit_rate` is set. Unsupported codecs fall back to `"mp3"` with a warning. `FilePart.media_type` comes from response `content-type`. |
+| `AudioParams.speed` | Optional `float` | Sent as `speed`. |
+| `sample_rate` | `int` | Placed in `output_format.sample_rate`. |
+| `bit_rate` | `int` | Placed in `output_format.bit_rate` for `"mp3"` only (ignored with a warning for other codecs). |
+| `with_timestamps` | `bool` | When `True`, decodes the JSON response and stores `content_type`, `duration`, and `audio_timestamps` in `result.provider_metadata["xai"]`. |
+| `optimize_streaming_latency`, `text_normalization`, `replace` | Provider values | Forwarded in the request body alongside any other extra keys. |
+
+`AudioPrompt.instructions` emits an unsupported warning. Use xAI speech tags in
+the text instead. When `x-trace-id` is returned, it is saved in
+`result.provider_metadata["xai"]["trace_id"]`.
+
+## Speech transcription
+
+Use `ai.ops.transcribe` with `xai:stt` (server default) or an explicit model ID
+(`POST /stt`). Input audio accepts `bytes` or a `FilePart` (raw bytes, HTTP or
+HTTPS URL downloaded automatically, `data:` URI, or base64 string).
+
+```python
+result = await ai.ops.transcribe(
+    ai.get_model("xai:stt"),
+    audio_part,
+    params=ai.ops.TranscribeParams(
+        provider_options={"xai": {"language": "en", "format": True, "diarize": True}}
+    ),
+)
+```
+
+Keys in `provider_options["xai"]` (`sample_rate`, `language`, `multichannel`,
+`channels`, `diarize`, `filler_words`, `vad_threshold`, `keyterm` as a string
+or sequence of strings, `audio_format`, `format`, and any other extra key) are
+sent as multipart form fields before `file`.
+
+`result.value` populates `text`, `segments` (from word timing), `language`, and
+`duration_seconds`. When word entries contain `speaker`, the raw `words` list is
+stored in `result.provider_metadata["xai"]["words"]` alongside `trace_id`.
+
+## Errors
+
+| Condition | Python error |
+| --- | --- |
+| Missing `XAI_API_KEY` and no `Authorization` header | `ProviderNotConfiguredError` |
+| Wrong API key (HTTP 400 starting with `"Incorrect API key"`) or HTTP 401 | `ProviderAuthenticationError` |
+| HTTP 404 with a model ID | `ProviderModelNotFoundError` |
+| Other HTTP 4xx or 5xx status codes | Matching `ProviderStatusError` subclass with `http_context` and `retry_after` |
+| Transport timeout or video poll timeout | `ProviderTimeoutError` (`is_retryable=False` for video poll timeout) |
+| Other transport failure | `ProviderConnectionError` |
+| Invalid JSON, malformed SSE, or blocked media moderation | `ProviderResponseError` |
+| Stream `error` or `response.failed` event | Mapped `ProviderStatusError` subclass |
+
+`request_id` is read from `x-request-id` or `x-trace-id`. Error parsing handles
+`{"code", "error"}`, `{"error": "..."}`, `{"error": {"message", ...}}`, and
+plain-text HTTP 422 responses from `/tts` and `/videos/*`.
+
+## Not in the provider
+
+- File uploads: `POST /files` and `DELETE /files/{id}` (pass `file_id` via
+  `FilePart.provider_metadata["xai"]`).
+- Voice list: `GET /tts/voices`.
+- Model catalog metadata: `GET /language-models`,
+  `GET /image-generation-models`, and `GET /video-generation-models`.
+- Batch jobs: `POST /batches` and `GET /batches`.
+- Video delivery to a custom upload URL: `output.upload_url` on
+  `POST /videos/generations`.
+- Realtime voice and streaming transcription: WebSocket endpoints.
+- Non-streaming Responses extras: `GET /responses/{id}`,
+  `DELETE /responses/{id}`, `stream: false`, `logprobs`, and unexposed wire
+  tools such as `shell` or `tool_search`.
+- Embeddings, rerank, and decisions: no xAI endpoints (`embed`, `rerank`, and
+  `decide` raise `NotImplementedError`).
+- Chat Completions: `/chat/completions` (this provider targets `/responses`).
+- Omitted provider tools: see
+  [Not included](/docs/reference/ai.providers/xai/tools#not-included).
+
+## API reference
+
+`ai.providers.xai` exports `XAIProvider`, `XAIResponsesProtocol`, `XAIParams`,
+and `tools`.

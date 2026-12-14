@@ -1,0 +1,224 @@
+{
+  "gen_url": {
+    "request": {
+      "model": "grok-imagine-image",
+      "prompt": "A minimalist red circle on a white background",
+      "n": 1,
+      "aspect_ratio": "16:9",
+      "resolution": "1k",
+      "response_format": "url"
+    },
+    "response": {
+      "status_code": 200,
+      "headers": {
+        "date": "Thu, 10 Dec 2026 06:30:25 GMT",
+        "content-type": "application/json",
+        "transfer-encoding": "chunked",
+        "connection": "keep-alive",
+        "x-ratelimit-limit-requests": "300",
+        "x-ratelimit-remaining-requests": "299",
+        "x-metrics-e2e-ms": "4595.5",
+        "strict-transport-security": "max-age=31536000",
+        "x-request-id": "a6d0d964-7c3f-9dbb-9612-dc38504f17e3",
+        "x-zero-data-retention": "false",
+        "x-data-retention": "general",
+        "traceparent": "00-403c2216695a38bd57b9f615db9017c1-4a0957c400005e0e-01",
+        "set-cookie": "<REDACTED>",
+        "vary": "origin, access-control-request-method, access-control-request-headers",
+        "access-control-allow-origin": "*",
+        "access-control-expose-headers": "*",
+        "cf-cache-status": "DYNAMIC",
+        "content-encoding": "gzip",
+        "server": "cloudflare",
+        "cf-ray": "a67a334e9f8d8467-SJC"
+      },
+      "body": {
+        "data": [
+          {
+            "url": "https://imgen.x.ai/xai-imgen/xai-tmp-imgen-a6d0d964-7c3f-9dbb-9612-dc38504f17e3-f4e381c4.jpeg",
+            "mime_type": "image/jpeg"
+          }
+        ],
+        "usage": {
+          "cost_in_usd_ticks": 200000000
+        }
+      }
+    }
+  },
+  "gen_b64_n2": {
+    "request": {
+      "model": "grok-imagine-image",
+      "prompt": "A small blue square on a white background",
+      "n": 2,
+      "aspect_ratio": "1:1",
+      "response_format": "b64_json"
+    },
+    "response": {
+      "status_code": 200,
+      "headers": {
+        "date": "Thu, 10 Dec 2026 06:30:31 GMT",
+        "content-type": "application/json",
+        "transfer-encoding": "chunked",
+        "connection": "keep-alive",
+        "x-ratelimit-limit-requests": "300",
+        "x-ratelimit-remaining-requests": "300",
+        "x-metrics-e2e-ms": "5177.2",
+        "strict-transport-security": "max-age=31536000",
+        "x-request-id": "f11b6ee8-fea9-9000-933a-7b0b54fa6660",
+        "x-zero-data-retention": "false",
+        "x-data-retention": "general",
+        "traceparent": "00-2c6cc5835ca3c8bdbfd21ed050efdabf-93f028f800001952-01",
+        "vary": "origin, access-control-request-method, access-control-request-headers",
+        "access-control-allow-origin": "*",
+        "access-control-expose-headers": "*",
+        "cf-cache-status": "DYNAMIC",
+        "content-encoding": "gzip",
+        "server": "cloudflare",
+        "cf-ray": "a67a336c28828467-SJC"
+      },
+      "body": {
+        "data": [
+          {
+            "b64_json": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==",
+            "mime_type": "image/jpeg"
+          },
+          {
+            "b64_json": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==",
+            "mime_type": "image/jpeg"
+          }
+        ],
+        "usage": {
+          "cost_in_usd_ticks": 400000000
+        }
+      }
+    }
+  },
+  "edit_1img": {
+    "request": {
+      "model": "grok-imagine-image",
+      "prompt": "Add a small white star in the center",
+      "image": {
+        "url": "<data_uri_red_png>",
+        "type": "image_url"
+      },
+      "response_format": "url"
+    },
+    "response": {
+      "status_code": 200,
+      "headers": {
+        "date": "Thu, 10 Dec 2026 06:30:37 GMT",
+        "content-type": "application/json",
+        "transfer-encoding": "chunked",
+        "connection": "keep-alive",
+        "x-ratelimit-limit-requests": "300",
+        "x-ratelimit-remaining-requests": "298",
+        "x-metrics-e2e-ms": "6012.8",
+        "strict-transport-security": "max-age=31536000",
+        "x-request-id": "e32df496-7f5d-9e16-8842-df248d8fe8b4",
+        "x-zero-data-retention": "false",
+        "x-data-retention": "general",
+        "traceparent": "00-3508a00bdb927254b5d5e9f05126f7ed-f9074cb900001e91-01",
+        "vary": "origin, access-control-request-method, access-control-request-headers",
+        "access-control-allow-origin": "*",
+        "access-control-expose-headers": "*",
+        "cf-cache-status": "DYNAMIC",
+        "content-encoding": "gzip",
+        "server": "cloudflare",
+        "cf-ray": "a67a338d5fd98467-SJC"
+      },
+      "body": {
+        "data": [
+          {
+            "url": "https://imgen.x.ai/xai-imgen/xai-tmp-imgen-e32df496-7f5d-9e16-8842-df248d8fe8b4-cd7d5c81.jpeg",
+            "mime_type": "image/jpeg"
+          }
+        ],
+        "usage": {
+          "cost_in_usd_ticks": 220000000
+        }
+      }
+    }
+  },
+  "edit_2imgs": {
+    "request": {
+      "model": "grok-imagine-image",
+      "prompt": "Blend the two colors into a smooth horizontal gradient",
+      "images": [
+        {
+          "url": "<data_uri_red>",
+          "type": "image_url"
+        },
+        {
+          "url": "<data_uri_blue>",
+          "type": "image_url"
+        }
+      ],
+      "response_format": "url"
+    },
+    "response": {
+      "status_code": 200,
+      "headers": {
+        "date": "Thu, 10 Dec 2026 06:30:46 GMT",
+        "content-type": "application/json",
+        "transfer-encoding": "chunked",
+        "connection": "keep-alive",
+        "x-ratelimit-limit-requests": "300",
+        "x-ratelimit-remaining-requests": "298",
+        "x-metrics-e2e-ms": "9185.7",
+        "strict-transport-security": "max-age=31536000",
+        "x-request-id": "6445c1ed-4ef8-9af1-ac8a-517a23db099a",
+        "x-zero-data-retention": "false",
+        "x-data-retention": "general",
+        "traceparent": "00-d95a601845f238c6862eafbc240e9d6e-1d35e24a000049be-01",
+        "vary": "origin, access-control-request-method, access-control-request-headers",
+        "access-control-allow-origin": "*",
+        "access-control-expose-headers": "*",
+        "cf-cache-status": "DYNAMIC",
+        "content-encoding": "gzip",
+        "server": "cloudflare",
+        "cf-ray": "a67a33b43c078467-SJC"
+      },
+      "body": {
+        "data": [
+          {
+            "url": "https://imgen.x.ai/xai-imgen/xai-tmp-imgen-6445c1ed-4ef8-9af1-ac8a-517a23db099a-10c9fcaf.jpeg",
+            "mime_type": "image/jpeg"
+          }
+        ],
+        "usage": {
+          "cost_in_usd_ticks": 240000000
+        }
+      }
+    }
+  },
+  "validation_error_quality": {
+    "request": {
+      "model": "grok-imagine-image-2.0",
+      "prompt": "test",
+      "quality": "high"
+    },
+    "response": {
+      "status_code": 400,
+      "headers": {
+        "date": "Thu, 10 Dec 2026 06:30:46 GMT",
+        "content-type": "application/json",
+        "content-length": "113",
+        "connection": "keep-alive",
+        "x-request-id": "f3de90fa-9795-9556-9070-36e4b0068440",
+        "strict-transport-security": "max-age=31536000",
+        "x-zero-data-retention": "false",
+        "x-data-retention": "general",
+        "vary": "origin, access-control-request-method, access-control-request-headers",
+        "access-control-allow-origin": "*",
+        "access-control-expose-headers": "*",
+        "cf-cache-status": "DYNAMIC",
+        "server": "cloudflare",
+        "cf-ray": "a67a33eddff18467-SJC"
+      },
+      "body": {
+        "code": "invalid-argument",
+        "error": "This model only supports the following quality value(s): low, medium, auto."
+      }
+    }
+  }
+}

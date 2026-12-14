@@ -47,6 +47,7 @@ TEXT_SAMPLES = [
     Sample("models/gateway/stream.py"),
     Sample("models/anthropic/stream.py"),
     Sample("models/openai/stream.py"),
+    Sample("models/xai/stream.py"),
     Sample("agents/basic.py"),
     Sample("agents/custom_loop.py"),
     Sample("agents/subagent.py"),

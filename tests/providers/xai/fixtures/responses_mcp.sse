@@ -1,0 +1,189 @@
+event: response.created
+data: {"sequence_number":0,"type":"response.created","response":{"created_at":1796884201,"completed_at":null,"id":"c1b47d56-977d-98f7-bb53-7d2cf55935c0","max_output_tokens":256,"model":"grok-4.20-0309-non-reasoning","object":"response","output":[],"parallel_tool_calls":true,"previous_response_id":null,"reasoning":{"effort":null,"summary":null},"temperature":0.7,"text":{"format":{"type":"text"}},"tool_choice":"auto","tools":[{"type":"mcp","server_label":"deepwiki","server_url":"https://mcp.deepwiki.com/mcp","allowed_tools":["read_wiki_structure"]}],"top_p":0.95,"usage":null,"user":null,"incomplete_details":null,"status":"in_progress","store":false,"metadata":{"system_fingerprint":"fp_ea6d9c906b"},"background":false,"service_tier":"default","truncation":"disabled","top_logprobs":0,"presence_penalty":0.0,"frequency_penalty":0.0,"prompt_cache_key":null,"max_tool_calls":null,"safety_identifier":null,"error":null,"instructions":null}}
+
+event: response.in_progress
+data: {"sequence_number":1,"type":"response.in_progress","response":{"created_at":1796884201,"completed_at":null,"id":"c1b47d56-977d-98f7-bb53-7d2cf55935c0","max_output_tokens":256,"model":"grok-4.20-0309-non-reasoning","object":"response","output":[],"parallel_tool_calls":true,"previous_response_id":null,"reasoning":{"effort":null,"summary":null},"temperature":0.7,"text":{"format":{"type":"text"}},"tool_choice":"auto","tools":[{"type":"mcp","server_label":"deepwiki","server_url":"https://mcp.deepwiki.com/mcp","allowed_tools":["read_wiki_structure"]}],"top_p":0.95,"usage":null,"user":null,"incomplete_details":null,"status":"in_progress","store":false,"metadata":{"system_fingerprint":"fp_ea6d9c906b"},"background":false,"service_tier":"default","truncation":"disabled","top_logprobs":0,"presence_penalty":0.0,"frequency_penalty":0.0,"prompt_cache_key":null,"max_tool_calls":null,"safety_identifier":null,"error":null,"instructions":null}}
+
+event: response.output_item.added
+data: {"sequence_number":2,"type":"response.output_item.added","item":{"id":"mcp_c1b47d56-977d-98f7-bb53-7d2cf55935c0_call-c73096b4-e2f1-4a9a-8632-a20d637b1fea-0","type":"mcp_call","status":"in_progress","name":"read_wiki_structure","server_label":"deepwiki","error":"","arguments":"","output":""},"output_index":0}
+
+event: response.mcp_call.in_progress
+data: {"sequence_number":3,"type":"response.mcp_call.in_progress","item_id":"mcp_c1b47d56-977d-98f7-bb53-7d2cf55935c0_call-c73096b4-e2f1-4a9a-8632-a20d637b1fea-0","output_index":0}
+
+event: response.mcp_call_arguments.delta
+data: {"sequence_number":4,"type":"response.mcp_call_arguments.delta","item_id":"mcp_c1b47d56-977d-98f7-bb53-7d2cf55935c0_call-c73096b4-e2f1-4a9a-8632-a20d637b1fea-0","output_index":0,"delta":"{\"repoName\":\"vercel/ai\"}"}
+
+event: response.mcp_call_arguments.done
+data: {"sequence_number":5,"type":"response.mcp_call_arguments.done","item_id":"mcp_c1b47d56-977d-98f7-bb53-7d2cf55935c0_call-c73096b4-e2f1-4a9a-8632-a20d637b1fea-0","output_index":0,"arguments":"{\"repoName\":\"vercel/ai\"}"}
+
+event: response.mcp_call.completed
+data: {"sequence_number":6,"type":"response.mcp_call.completed","item_id":"mcp_c1b47d56-977d-98f7-bb53-7d2cf55935c0_call-c73096b4-e2f1-4a9a-8632-a20d637b1fea-0","output_index":0}
+
+event: response.output_item.done
+data: {"sequence_number":7,"type":"response.output_item.done","item":{"id":"mcp_c1b47d56-977d-98f7-bb53-7d2cf55935c0_call-c73096b4-e2f1-4a9a-8632-a20d637b1fea-0","type":"mcp_call","status":"completed","name":"read_wiki_structure","server_label":"deepwiki","error":"","arguments":"{\"repoName\":\"vercel/ai\"}","output":"{\"content\":[{\"type\":\"text\",\"text\":\"Available pages for vercel/ai:\\n\\n- 1 Overview\\n  - 1.1 Architecture and Design Principles\\n  - 1.2 Package Structure and Organization\\n- 2 Core SDK Functionality\\n  - 2.1 Text Generation (generateText and streamText)\\n  - 2.2 Structured Output (Output API)\\n  - 2.3 Tool Calling and Multi-Step Agents\\n  - 2.4 Message Processing and Content Types\\n  - 2.5 Observability and Telemetry\\n  - 2.6 Middleware System\\n  - 2.7 Image, Video, Speech, and Transcription\\n  - 2.8 Code Mode Tool\\n- 3 Provider Ecosystem\\n  - 3.1 Provider Architecture and V4 Specification\\n  - 3.2 OpenAI Provider - Responses API\\n  - 3.3 OpenAI Provider - Chat Completions, Images, and Audio\\n  - 3.4 Anthropic Provider\\n  - 3.5 Google AI Providers (Generative AI and Vertex AI)\\n  - 3.6 Azure OpenAI Provider\\n  - 3.7 OpenAI-Compatible Providers (xAI, Fireworks, Cerebras, TogetherAI, DeepInfra, DeepSeek)\\n  - 3.8 Mistral, Cohere, Amazon Bedrock, and Additional Providers\\n  - 3.9 Provider-Utils and Common Infrastructure\\n  - 3.10 LangChain and LlamaIndex Adapters\\n  - 3.11 Vercel AI Gateway\\n  - 3.12 Observability Integrations\\n- 4 UI Framework Integrations\\n  - 4.1 Framework-Agnostic Chat Architecture\\n  - 4.2 React Integration (@ai-sdk/react)\\n  - 4.3 Vue and Svelte Integrations\\n  - 4.4 Angular and Solid Integrations\\n  - 4.5 React Server Components (@ai-sdk/rsc)\\n- 5 AI SDK Harnesses\\n  - 5.1 Harness Architecture and HarnessAgent\\n  - 5.2 Harness Adapters (Claude Code, Codex, Pi, DeepAgents, OpenCode, Grok Build, ACP, Cline, Cursor, fx)\\n  - 5.3 Sandbox Providers and Terminal UI\\n  - 5.4 Policy-Based Tool Approvals (@ai-sdk/policy-opa)\\n  - 5.5 Workflow Harness and Durable Execution\\n- 6 Examples and Getting Started\\n  - 6.1 Next.js Examples\\n  - 6.2 SvelteKit, Nuxt, and Other Frontend Examples\\n  - 6.3 Server Framework Examples (Express, Fastify, Hono, NestJS)\\n  - 6.4 Production Feature Examples\\n- 7 Development and Contribution\\n  - 7.1 Monorepo Structure and Workspace Management\\n  - 7.2 Build, Test, and Quality Infrastructure\\n  - 7.3 Release Process and Version Management\\n  - 7.4 Migration Guides\\n  - 7.5 Documentation Site and Content Authoring\\n- 8 Glossary\"}],\"structuredContent\":{\"result\":\"Available pages for vercel/ai:\\n\\n- 1 Overview\\n  - 1.1 Architecture and Design Principles\\n  - 1.2 Package Structure and Organization\\n- 2 Core SDK Functionality\\n  - 2.1 Text Generation (generateText and streamText)\\n  - 2.2 Structured Output (Output API)\\n  - 2.3 Tool Calling and Multi-Step Agents\\n  - 2.4 Message Processing and Content Types\\n  - 2.5 Observability and Telemetry\\n  - 2.6 Middleware System\\n  - 2.7 Image, Video, Speech, and Transcription\\n  - 2.8 Code Mode Tool\\n- 3 Provider Ecosystem\\n  - 3.1 Provider Architecture and V4 Specification\\n  - 3.2 OpenAI Provider - Responses API\\n  - 3.3 OpenAI Provider - Chat Completions, Images, and Audio\\n  - 3.4 Anthropic Provider\\n  - 3.5 Google AI Providers (Generative AI and Vertex AI)\\n  - 3.6 Azure OpenAI Provider\\n  - 3.7 OpenAI-Compatible Providers (xAI, Fireworks, Cerebras, TogetherAI, DeepInfra, DeepSeek)\\n  - 3.8 Mistral, Cohere, Amazon Bedrock, and Additional Providers\\n  - 3.9 Provider-Utils and Common Infrastructure\\n  - 3.10 LangChain and LlamaIndex Adapters\\n  - 3.11 Vercel AI Gateway\\n  - 3.12 Observability Integrations\\n- 4 UI Framework Integrations\\n  - 4.1 Framework-Agnostic Chat Architecture\\n  - 4.2 React Integration (@ai-sdk/react)\\n  - 4.3 Vue and Svelte Integrations\\n  - 4.4 Angular and Solid Integrations\\n  - 4.5 React Server Components (@ai-sdk/rsc)\\n- 5 AI SDK Harnesses\\n  - 5.1 Harness Architecture and HarnessAgent\\n  - 5.2 Harness Adapters (Claude Code, Codex, Pi, DeepAgents, OpenCode, Grok Build, ACP, Cline, Cursor, fx)\\n  - 5.3 Sandbox Providers and Terminal UI\\n  - 5.4 Policy-Based Tool Approvals (@ai-sdk/policy-opa)\\n  - 5.5 Workflow Harness and Durable Execution\\n- 6 Examples and Getting Started\\n  - 6.1 Next.js Examples\\n  - 6.2 SvelteKit, Nuxt, and Other Frontend Examples\\n  - 6.3 Server Framework Examples (Express, Fastify, Hono, NestJS)\\n  - 6.4 Production Feature Examples\\n- 7 Development and Contribution\\n  - 7.1 Monorepo Structure and Workspace Management\\n  - 7.2 Build, Test, and Quality Infrastructure\\n  - 7.3 Release Process and Version Management\\n  - 7.4 Migration Guides\\n  - 7.5 Documentation Site and Content Authoring\\n- 8 Glossary\"},\"isError\":false,\"_meta\":{\"fastmcp\":{\"wrap_result\":true}}}"},"output_index":0}
+
+event: response.output_item.added
+data: {"sequence_number":8,"type":"response.output_item.added","item":{"content":[],"id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","role":"assistant","type":"message","status":"in_progress"},"output_index":1}
+
+event: response.content_part.added
+data: {"sequence_number":9,"type":"response.content_part.added","content_index":0,"item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"part":{"type":"output_text","text":"","logprobs":[],"annotations":[]}}
+
+event: response.output_text.delta
+data: {"sequence_number":10,"type":"response.output_text.delta","content_index":0,"delta":"The","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":11,"type":"response.output_text.delta","content_index":0,"delta":" Verc","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":12,"type":"response.output_text.delta","content_index":0,"delta":"el","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":13,"type":"response.output_text.delta","content_index":0,"delta":" AI","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":14,"type":"response.output_text.delta","content_index":0,"delta":" SDK","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":15,"type":"response.output_text.delta","content_index":0,"delta":" repository","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":16,"type":"response.output_text.delta","content_index":0,"delta":"'s","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":17,"type":"response.output_text.delta","content_index":0,"delta":" documentation","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":18,"type":"response.output_text.delta","content_index":0,"delta":" covers","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":19,"type":"response.output_text.delta","content_index":0,"delta":" core","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":20,"type":"response.output_text.delta","content_index":0,"delta":" SDK","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":21,"type":"response.output_text.delta","content_index":0,"delta":" features","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":22,"type":"response.output_text.delta","content_index":0,"delta":" like","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":23,"type":"response.output_text.delta","content_index":0,"delta":" text","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":24,"type":"response.output_text.delta","content_index":0,"delta":" generation","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":25,"type":"response.output_text.delta","content_index":0,"delta":" and","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":26,"type":"response.output_text.delta","content_index":0,"delta":" tool","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":27,"type":"response.output_text.delta","content_index":0,"delta":" calling","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":28,"type":"response.output_text.delta","content_index":0,"delta":",","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":29,"type":"response.output_text.delta","content_index":0,"delta":" an","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":30,"type":"response.output_text.delta","content_index":0,"delta":" extensive","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":31,"type":"response.output_text.delta","content_index":0,"delta":" provider","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":32,"type":"response.output_text.delta","content_index":0,"delta":" ecosystem","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":33,"type":"response.output_text.delta","content_index":0,"delta":" including","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":34,"type":"response.output_text.delta","content_index":0,"delta":" Open","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":35,"type":"response.output_text.delta","content_index":0,"delta":"AI","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":36,"type":"response.output_text.delta","content_index":0,"delta":" and","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":37,"type":"response.output_text.delta","content_index":0,"delta":" Anthrop","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":38,"type":"response.output_text.delta","content_index":0,"delta":"ic","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":39,"type":"response.output_text.delta","content_index":0,"delta":",","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":40,"type":"response.output_text.delta","content_index":0,"delta":" UI","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":41,"type":"response.output_text.delta","content_index":0,"delta":" integrations","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":42,"type":"response.output_text.delta","content_index":0,"delta":" for","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":43,"type":"response.output_text.delta","content_index":0,"delta":" React","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":44,"type":"response.output_text.delta","content_index":0,"delta":" and","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":45,"type":"response.output_text.delta","content_index":0,"delta":" other","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":46,"type":"response.output_text.delta","content_index":0,"delta":" frameworks","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":47,"type":"response.output_text.delta","content_index":0,"delta":",","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":48,"type":"response.output_text.delta","content_index":0,"delta":" harness","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":49,"type":"response.output_text.delta","content_index":0,"delta":"es","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":50,"type":"response.output_text.delta","content_index":0,"delta":" for","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":51,"type":"response.output_text.delta","content_index":0,"delta":" agents","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":52,"type":"response.output_text.delta","content_index":0,"delta":",","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":53,"type":"response.output_text.delta","content_index":0,"delta":" examples","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":54,"type":"response.output_text.delta","content_index":0,"delta":",","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":55,"type":"response.output_text.delta","content_index":0,"delta":" and","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":56,"type":"response.output_text.delta","content_index":0,"delta":" development","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":57,"type":"response.output_text.delta","content_index":0,"delta":" guidelines","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":58,"type":"response.output_text.delta","content_index":0,"delta":".","item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"logprobs":[]}
+
+event: response.output_text.done
+data: {"sequence_number":59,"type":"response.output_text.done","content_index":0,"item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"text":"The Vercel AI SDK repository's documentation covers core SDK features like text generation and tool calling, an extensive provider ecosystem including OpenAI and Anthropic, UI integrations for React and other frameworks, harnesses for agents, examples, and development guidelines.","logprobs":[]}
+
+event: response.content_part.done
+data: {"sequence_number":60,"type":"response.content_part.done","content_index":0,"item_id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","output_index":1,"part":{"type":"output_text","text":"The Vercel AI SDK repository's documentation covers core SDK features like text generation and tool calling, an extensive provider ecosystem including OpenAI and Anthropic, UI integrations for React and other frameworks, harnesses for agents, examples, and development guidelines.","logprobs":[],"annotations":[]}}
+
+event: response.output_item.done
+data: {"sequence_number":61,"type":"response.output_item.done","item":{"content":[{"type":"output_text","text":"The Vercel AI SDK repository's documentation covers core SDK features like text generation and tool calling, an extensive provider ecosystem including OpenAI and Anthropic, UI integrations for React and other frameworks, harnesses for agents, examples, and development guidelines.","logprobs":[],"annotations":[]}],"id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","role":"assistant","type":"message","status":"completed"},"output_index":1}
+
+event: response.completed
+data: {"sequence_number":62,"type":"response.completed","response":{"created_at":1796884201,"completed_at":1796884202,"id":"c1b47d56-977d-98f7-bb53-7d2cf55935c0","max_output_tokens":256,"model":"grok-4.20-0309-non-reasoning","object":"response","output":[{"id":"mcp_c1b47d56-977d-98f7-bb53-7d2cf55935c0_call-c73096b4-e2f1-4a9a-8632-a20d637b1fea-0","type":"mcp_call","status":"completed","name":"read_wiki_structure","server_label":"deepwiki","error":"","arguments":"{\"repoName\":\"vercel/ai\"}","output":"{\"content\":[{\"type\":\"text\",\"text\":\"Available pages for vercel/ai:\\n\\n- 1 Overview\\n  - 1.1 Architecture and Design Principles\\n  - 1.2 Package Structure and Organization\\n- 2 Core SDK Functionality\\n  - 2.1 Text Generation (generateText and streamText)\\n  - 2.2 Structured Output (Output API)\\n  - 2.3 Tool Calling and Multi-Step Agents\\n  - 2.4 Message Processing and Content Types\\n  - 2.5 Observability and Telemetry\\n  - 2.6 Middleware System\\n  - 2.7 Image, Video, Speech, and Transcription\\n  - 2.8 Code Mode Tool\\n- 3 Provider Ecosystem\\n  - 3.1 Provider Architecture and V4 Specification\\n  - 3.2 OpenAI Provider - Responses API\\n  - 3.3 OpenAI Provider - Chat Completions, Images, and Audio\\n  - 3.4 Anthropic Provider\\n  - 3.5 Google AI Providers (Generative AI and Vertex AI)\\n  - 3.6 Azure OpenAI Provider\\n  - 3.7 OpenAI-Compatible Providers (xAI, Fireworks, Cerebras, TogetherAI, DeepInfra, DeepSeek)\\n  - 3.8 Mistral, Cohere, Amazon Bedrock, and Additional Providers\\n  - 3.9 Provider-Utils and Common Infrastructure\\n  - 3.10 LangChain and LlamaIndex Adapters\\n  - 3.11 Vercel AI Gateway\\n  - 3.12 Observability Integrations\\n- 4 UI Framework Integrations\\n  - 4.1 Framework-Agnostic Chat Architecture\\n  - 4.2 React Integration (@ai-sdk/react)\\n  - 4.3 Vue and Svelte Integrations\\n  - 4.4 Angular and Solid Integrations\\n  - 4.5 React Server Components (@ai-sdk/rsc)\\n- 5 AI SDK Harnesses\\n  - 5.1 Harness Architecture and HarnessAgent\\n  - 5.2 Harness Adapters (Claude Code, Codex, Pi, DeepAgents, OpenCode, Grok Build, ACP, Cline, Cursor, fx)\\n  - 5.3 Sandbox Providers and Terminal UI\\n  - 5.4 Policy-Based Tool Approvals (@ai-sdk/policy-opa)\\n  - 5.5 Workflow Harness and Durable Execution\\n- 6 Examples and Getting Started\\n  - 6.1 Next.js Examples\\n  - 6.2 SvelteKit, Nuxt, and Other Frontend Examples\\n  - 6.3 Server Framework Examples (Express, Fastify, Hono, NestJS)\\n  - 6.4 Production Feature Examples\\n- 7 Development and Contribution\\n  - 7.1 Monorepo Structure and Workspace Management\\n  - 7.2 Build, Test, and Quality Infrastructure\\n  - 7.3 Release Process and Version Management\\n  - 7.4 Migration Guides\\n  - 7.5 Documentation Site and Content Authoring\\n- 8 Glossary\"}],\"structuredContent\":{\"result\":\"Available pages for vercel/ai:\\n\\n- 1 Overview\\n  - 1.1 Architecture and Design Principles\\n  - 1.2 Package Structure and Organization\\n- 2 Core SDK Functionality\\n  - 2.1 Text Generation (generateText and streamText)\\n  - 2.2 Structured Output (Output API)\\n  - 2.3 Tool Calling and Multi-Step Agents\\n  - 2.4 Message Processing and Content Types\\n  - 2.5 Observability and Telemetry\\n  - 2.6 Middleware System\\n  - 2.7 Image, Video, Speech, and Transcription\\n  - 2.8 Code Mode Tool\\n- 3 Provider Ecosystem\\n  - 3.1 Provider Architecture and V4 Specification\\n  - 3.2 OpenAI Provider - Responses API\\n  - 3.3 OpenAI Provider - Chat Completions, Images, and Audio\\n  - 3.4 Anthropic Provider\\n  - 3.5 Google AI Providers (Generative AI and Vertex AI)\\n  - 3.6 Azure OpenAI Provider\\n  - 3.7 OpenAI-Compatible Providers (xAI, Fireworks, Cerebras, TogetherAI, DeepInfra, DeepSeek)\\n  - 3.8 Mistral, Cohere, Amazon Bedrock, and Additional Providers\\n  - 3.9 Provider-Utils and Common Infrastructure\\n  - 3.10 LangChain and LlamaIndex Adapters\\n  - 3.11 Vercel AI Gateway\\n  - 3.12 Observability Integrations\\n- 4 UI Framework Integrations\\n  - 4.1 Framework-Agnostic Chat Architecture\\n  - 4.2 React Integration (@ai-sdk/react)\\n  - 4.3 Vue and Svelte Integrations\\n  - 4.4 Angular and Solid Integrations\\n  - 4.5 React Server Components (@ai-sdk/rsc)\\n- 5 AI SDK Harnesses\\n  - 5.1 Harness Architecture and HarnessAgent\\n  - 5.2 Harness Adapters (Claude Code, Codex, Pi, DeepAgents, OpenCode, Grok Build, ACP, Cline, Cursor, fx)\\n  - 5.3 Sandbox Providers and Terminal UI\\n  - 5.4 Policy-Based Tool Approvals (@ai-sdk/policy-opa)\\n  - 5.5 Workflow Harness and Durable Execution\\n- 6 Examples and Getting Started\\n  - 6.1 Next.js Examples\\n  - 6.2 SvelteKit, Nuxt, and Other Frontend Examples\\n  - 6.3 Server Framework Examples (Express, Fastify, Hono, NestJS)\\n  - 6.4 Production Feature Examples\\n- 7 Development and Contribution\\n  - 7.1 Monorepo Structure and Workspace Management\\n  - 7.2 Build, Test, and Quality Infrastructure\\n  - 7.3 Release Process and Version Management\\n  - 7.4 Migration Guides\\n  - 7.5 Documentation Site and Content Authoring\\n- 8 Glossary\"},\"isError\":false,\"_meta\":{\"fastmcp\":{\"wrap_result\":true}}}"},{"content":[{"type":"output_text","text":"The Vercel AI SDK repository's documentation covers core SDK features like text generation and tool calling, an extensive provider ecosystem including OpenAI and Anthropic, UI integrations for React and other frameworks, harnesses for agents, examples, and development guidelines.","logprobs":[],"annotations":[]}],"id":"msg_c1b47d56-977d-98f7-bb53-7d2cf55935c0","role":"assistant","type":"message","status":"completed"}],"parallel_tool_calls":true,"previous_response_id":null,"reasoning":{"effort":null,"summary":null},"temperature":0.7,"text":{"format":{"type":"text"}},"tool_choice":"auto","tools":[{"type":"mcp","server_label":"deepwiki","server_url":"https://mcp.deepwiki.com/mcp","allowed_tools":["read_wiki_structure"]}],"top_p":0.95,"usage":{"input_tokens":2003,"input_tokens_details":{"cached_tokens":256},"output_tokens":67,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":2070,"num_sources_used":0,"num_server_side_tools_used":1,"cost_in_usd_ticks":24024500,"server_side_tool_usage_details":{"web_search_calls":0,"x_search_calls":0,"x_posts_fetched":0,"x_users_fetched":0,"code_interpreter_calls":0,"file_search_calls":0,"mcp_calls":1,"document_search_calls":0,"image_generation_calls":0},"context_details":{"input_tokens":1333,"output_tokens":54}},"user":null,"incomplete_details":null,"status":"completed","store":false,"metadata":{"system_fingerprint":"fp_ea6d9c906b"},"background":false,"service_tier":"default","truncation":"disabled","top_logprobs":0,"presence_penalty":0.0,"frequency_penalty":0.0,"prompt_cache_key":null,"max_tool_calls":null,"safety_identifier":null,"error":null,"instructions":null}}
+

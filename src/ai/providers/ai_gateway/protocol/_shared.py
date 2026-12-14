@@ -93,6 +93,7 @@ _OPAQUE_ARG_KEYS: dict[str, frozenset[str]] = {
     "openai.mcp": frozenset({"headers", "allowed_tools"}),
     "openai.file_search": frozenset({"filters"}),
     "openai.tool_search": frozenset({"parameters", "execution"}),
+    "xai.mcp": frozenset({"headers", "allowed_tools"}),
 }
 
 

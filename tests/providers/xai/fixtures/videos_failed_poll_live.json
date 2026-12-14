@@ -1,0 +1,31 @@
+{
+  "request_id": "96024940-63c1-9728-b7f1-7fb51019961a",
+  "response": {
+    "status_code": 200,
+    "headers": {
+      "date": "Thu, 10 Dec 2026 06:34:35 GMT",
+      "content-type": "application/json",
+      "transfer-encoding": "chunked",
+      "connection": "keep-alive",
+      "x-request-id": "96024940-63c1-9728-b7f1-7fb51019961a",
+      "x-zero-data-retention": "false",
+      "x-data-retention": "general",
+      "strict-transport-security": "max-age=31536000",
+      "vary": "origin, access-control-request-method, access-control-request-headers",
+      "access-control-allow-origin": "*",
+      "access-control-expose-headers": "*",
+      "cf-cache-status": "DYNAMIC",
+      "set-cookie": "<REDACTED>",
+      "content-encoding": "gzip",
+      "server": "cloudflare",
+      "cf-ray": "a67a39821eae15f3-SJC"
+    },
+    "body": {
+      "status": "failed",
+      "error": {
+        "code": "invalid_argument",
+        "message": "video url must either be a base64-encoded video (data:) or an https:// URL."
+      }
+    }
+  }
+}
