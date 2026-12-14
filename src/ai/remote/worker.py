@@ -49,6 +49,7 @@ comes back as a builtin exception of the same name if there is one and as a
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import inspect
 import io
 import os
@@ -85,7 +86,12 @@ class _Server:
     def __init__(self, out: IO[bytes]) -> None:
         self._out = out
         self._tasks: dict[int, asyncio.Task[None]] = {}
-        self._iterators: dict[int, Iterator[Any] | AsyncIterator[Any]] = {}
+        self._iterators: dict[
+            int,
+            tuple[
+                Iterator[Any] | AsyncIterator[Any], contextvars.Context | None
+            ],
+        ] = {}
         self._credits: dict[int, _Credits] = {}
         self._advancing: dict[int, asyncio.Task[Any]] = {}
         self._shutting_down = False
@@ -118,8 +124,9 @@ class _Server:
             case "value":
                 self._reply(request_id, "ok", value)
             case "await":
+                awaitable, context = value
                 self._tasks[request_id] = asyncio.create_task(
-                    self._finish(request_id, value)
+                    self._finish(request_id, awaitable), context=context
                 )
             case "stream":
                 it, window = value
@@ -216,8 +223,8 @@ class _Server:
         """Return what to do with ``command``.
 
         That's ``("value", value)`` to reply with, ``("await",
-        awaitable)`` to await and reply with, or ``("stream", (iterator,
-        window))`` to stream.
+        (awaitable, context))`` to await and reply with, or ``("stream",
+        (iterator, window))`` to stream.
         """
         match command:
             case ("init", path):
@@ -226,10 +233,16 @@ class _Server:
             case ("run", func, args):
                 result = func(*args)
                 if inspect.isawaitable(result):
-                    return "await", result
+                    return "await", (result, None)
                 return "value", result
             case ("iter", iter_id, func, args):
-                self._iterators[iter_id] = _as_iterator(func(*args))
+                it = _as_iterator(func(*args))
+                context = (
+                    self._root_context.copy()
+                    if isinstance(it, AsyncIterator)
+                    else None
+                )
+                self._iterators[iter_id] = (it, context)
                 return "value", None
             case ("stream", func, args, window):
                 return "stream", (_as_iterator(func(*args)), window)
@@ -238,16 +251,16 @@ class _Server:
                     credits.add(n)
                 return "value", None
             case ("next", iter_id):
-                it = self._iterators[iter_id]
+                it, context = self._iterators[iter_id]
                 if isinstance(it, AsyncIterator):
-                    return "await", self._anext(iter_id, it)
+                    return "await", (self._anext(iter_id, it), context)
                 return "value", self._next(iter_id, it)
             case ("close", iter_id):
-                closing: Any = self._iterators.pop(iter_id, None)
+                closing, context = self._iterators.pop(iter_id, (None, None))
                 if hasattr(closing, "aclose"):
-                    return "await", self._aclose(iter_id, closing)
-                if hasattr(closing, "close"):
-                    closing.close()
+                    return "await", (self._aclose(iter_id, closing), context)
+                if (close := getattr(closing, "close", None)) is not None:
+                    close()
                 return "value", None
             case ("cancel", target):
                 if task := self._tasks.get(target):
