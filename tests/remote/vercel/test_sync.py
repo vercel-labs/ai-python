@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import contextlib
+import os
 import stat
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, cast
+
+import pytest
 
 from ai.remote import vercel
 
@@ -98,6 +101,21 @@ async def test_sync_paths_skips_symlinks_and_symlinked_dirs(
     )
 
     assert set(box.fs.written) == {"app.py"}
+    data, mode = box.fs.written["app.py"]
+    assert data == b"print('hi')\n"
+    assert mode == stat.S_IMODE((src / "app.py").stat().st_mode)
+
+
+async def test_sync_dir_without_o_nofollow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+    src = _make_tree(tmp_path)
+    box = _FakeBox()
+
+    await vercel.sync_dir(cast("Any", box), src, "workspace")
+
+    assert set(box.fs.written) == {"app.py", "real_dir/inside.txt"}
     data, mode = box.fs.written["app.py"]
     assert data == b"print('hi')\n"
     assert mode == stat.S_IMODE((src / "app.py").stat().st_mode)

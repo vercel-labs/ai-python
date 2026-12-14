@@ -72,7 +72,12 @@ def _read_regular_file(
     try:
         if not stat.S_ISREG(path.lstat().st_mode):
             return None
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        flags = (
+            os.O_RDONLY
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_BINARY", 0)
+        )
+        fd = os.open(path, flags)
     except OSError:
         return None
     try:
