@@ -1,8 +1,8 @@
 """Bring remote agent edits back to the host using `git diff --binary`.
 
 A `RemoteAgent` edits tracked text and binary files and adds new files inside a
-runner. The host pulls the changes as an ASCII `git diff --cached --binary`
-patch and applies it locally with `git apply --binary`.
+runner. The host pulls the changes as a `git diff --cached --binary` patch and
+applies it locally with `git apply --binary`.
 
 Run with:
     uv run examples/sandbox/files_git_patch.py
@@ -36,12 +36,11 @@ async def edit_repo(repo_dir: str) -> str:
     return "edited 2, added 2"
 
 
-def _git_binary_diff(repo_dir: str) -> str:
+def _git_binary_diff(repo_dir: str) -> bytes:
     subprocess.run(["git", "add", "-A"], cwd=repo_dir, check=True)
-    out = subprocess.check_output(
+    return subprocess.check_output(
         ["git", "diff", "--cached", "--binary"], cwd=repo_dir
     )
-    return out.decode("ascii")
 
 
 async def pull_git_changes(
@@ -51,7 +50,7 @@ async def pull_git_changes(
     if patch:
         subprocess.run(
             ["git", "apply", "--binary"],
-            input=patch.encode("ascii"),
+            input=patch,
             cwd=host_repo,
             check=True,
         )
