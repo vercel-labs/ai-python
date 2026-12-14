@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import functools
 import gc
 import subprocess
@@ -23,6 +24,9 @@ if TYPE_CHECKING:
 _produced = [0]
 _closed: list[str] = []
 _gate = asyncio.Event()
+_ctx_var: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "remote_test_ctx", default="unset"
+)
 
 
 def gen(n: int, step: int = 1) -> Generator[int, None, str]:
@@ -123,6 +127,35 @@ def reset() -> None:
     _closed.clear()
 
 
+async def ctx_agen(value: str, keep: bool = False) -> AsyncGenerator[str]:
+    before = _ctx_var.get()
+    token = _ctx_var.set(value)
+    try:
+        yield f"{before}:{_ctx_var.get()}"
+        yield _ctx_var.get()
+    finally:
+        if not keep:
+            _ctx_var.reset(token)
+
+
+def ctx_gen(value: str) -> Generator[str]:
+    before = _ctx_var.get()
+    token = _ctx_var.set(value)
+    try:
+        yield f"{before}:{_ctx_var.get()}"
+        yield _ctx_var.get()
+    finally:
+        _ctx_var.reset(token)
+
+
+def read_ctx() -> str:
+    return _ctx_var.get()
+
+
+async def read_ctx_async() -> str:
+    return _ctx_var.get()
+
+
 # Not a fixture: the runner has to be closed in the task that opened it.
 @contextlib.asynccontextmanager
 async def _open_runner() -> AsyncIterator[remote.Runner]:
@@ -175,6 +208,60 @@ async def test_iterate(free_running: bool) -> None:
             async with w.iterate(boom, free_running=free_running) as it:
                 async for _ in it:
                     pass
+
+
+@pytest.mark.parametrize("free_running", [False, True])
+async def test_iterate_preserves_contextvars(free_running: bool) -> None:
+    async with _open_runner() as w:
+        async with w.iterate(ctx_agen, "a", free_running=free_running) as it:
+            first = await anext(it)
+            second = await anext(it)
+            assert (first, second) == ("unset:a", "a")
+            assert [x async for x in it] == []
+
+        async with w.iterate(
+            ctx_agen, "early", free_running=free_running
+        ) as it:
+            assert await anext(it) == "unset:early"
+
+        async with w.iterate(ctx_gen, "sync", free_running=free_running) as it:
+            first = await anext(it)
+            second = await anext(it)
+            assert (first, second) == ("unset:sync", "sync")
+            assert [x async for x in it] == []
+
+        async with w.iterate(
+            ctx_gen, "sync-early", free_running=free_running
+        ) as it:
+            assert await anext(it) == "unset:sync-early"
+
+
+async def test_stepped_async_generator_context_is_isolated() -> None:
+    async with _open_runner() as w:
+        async with (
+            w.iterate(ctx_agen, "stream-a", free_running=False) as it_a,
+            w.iterate(ctx_agen, "stream-b", free_running=False) as it_b,
+        ):
+            assert await anext(it_a) == "unset:stream-a"
+            assert await anext(it_b) == "unset:stream-b"
+            assert await w.run(read_ctx) == "unset"
+            assert await w.run(read_ctx_async) == "unset"
+            assert await anext(it_a) == "stream-a"
+            assert await anext(it_b) == "stream-b"
+            assert [x async for x in it_a] == []
+            assert [x async for x in it_b] == []
+
+        # A stepped async generator that does not reset its ContextVar
+        # must not leak into a later plain call or a later stream.
+        async with w.iterate(
+            ctx_agen, "leaked", True, free_running=False
+        ) as it:
+            assert [x async for x in it] == ["unset:leaked", "leaked"]
+
+        assert await w.run(read_ctx) == "unset"
+        assert await w.run(read_ctx_async) == "unset"
+        async with w.iterate(ctx_agen, "fresh", free_running=False) as it:
+            assert [x async for x in it] == ["unset:fresh", "fresh"]
 
 
 @pytest.mark.parametrize("free_running", [False, True])
