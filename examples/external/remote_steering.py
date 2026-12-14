@@ -42,10 +42,12 @@ async def main() -> None:
         cwd = work / "cwd"
         codex_home = work / "codex_home"
         cwd.mkdir()
-        codex_home.mkdir()
+        codex_home.mkdir(mode=0o700)
         dst_auth = codex_home / "auth.json"
-        shutil.copy2(auth_src, dst_auth)
-        dst_auth.chmod(0o600)
+        with auth_src.open("rb") as inp:
+            fd = os.open(dst_auth, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as out:
+                shutil.copyfileobj(inp, out)
 
         async with (
             remote.LocalRunner(main_path=__file__) as r,

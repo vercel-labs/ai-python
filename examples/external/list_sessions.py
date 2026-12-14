@@ -97,11 +97,13 @@ async def main() -> None:
         root = pathlib.Path(td)
         codex_home = root / "codex_home"
         work_dir = root / "work"
-        codex_home.mkdir()
+        codex_home.mkdir(mode=0o700)
         work_dir.mkdir()
         dst_auth = codex_home / "auth.json"
-        shutil.copy2(auth_src, dst_auth)
-        dst_auth.chmod(0o600)
+        with auth_src.open("rb") as inp:
+            fd = os.open(dst_auth, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as out:
+                shutil.copyfileobj(inp, out)
 
         env = {"CODEX_HOME": str(codex_home)}
         harness = external.Codex(

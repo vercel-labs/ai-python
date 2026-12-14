@@ -66,15 +66,19 @@ def _write_secret_file(filename: str, value: str) -> str:
 def _prepare_place(root: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
     cwd, store = root / "cwd", root / "store"
     cwd.mkdir(parents=True, exist_ok=True)
-    store.mkdir(parents=True, exist_ok=True)
+    store.mkdir(mode=0o700, parents=True, exist_ok=True)
+    store.chmod(0o700)
     src = (
         pathlib.Path(os.environ.get("CODEX_HOME", "~/.codex")).expanduser()
         / "auth.json"
     )
     if src.is_file():
         dst = store / "auth.json"
-        shutil.copyfile(src, dst)
-        dst.chmod(0o600)
+        dst.unlink(missing_ok=True)
+        with src.open("rb") as inp:
+            fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as out:
+                shutil.copyfileobj(inp, out)
     return cwd, store
 
 
@@ -292,7 +296,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     if args.work_dir is not None:
-        args.work_dir.mkdir(parents=True, exist_ok=True)
+        args.work_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         asyncio.run(
             run_handoff(
                 use_sandbox=args.sandbox,
