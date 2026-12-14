@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 # Worker-side state, read back with ``w.run``.
 _produced = [0]
 _closed: list[str] = []
+_gate = asyncio.Event()
 
 
 def gen(n: int, step: int = 1) -> Generator[int, None, str]:
@@ -96,6 +97,17 @@ def big(n: int) -> str:
 def big_items(n: int, size: int) -> Generator[str]:
     for _ in range(n):
         yield "x" * size
+
+
+async def gated_big(size: int) -> AsyncGenerator[str]:
+    _gate.clear()
+    yield ""
+    await _gate.wait()
+    yield "x" * size
+
+
+def open_gate() -> None:
+    _gate.set()
 
 
 def produced() -> int:
@@ -378,14 +390,15 @@ async def test_stream_buffered_error_counts_against_budget() -> None:
 
 async def test_stream_done_succeeds_when_other_streams_fill_budget() -> None:
     async with remote.LocalRunner(
-        main_path=__file__, max_buffered_bytes=210
+        main_path=__file__, max_buffered_bytes=50
     ) as w:
         async with w.iterate(
-            big_items, 10, 0, free_running=True, window=10
+            gated_big, 200, free_running=True, window=2
         ) as it0:
             assert await anext(it0) == ""
+            await w.run(open_gate)
             with anyio.fail_after(5):
-                while w._buffered_bytes < 189:
+                while w._buffered_bytes < 50:
                     await anyio.sleep(0.01)
             async with w.iterate(gen, 0, free_running=True, window=4) as it1:
                 assert [x async for x in it1] == []
