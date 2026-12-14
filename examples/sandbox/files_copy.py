@@ -35,7 +35,9 @@ def _pack_git_tree(src: Path) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:") as tf:
         for rel in (p for p in os.fsdecode(out).split("\0") if p):
-            tf.add(src / rel, arcname=rel)
+            path = src / rel
+            if os.path.lexists(path):
+                tf.add(path, arcname=rel)
     return buf.getvalue()
 
 
