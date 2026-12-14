@@ -160,7 +160,7 @@ class Runner:
                         and len(value) == 2
                         and value[0] == "done"
                     )
-                    item_size = 0 if is_terminal else size
+                    item_size = 0 if is_terminal and status == "ok" else size
                     if (
                         item_size
                         and self._buffered_bytes > 0

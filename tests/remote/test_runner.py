@@ -359,6 +359,39 @@ async def test_single_item_larger_than_buffered_bytes_budget_passes() -> None:
         assert w._buffered_bytes == 0
 
 
+async def test_stream_buffered_error_counts_against_budget() -> None:
+    flood = [
+        _protocol.encode_reply(0, "ok", ["yield", "x" * 20]),
+        _protocol.encode_reply(0, "ok", ["yield", "x" * 20]),
+        _protocol.encode_reply(
+            0, "err", _protocol.format_error(ValueError("e" * 200))
+        ),
+    ]
+    async with _ScriptedRunner(flood, max_buffered_bytes=100) as w:
+        async with w.iterate(gen, 0, free_running=True, window=16) as it:
+            with pytest.raises(RuntimeError, match="buffered"):
+                async for _ in it:
+                    await anyio.sleep(0.05)
+        assert w._buffered_bytes == 0
+        assert not w._streams
+
+
+async def test_stream_done_succeeds_when_other_streams_fill_budget() -> None:
+    async with remote.LocalRunner(
+        main_path=__file__, max_buffered_bytes=210
+    ) as w:
+        async with w.iterate(
+            big_items, 10, 0, free_running=True, window=10
+        ) as it0:
+            assert await anext(it0) == ""
+            with anyio.fail_after(5):
+                while w._buffered_bytes < 189:
+                    await anyio.sleep(0.01)
+            async with w.iterate(gen, 0, free_running=True, window=4) as it1:
+                assert [x async for x in it1] == []
+        assert w._buffered_bytes == 0
+
+
 class _MinimalRunner(remote.Runner):
     """Subclass implementing only ``connect()``."""
 
