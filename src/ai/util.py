@@ -29,10 +29,8 @@ __all__ = [
     "OrderedSet",
     "TaskGroup",
     "decouple",
-    "get_loop_closing_checker",
     "maybe_aclosing",
     "merge",
-    "run_right_now",
 ]
 
 
