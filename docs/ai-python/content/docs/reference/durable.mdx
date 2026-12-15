@@ -1,13 +1,13 @@
 ---
-title: "Durable agents"
-description: Agent loop primitives for durable execution.
+title: "ai.durable"
+description: Reference for durable agent execution APIs.
 type: reference
-summary: "Use durable agent and streamer primitives with a caller-supplied execution environment."
+summary: Reference for ai.durable.
 ---
 
-`ai.durable.DurableAgent` and `ai.durable.Streamer` are stable. Import them
-from `ai.durable`. These primitives do not persist state by themselves. The
-caller supplies a streamer and a durable execution environment. See the
+`ai.durable` provides an `Agent` subclass for running model calls through a
+caller-supplied streamer in a durable execution environment. It does not
+persist state or checkpoint runs itself. See the
 [durable execution guide](/docs/basics/durable-execution).
 
 ## Streamer
@@ -20,10 +20,9 @@ def __call__(
 ]: ...
 ```
 
-A `Streamer` accepts the live `Context` by keyword and returns an async
-context manager whose value is an async generator of agent events. The loop
-uses `StreamStart`, `ToolEnd`, and `StreamEnd` to determine scheduling and
-history updates. The streamer must supply a coherent event sequence.
+Protocol for the per-turn event stream passed to `DurableAgent`. The loop uses
+`StreamStart`, `ToolEnd`, and `StreamEnd` events from this stream to schedule
+tools and update `context`.
 
 ## DurableAgent
 
@@ -43,40 +42,42 @@ async def loop(
 ) -> AsyncGenerator[ai.events.AgentEvent]: ...
 ```
 
-`DurableAgent` inherits `Agent.run`, tool registration, and replay processing.
-`eager_tools` is stored as a `frozenset` of names. `LOOP_BUFFER = 0` keeps loop
-advancement in lockstep with the consumer. It does not itself persist events or
-prevent a side effect from being repeated after a process failure.
+`Agent` subclass with `LOOP_BUFFER = 0` that delegates each turn's model call
+to `streamer` and drains tool results after the stream ends.
 
-For each turn, the loop opens the supplied streamer and a `ToolRunner`. It
-yields each stream event before acting on it. On `ToolEnd`, it schedules the
-call if a `StreamStart` has been seen in this turn or the tool name is in
-`eager_tools`. On `StreamEnd`, it resolves the final message's tool calls,
-passes them to `discard_all(except_=...)`, and adds the message to the context.
-The runner keeps tasks with those IDs and cancels and discards other tasks.
-After the stream ends, the loop yields runner events, adds the combined tool
-message, and checks `Context.keep_running()` again. Unlike the default agent
-loop, runner results are drained after the streamer ends, not merged with the
-streamer events.
+- `eager_tools`: Tool names allowed to start on `ToolEnd` before `StreamStart`
+  arrives. Calls missing from the final `StreamEnd` message are cancelled and
+  discarded, though earlier side effects remain.
 
-Eager calls can begin before the final message identifies which calls survive.
-Discard cannot reverse side effects. A consumer must not assume that a discarded
-call never executed. The loop does not schedule calls at `StreamEnd`; scheduling
-requires `ToolEnd` events.
+Raises `KeyError` when `ToolEnd` or `StreamEnd` references a tool name not
+registered in `tools`.
 
-## Failures and exceptions
+```python
+import contextlib
+from collections.abc import AsyncGenerator, AsyncIterator
+import ai
 
-| Exception | Trigger condition | SDK handling | State after failure |
-| --- | --- | --- | --- |
-| `KeyError` | A scheduled `ToolEnd` or final `StreamEnd` names an unregistered executable tool | Propagates | Earlier eager calls may have run or may be cancelled during cleanup |
-| Streamer or task exception | Streamer or scheduled custom work fails | Propagates through the context managers | Earlier events and side effects are not undone |
-| Tool execution exception | Bound tool fails | Converted to an error result by the agent | Tool side effects already performed remain |
 
-## Limits and non-guarantees
+@contextlib.asynccontextmanager
+async def durable_streamer(
+    *, context: ai.Context
+) -> AsyncIterator[AsyncGenerator[ai.events.AgentEvent]]:
+    async def events() -> AsyncGenerator[ai.events.AgentEvent]:
+        message = await run_llm_step(context)
+        async with ai.Stream.replay_message(message) as replay:
+            async for event in replay:
+                yield event
 
-- `DurableAgent` supplies scheduling, not checkpointing, exactly-once effects,
-  recovery storage, or a default turn limit.
-- Tool results are drained only after the streamer ends. A streamer that never
-  ends prevents the loop from reaching that drain.
-- The streamer owns event production and the external durable integration.
-  Persist messages and any external workflow state separately.
+    yield events()
+
+
+agent = ai.durable.DurableAgent(
+    tools=[lookup_order],
+    streamer=durable_streamer,
+    eager_tools={"lookup_order"},
+)
+
+async with agent.run(model, messages) as stream:
+    async for event in stream:
+        ...
+```
