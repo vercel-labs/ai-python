@@ -2,31 +2,30 @@
 title: "tools"
 description: Reference for OpenAI provider-executed tools.
 type: reference
-summary: Signatures and option schemas for OpenAI provider tools.
+summary: Reference for OpenAI provider tool helpers.
 ---
 
-Import path: `ai.providers.openai.tools`. Stability: stable. Each factory returns a `Tool` with `kind="provider"`; no local Python handler executes the tool. The protocol and upstream service must support the tool.
+OpenAI tool helpers create provider-executed `ai.Tool` declarations.
 
-Only `OpenAIResponsesProtocol` accepts these provider tools. Chat Completions raises `NotImplementedError`. See the [OpenAI provider reference](/docs/reference/ai.providers/openai).
+These tools require `OpenAIResponsesProtocol` or AI Gateway. `OpenAIChatCompletionsProtocol` raises `NotImplementedError`.
 
-## Failures and exceptions
+```python
+import ai
+from ai.providers.openai import tools
 
-| Exception | Trigger condition | SDK handling | State after failure |
-| --- | --- | --- | --- |
-| `NotImplementedError` | A provider tool is sent through Chat Completions | Raised by the protocol | No request is sent. |
-| `ValidationError` | An option model has invalid fields | Pydantic raises | No option model is returned. |
+async with ai.stream(
+    ai.get_model("openai:gpt-5"),
+    [ai.user_message("Find the latest Python release.")],
+    tools=[tools.web_search()],
+) as stream:
+    async for event in stream:
+        if isinstance(event, ai.events.BuiltinToolResult):
+            print(event.result.result)
+```
 
-## Limits and non-guarantees
+## Tools
 
-- Factory construction does not check upstream model support or execute a request.
-- `None` options are omitted from tool arguments. Option models are frozen and accept field names and camel-case aliases.
-- Responses maps `file_search` ranking to `ranking_options`; absent `code_interpreter` container defaults to `{"type": "auto"}` on the wire.
-
-Each factory uses the ID `openai.<factory name>` and the matching tool name.
-
-## Factories
-
-### `web_search`
+### web_search
 
 ```python signature=ai.providers.openai.tools.web_search
 def web_search(
@@ -39,7 +38,19 @@ def web_search(
     ...
 ```
 
-### `web_search_preview`
+`web_search` creates an OpenAI web search tool with ID `openai.web_search`.
+
+```python test
+from ai.providers.openai import tools
+
+search = tools.web_search(
+    filters=tools.WebSearchFilters(allowed_domains=["example.com"]),
+    search_context_size="medium",
+    user_location=tools.WebSearchUserLocation(city="San Francisco", country="US"),
+)
+```
+
+### web_search_preview
 
 ```python signature=ai.providers.openai.tools.web_search_preview
 def web_search_preview(
@@ -50,7 +61,9 @@ def web_search_preview(
     ...
 ```
 
-### `file_search`
+`web_search_preview` creates an OpenAI preview web search tool with ID `openai.web_search_preview`.
+
+### file_search
 
 ```python signature=ai.providers.openai.tools.file_search
 def file_search(
@@ -63,7 +76,19 @@ def file_search(
     ...
 ```
 
-### `code_interpreter`
+`file_search` creates an OpenAI vector store file search tool with ID `openai.file_search`.
+
+```python test
+from ai.providers.openai import tools
+
+files = tools.file_search(
+    vector_store_ids=["your_vector_store_id_here"],
+    max_num_results=5,
+    ranking=tools.FileSearchRanking(score_threshold=0.5),
+)
+```
+
+### code_interpreter
 
 ```python signature=ai.providers.openai.tools.code_interpreter
 def code_interpreter(
@@ -73,7 +98,17 @@ def code_interpreter(
     ...
 ```
 
-### `image_generation`
+`code_interpreter` creates an OpenAI code interpreter tool with ID `openai.code_interpreter`. When `container` is omitted, `OpenAIResponsesProtocol` sends `{"type": "auto"}`.
+
+```python test
+from ai.providers.openai import tools
+
+interpreter = tools.code_interpreter(
+    container=tools.CodeInterpreterContainer(file_ids=["your_file_id_here"]),
+)
+```
+
+### image_generation
 
 ```python signature=ai.providers.openai.tools.image_generation
 def image_generation(
@@ -91,28 +126,36 @@ def image_generation(
     ...
 ```
 
-### `local_shell`
+`image_generation` creates an OpenAI image generation tool with ID `openai.image_generation`.
+
+### local_shell
 
 ```python signature=ai.providers.openai.tools.local_shell
 def local_shell() -> types.tools.Tool:
     ...
 ```
 
-### `shell`
+`local_shell` creates an OpenAI local shell tool with ID `openai.local_shell`.
+
+### shell
 
 ```python signature=ai.providers.openai.tools.shell
 def shell(*, environment: str | None = None) -> types.tools.Tool:
     ...
 ```
 
-### `apply_patch`
+`shell` creates an OpenAI shell tool with ID `openai.shell`.
+
+### apply_patch
 
 ```python signature=ai.providers.openai.tools.apply_patch
 def apply_patch() -> types.tools.Tool:
     ...
 ```
 
-### `mcp`
+`apply_patch` creates an OpenAI patch application tool with ID `openai.apply_patch`.
+
+### mcp
 
 ```python signature=ai.providers.openai.tools.mcp
 def mcp(
@@ -128,7 +171,19 @@ def mcp(
     ...
 ```
 
-### `tool_search`
+`mcp` creates an OpenAI remote MCP tool with ID `openai.mcp`.
+
+```python test
+from ai.providers.openai import tools
+
+remote_mcp = tools.mcp(
+    server_label="docs",
+    server_url="https://mcp.example.com",
+    authorization="your_mcp_token_here",
+)
+```
+
+### tool_search
 
 ```python signature=ai.providers.openai.tools.tool_search
 def tool_search(
@@ -140,9 +195,13 @@ def tool_search(
     ...
 ```
 
+`tool_search` creates an OpenAI tool search tool with ID `openai.tool_search`.
+
 ## Option models
 
-### `WebSearchUserLocation`
+Option models are frozen Pydantic models that accept both snake_case field names and camelCase aliases.
+
+### WebSearchUserLocation
 
 ```python schema=ai.providers.openai.tools.WebSearchUserLocation
 class WebSearchUserLocation:
@@ -153,14 +212,18 @@ class WebSearchUserLocation:
     timezone: str | None = None
 ```
 
-### `WebSearchFilters`
+`WebSearchUserLocation` sets an approximate user location hint for `web_search` and `web_search_preview`.
+
+### WebSearchFilters
 
 ```python schema=ai.providers.openai.tools.WebSearchFilters
 class WebSearchFilters:
     allowed_domains: list[str] | None = None
 ```
 
-### `FileSearchRanking`
+`WebSearchFilters` restricts `web_search` to allowed domains.
+
+### FileSearchRanking
 
 ```python schema=ai.providers.openai.tools.FileSearchRanking
 class FileSearchRanking:
@@ -168,7 +231,9 @@ class FileSearchRanking:
     score_threshold: float | None = None
 ```
 
-### `CodeInterpreterContainer`
+`FileSearchRanking` sets the ranker and score threshold for `file_search`.
+
+### CodeInterpreterContainer
 
 ```python schema=ai.providers.openai.tools.CodeInterpreterContainer
 class CodeInterpreterContainer:
@@ -176,24 +241,4 @@ class CodeInterpreterContainer:
     file_ids: list[str] | None = None
 ```
 
-## Example
-
-```python test
-from ai.providers.openai import tools
-
-search = tools.web_search(filters=tools.WebSearchFilters(allowed_domains=["example.com"]))
-files = tools.file_search(vector_store_ids=["vs_example"], max_num_results=3)
-assert search.kind == "provider"
-assert files.tool_config.args["vector_store_ids"] == ["vs_example"]
-```
-
-```python
-# Illustrative (requires credentials)
-import ai
-from ai.providers.openai import tools
-
-model = ai.get_model("openai:gpt-5")
-async with ai.stream(model, [ai.user_message("Search for example.com")], tools=[tools.web_search()]) as stream:
-    async for event in stream:
-        print(event)
-```
+`CodeInterpreterContainer` configures an automatic container and attached files for `code_interpreter`.
