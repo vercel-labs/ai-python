@@ -2,12 +2,12 @@
 title: "ai.providers.typesafe"
 description: Reference for the TypeSafe provider and System One protocol.
 type: reference
-summary: TypeSafe configuration, System One decisions, image conversion, and failures.
+summary: Reference for TypeSafeProvider and TypeSafeSystemOneProtocol.
 ---
 
-Import path: `ai.providers.typesafe`. Stability: stable. Install `ai[typesafe]`; the upstream SDK loads lazily.
+`ai.providers.typesafe` provides the TypeSafe System One decision provider. Install the optional `ai[typesafe]` extra before making requests.
 
-## `TypeSafeProvider`
+## TypeSafeProvider
 
 ```python schema=ai.providers.typesafe.TypeSafeProvider
 class TypeSafeProvider:
@@ -29,80 +29,16 @@ def __init__(
     *,
     client: TypeSafeRuntimeClient | None = None,
     **data: Any,
-) -> None:
-    ...
+) -> None: ...
 ```
 
-The constructor accepts keyword-only `client`: a `typesafe_sdk.AsyncTypeSafeClient`, an `httpx2.AsyncClient`, or `None`. Default configuration uses `TYPESAFE_API_KEY`, `TYPESAFE_BASE_URL`, and `https://api.typesafe.ai`.
+Pass `client` as a `typesafe_sdk.AsyncTypeSafeClient`, an `httpx2.AsyncClient`, or `None`. `aclose()` closes a provider-created client only when you did not supply an SDK client or HTTP client. `list_models()` returns sorted model names and aliases. `probe(model)` checks membership in that list, so a pinned version accepted by the API can fail `probe`.
 
-A supplied SDK client counts as configured. Without a supplied SDK client, creating the lazy client requires an API key.
-
-See [base configuration rules](/docs/reference/ai.providers#configuration-schemas) for credential, environment, and URL resolution.
-
-`aclose()` closes a provider-created client only when the provider also owns the HTTP client. A supplied SDK client or HTTP client remains caller-owned. Close caller-owned clients yourself.
-
-`list_models()` returns sorted model names and aliases. `probe(model)` checks configuration and membership in that list. A pinned version can work at the API but fail `probe` because the listing may contain aliases only.
-
-## `TypeSafeSystemOneProtocol`
-
-Import path: `ai.providers.typesafe.TypeSafeSystemOneProtocol`. Stability: stable.
-
-```python schema=ai.providers.typesafe.TypeSafeSystemOneProtocol
-class TypeSafeSystemOneProtocol:
-    protocol_class_id: Literal["typesafe-system-one"] = "typesafe-system-one"
-```
-
-The default protocol supports these operations:
-
-| Operation | TypeSafe System One |
-| --- | --- |
-| `decide` | Implemented |
-| `stream` | Unsupported |
-| Direct protocol `generate` and other inherited operations | Unsupported |
-
-Unsupported protocol methods raise `NotImplementedError`. See [decisions](/docs/reference/ops).
-
-### Decision inputs and outputs
-
-- The protocol recursively converts `FilePart` values in dictionaries and lists into images. Only `image/*` is accepted.
-- Downloadable URLs are fetched; other strings are decoded as base64 or data URLs. Repeated references to the same `FilePart` object use one image per request.
-- When images are present, the request sets `TypeSafe-Danger-Zone-Images: true`.
-- `provider_options[provider]` must be a mapping and becomes extra top-level request body fields.
-
-Predicate questions use `noul` on the wire. Responses map `noul` to `predicate` and `probability`. Score legends move to `provider_metadata[provider]["legends"]`; metadata also includes the returned `model`. Usage includes raw SDK usage, with missing input or output token counts set to zero.
-
-## Failures and exceptions
-
-| Exception | Trigger condition | SDK handling | State after failure |
-| --- | --- | --- | --- |
-| `InstallationError` | Optional upstream SDK is missing | SDK reports the install extra | No SDK client or request is created. |
-| `ProviderNotConfiguredError` | `probe` lacks required configuration, or lazy client access lacks an API key and a supplied SDK client | Raised by provider | No probe request is sent; failed lazy access creates no client. |
-| Provider errors | Upstream SDK timeout, connection, validation, or HTTP error | Mapped to SDK provider errors | Operation fails; remote side effects are not rolled back. |
-| `ValueError`, `TypeError`, `NotImplementedError` | Local conversion or unsupported operation | Propagated without SDK error mapping | Operation fails; a request may not have been sent. |
-| `ProviderModelNotFoundError` | Model ID is not in the listing during `probe` | Raised by provider | Probe fails even if the API accepts that ID. |
-
-See [errors](/docs/reference/errors) for the error hierarchy. HTTP 404 maps to model-not-found when a model ID is available.
-
-## Limits and non-guarantees
-
-- Upstream model support and image processing are not guaranteed by local validation.
-- URL images cause a download before the API request. Treat remote URLs as untrusted input.
-- The TypeSafe error HTTP context includes status but not the underlying request or response.
-
-## Example
-
-```python test
-from ai.providers.typesafe import TypeSafeProvider
-
-provider = TypeSafeProvider()
-assert provider.default_base_url == "https://api.typesafe.ai"
-assert provider.default_protocol().protocol_class_id == "typesafe-system-one"
-```
-
-Set `TYPESAFE_API_KEY` before running a decision request.
+- Raises `InstallationError` if `typesafe_sdk` is not installed.
+- Raises `ProviderNotConfiguredError` when creating the lazy client or calling `probe` without an API key or supplied SDK client.
+- Raises `ProviderModelNotFoundError` when `probe` does not find `model.id` in `list_models()`, or on HTTP 404 with a model ID.
 
 ```python
-# Illustrative (requires credentials)
 import asyncio
 
 import ai
@@ -139,3 +75,14 @@ async def main() -> None:
 
 asyncio.run(main())
 ```
+
+## TypeSafeSystemOneProtocol
+
+```python schema=ai.providers.typesafe.TypeSafeSystemOneProtocol
+class TypeSafeSystemOneProtocol:
+    protocol_class_id: Literal["typesafe-system-one"] = "typesafe-system-one"
+```
+
+This protocol supports only `decide`, and all other operations raise `NotImplementedError`. It converts `image/*` `FilePart` values in dictionaries and lists into images and downloads remote image URLs before sending the request. The download accepts only public `http(s)` URLs and raises `DownloadError` on failure. A non-image media type raises `ValueError`.
+
+Pass extra top-level request body fields as a mapping in `provider_options[provider]`, or it raises `TypeError`. Response `provider_metadata[provider]` contains `model` and any score `legends`.

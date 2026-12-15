@@ -87,6 +87,12 @@ Ignored fields are `tags`, `routing`, and `cache.mode`. Unsupported fields raise
 
 ### `XAIParams`
 
+```python schema=ai.providers.xai.XAIParams
+class XAIParams:
+    store: bool | None = None
+    max_turns: int | None = None
+```
+
 ```python
 import ai
 from ai.providers import xai
@@ -353,3 +359,31 @@ plain-text HTTP 422 responses from `/tts` and `/videos/*`.
 
 `ai.providers.xai` exports `XAIProvider`, `XAIResponsesProtocol`, `XAIParams`,
 and `tools`.
+
+```python schema=ai.providers.xai.XAIProvider
+class XAIProvider:
+    provider_class_id: Literal["xai"] = "xai"
+    name: str = "xai"
+    default_base_url: str = "https://api.x.ai/v1"
+    protocol_override: ProviderProtocol[Any] | None = None
+    api_key_value: str | None = None
+    api_key_env: str | None = "XAI_API_KEY"
+    base_url_env: str | None = "XAI_BASE_URL"
+    config_envs: tuple[str, ...] = ()
+    headers: Mapping[str, str] = Field(default_factory=dict)
+    env: Mapping[str, str] = Field(default_factory=dict)
+```
+
+```python signature=ai.providers.xai.XAIProvider.__init__
+def __init__(
+    self,
+    *,
+    client: httpx.AsyncClient | None = None,
+    **data: Any,
+) -> None: ...
+```
+
+```python schema=ai.providers.xai.XAIResponsesProtocol
+class XAIResponsesProtocol:
+    protocol_class_id: Literal["xai-responses"] = "xai-responses"
+```

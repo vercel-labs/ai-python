@@ -132,8 +132,7 @@ except ai.ProviderError as exc:
 
 ## Provider-specific params
 
-Pass request-scoped AI Gateway options with `params`. The `providerOptions` envelope
-below is specific to AI Gateway. Select a Gateway model before using the envelope:
+Pass request-scoped provider options with `params`:
 
 ```python
 model = ai.get_model("anthropic/claude-sonnet-4")
@@ -152,11 +151,10 @@ async with ai.stream(model, messages, params=params) as stream:
             print(event.chunk, end="", flush=True)
 ```
 
-Direct OpenAI and Anthropic providers do not unpack the Gateway `providerOptions`
-envelope. Direct providers forward `extra_body` as native request body fields.
-Use the selected upstream API's field names, or typed parameters such as
-[`OpenAIParams(store=False)`](/docs/reference/ai.providers/openai).
-See the [Gateway reference](/docs/reference/ai.providers/ai-gateway) for merge order.
+Provider options pass through to the selected provider. The
+`providerOptions` envelope above is specific to AI Gateway. Direct providers
+forward `extra_body` as top-level request fields. Check the provider
+documentation for supported fields.
 
 ## Add a provider
 
