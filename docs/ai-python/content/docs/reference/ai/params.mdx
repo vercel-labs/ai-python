@@ -5,19 +5,27 @@ type: reference
 summary: "Look up inference request parameters, defaults, and sentinel values."
 ---
 
-The types and values on this page are stable and exported from `ai` and `ai.models`. Import with `from ai import InferenceRequestParams`. All listed parameter dataclasses are frozen. All constructors are keyword-only except `TokenThreshold` and the custom `ToolSelection` constructor. Frozen dataclasses do not make nested mappings immutable. An annotation is not runtime validation.
+Model params are top-level `ai` types.
+
+Use `InferenceRequestParams` with `stream` and `Agent.run`.
+
+```python
+params = ai.InferenceRequestParams().with_temperature(0)
+async with ai.stream(model, messages, params=params) as stream:
+    ...
+```
+
+All parameter dataclasses are frozen and keyword-only except `TokenThreshold` and `ToolSelection`.
 
 ## Sentinel values
 
-- `DEFAULT: ModelProviderDefault` requests the model or provider default.
-- `UNSET: Unset` requests omission of a value. `extra_headers` accepts `Unset` values.
-- `RANDOM: RandomSeed` requests provider-random seed selection in `SeedSamplerParams.seed`.
-- `GLOBAL: GlobalRoutingTarget` requests globally scoped routing. `GlobalRoutingTarget` is available from `ai.models.core.params`, not re-exported by `ai`.
-- `None` is distinct from these sentinels. Its meaning depends on the field and the provider. For example, `ReasoningParams.effort=None` requests disabled reasoning; `OutputParams.reasoning_summary=None` requests no reasoning summary, not disabled reasoning.
+- `DEFAULT` (`ModelProviderDefault`): Use the model or provider default.
+- `UNSET` (`Unset`): Omit a value, such as removing a header in `extra_headers`.
+- `RANDOM` (`RandomSeed`): Request provider-random seed selection in `SeedSamplerParams.seed`.
+- `GLOBAL`: Request globally scoped routing.
+- `None` is distinct from these sentinels.
 
 ## InferenceRequestParams
-
-`sampling` is `DEFAULT` or a dictionary keyed by sampler parameter class, with sampler instances as values. `provider_params` is a dictionary keyed by each provider parameter value's class. The aliases `SamplerParams`, `SamplerParamsMap`, and `ProviderParamsMap` are defined in `ai.models.core.params` but not re-exported by `ai`.
 
 ```python schema=ai.InferenceRequestParams
 class InferenceRequestParams:
@@ -40,11 +48,12 @@ class InferenceRequestParams:
     extra_body: Mapping[str, Any] | None = None
 ```
 
-`safety_identifier` is a stable identifier for safety monitoring. `metadata` and `tags` are user-supplied request labels. Provider limits and support differ. `extra_headers`, `extra_query`, and `extra_body` carry provider-specific request additions. `output`, `cache`, `routing`, and `context_management` select the corresponding options below.
+- `sampling`: `DEFAULT` or a dict mapping sampler parameter classes to their instances.
+- `provider_params`: Dict mapping provider-specific parameter classes to their instances.
+- `safety_identifier`: Stable identifier for safety monitoring.
+- `extra_headers`, `extra_query`, `extra_body`: Provider-specific request additions.
 
 ### Copy helpers
-
-All helpers return a new dataclass instance. `with_temperature` preserves the other sampler entries and replaces the temperature entry. `with_reasoning_effort` replaces `reasoning`. `with_provider_params` merges values by exact `type(value)` and replaces entries with the same type.
 
 ```python signature=ai.InferenceRequestParams.with_temperature
 def with_temperature(
@@ -60,6 +69,20 @@ def with_reasoning_effort(
 
 ```python signature=ai.InferenceRequestParams.with_provider_params
 def with_provider_params(self, *provider_params: object) -> Self: ...
+```
+
+Each helper returns a new `InferenceRequestParams`. `with_temperature` preserves other `sampling` entries, `with_reasoning_effort` replaces `reasoning`, and `with_provider_params` merges entries by exact `type(value)`.
+
+```python test
+import ai
+
+params = (
+    ai.InferenceRequestParams()
+    .with_temperature(0.2)
+    .with_reasoning_effort(None)
+)
+print(params.sampling[ai.TemperatureSamplerParams].temperature)  # 0.2
+print(params.reasoning.effort)  # None
 ```
 
 ## TemperatureSamplerParams
@@ -115,7 +138,7 @@ class ToolSelection:
     mode: ai.ToolChoiceMode
 ```
 
-The constructor is `ToolSelection(tools: Iterable[ToolRef] | Iterable[str], *, mode: ToolChoiceMode)`. It converts tool names to `ToolRef` and stores a `frozenset`. `mode` is required.
+Construct with `ToolSelection(tools, *, mode=...)`, passing tool names or `ToolRef` values. Tool names are converted to `ToolRef` and stored as a `frozenset`.
 
 ## ToolCallingParams
 
@@ -126,7 +149,15 @@ class ToolCallingParams:
     tool_choice: ai.ToolChoiceMode | ai.ToolRef | ai.ToolSelection
 ```
 
-`tool_choice` is required. `AUTO` lets the model choose, `REQUIRED` requires some tool, and `NONE` prohibits tool calls. `ToolRef(name)` selects a named tool; `ToolSelection` applies its mode to a subset. `max_tool_calls` limits calls and `parallel_tool_calls` controls parallel calls where the provider supports those options.
+`tool_choice` sets the policy:
+
+- `ToolChoiceMode.AUTO`: Let the model choose whether to call tools.
+- `ToolChoiceMode.REQUIRED`: Require at least one tool call.
+- `ToolChoiceMode.NONE`: Prohibit tool calls.
+- `ToolRef(name)`: Require the named tool.
+- `ToolSelection`: Apply a mode to a subset of tools.
+
+`parallel_tool_calls` is request data to the model and does not control local `ToolRunner` scheduling.
 
 ## ReasoningParams
 
@@ -135,7 +166,7 @@ class ReasoningParams:
     effort: str | ai.ModelProviderDefault | None = ai.DEFAULT
 ```
 
-`effort` is provider-specific; `None` requests disabled reasoning.
+`effort` is provider-specific. `None` disables reasoning.
 
 ## ProviderServiceParams
 
@@ -144,7 +175,7 @@ class ProviderServiceParams:
     service_tier: str | ai.ModelProviderDefault = ai.DEFAULT
 ```
 
-`service_tier` is provider-specific.
+Provider service tier options.
 
 ## TokenThreshold
 
@@ -153,7 +184,7 @@ class TokenThreshold:
     value: int
 ```
 
-`value` is a token count threshold.
+Token count used as a trigger threshold.
 
 ## ContextManagementParams
 
@@ -162,7 +193,7 @@ class ContextManagementParams:
     compaction: ai.TokenThreshold | None = None
 ```
 
-`compaction` sets a server-side compaction threshold.
+Server-side context management options.
 
 ## OutputParams
 
@@ -174,7 +205,7 @@ class OutputParams:
     reasoning_summary: str | ai.ModelProviderDefault | None = ai.DEFAULT
 ```
 
-`max_tokens` limits generated tokens. `include`, `text_verbosity`, and `reasoning_summary` select provider-specific output. A `None` reasoning summary omits the summary, not reasoning.
+`reasoning_summary=None` omits the summary without disabling reasoning.
 
 ## CacheParams
 
@@ -185,7 +216,7 @@ class CacheParams:
     key: str | None = None
 ```
 
-`mode`, `retention`, and `key` configure provider prompt caching. Support is provider-specific.
+Prompt cache options.
 
 ## RoutingTargetChain
 
@@ -195,7 +226,7 @@ class RoutingTargetChain:
     provider: ai.RoutingTarget
 ```
 
-`gateway` and `provider` are required separate routing targets.
+Separate Gateway and provider routing targets.
 
 ## RoutingParams
 
@@ -208,38 +239,11 @@ class RoutingParams:
     fallback_models: tuple[str, ...] | None = None
 ```
 
-`routing_target` selects a geography, region, global target, or separate gateway and provider targets. `provider_allowlist`, `provider_order`, and `provider_ranking` control provider selection. `fallback_models` lists fallback model IDs.
+Inference request routing options.
 
-## Other public types
+## Enums and type aliases
 
-- `ToolChoiceMode` is a string enum: `AUTO="auto"`, `NONE="none"`, `REQUIRED="required"`.
-- `ToolRef` subclasses `str` and names a tool.
-- `GeoRegion` and `CloudRegion` subclass `str`. `RoutingTarget` is the union `GlobalRoutingTarget | GeoRegion | CloudRegion`. `RoutingTargetParam` additionally includes `RoutingTargetChain` and is defined in `ai.models.core.params`.
-- `ProviderRankingStrategy` is a string enum: `COST="cost"`, `TTFT="ttft"`, `TPS="tps"`, `PRICE="price"`, `LATENCY="latency"`, and `THROUGHPUT="throughput"`.
-
-## Failures
-
-| Exception | Trigger condition | SDK handling | State after failure |
-| --- | --- | --- | --- |
-| `TypeError` | Missing required constructor arguments or invalid helper operations on malformed values | Propagated | No new object returned |
-| `dataclasses.FrozenInstanceError` | Direct assignment to a frozen parameter field | Raised | Field unchanged |
-| Provider-specific exception | Provider rejects or cannot translate a parameter | Propagated by the provider call | Remote request or partial side effects may exist |
-
-## Limits and non-guarantees
-
-- Parameter dataclasses do not validate numeric ranges, provider support, metadata size, or wire behavior. Providers may omit, transform, or reject options.
-- `parallel_tool_calls` is request data. It does not control local `ToolRunner` scheduling.
-- Helper copies are shallow except for the maps each helper constructs. They do not mutate the original parameter object.
-- `DEFAULT`, `UNSET`, `RANDOM`, and `GLOBAL` express intent; the selected provider controls translation.
-
-```python test
-import ai
-
-original = ai.InferenceRequestParams()
-params = original.with_temperature(0.2).with_reasoning_effort(None)
-assert original.sampling is ai.DEFAULT
-assert params.sampling[ai.TemperatureSamplerParams].temperature == 0.2
-assert params.reasoning.effort is None
-selection = ai.ToolSelection(["search"], mode=ai.ToolChoiceMode.REQUIRED)
-assert selection.tools == frozenset({ai.ToolRef("search")})
-```
+- `ToolChoiceMode`: String enum with `AUTO="auto"`, `NONE="none"`, and `REQUIRED="required"`.
+- `ToolRef`: `str` subclass naming a tool.
+- `GeoRegion` and `CloudRegion`: `str` subclasses for broad geographies (such as `"us"`) and specific cloud regions (such as `"us-east-1"`). `RoutingTarget` is `GlobalRoutingTarget | GeoRegion | CloudRegion`.
+- `ProviderRankingStrategy`: String enum with `COST="cost"`, `TTFT="ttft"`, `TPS="tps"`, `PRICE="price"`, `LATENCY="latency"`, and `THROUGHPUT="throughput"`.
