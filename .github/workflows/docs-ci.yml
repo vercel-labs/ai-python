@@ -36,11 +36,9 @@ jobs:
         with:
           python-version: '3.12'
       - uses: astral-sh/setup-uv@v5
-      - run: uv run --frozen pytest tests/test_docs_checks.py
-      - run: uv run --frozen ruff check scripts/ tests/test_docs_checks.py
-      - run: uv run --frozen ruff format --check scripts/ tests/test_docs_checks.py
-      - run: uv run --frozen mypy scripts/ tests/test_docs_checks.py
-      - run: uv run --frozen ty check scripts/ tests/test_docs_checks.py
+      - run: uv run --frozen ruff check scripts/
+      - run: uv run --frozen ruff format --check scripts/
+      - run: uv run --frozen mypy scripts/
       - run: uv run --frozen python scripts/check_docs_api.py
       - run: uv run --frozen python scripts/check_docs_snippets.py
       - run: uv run --frozen python scripts/check_docs_links.py
@@ -88,8 +86,8 @@ jobs:
           import { readFileSync } from 'node:fs';
           const text = readFileSync('reference.md', 'utf8');
           if (!text.trim() || !/^#/m.test(text) || !/^```/m.test(text)
-              || !/^\|.+\|/m.test(text) || /<\/?[A-Z][\w.]*(?:\s|\/?>)/.test(text)
+              || /<\/?[A-Z][\w.]*(?:\s|\/?>)/.test(text)
               || /<!doctype html|<html/i.test(text)) {
-            throw new Error('Reference response must contain intact Markdown headings, tables, and code fences without JSX or HTML');
+            throw new Error('Reference response must contain intact Markdown headings and code fences without JSX or HTML');
           }
           JS

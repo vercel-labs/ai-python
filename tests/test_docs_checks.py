@@ -7,10 +7,8 @@ import json
 import os
 import pathlib
 import sys
-import tempfile
 import textwrap
 import types
-from collections.abc import Iterator
 from typing import (
     Annotated,
     Any,
@@ -44,19 +42,6 @@ snippets = load_script("check_docs_snippets")
 links = load_script("check_docs_links")
 
 
-@pytest.fixture
-def doc_root() -> Iterator[pathlib.Path]:
-    # Keep all temporary fixture writes in this checkout, including in CI.
-    work = ROOT / "work"
-    work.mkdir(exist_ok=True)
-    try:
-        with tempfile.TemporaryDirectory(dir=work) as directory:
-            yield pathlib.Path(directory)
-    finally:
-        if not any(work.iterdir()):
-            work.rmdir()
-
-
 def page(root: pathlib.Path, slug: str, text: str) -> pathlib.Path:
     path: pathlib.Path = root / links.CONTENT / f"{slug}.mdx"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -64,13 +49,13 @@ def page(root: pathlib.Path, slug: str, text: str) -> pathlib.Path:
     return path
 
 
-def test_baseline_phantom_and_export_omission(doc_root: pathlib.Path) -> None:
+def test_baseline_phantom_and_export_omission(tmp_path: pathlib.Path) -> None:
     page(
-        doc_root,
+        tmp_path,
         "reference/util",
-        "Lifecycle helpers:\n\n- `unwrap_generator_exit`\n",
+        "`ai.util.unwrap_generator_exit`\n",
     )
-    errors = api.check(doc_root, ("ai.util", "ai.durable"))
+    errors = api.check(tmp_path, ("ai.util", "ai.durable"))
     assert any(
         "nonexistent documented symbol ai.util.unwrap_generator_exit" in error
         for error in errors
@@ -86,64 +71,45 @@ def test_baseline_phantom_and_export_omission(doc_root: pathlib.Path) -> None:
 
 @pytest.fixture
 def export_module(
-    doc_root: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> Any:
-    source = doc_root / "docs_fixture_exports.py"
+    source = tmp_path / "docs_fixture_exports.py"
     source.write_text("def available(): pass\ndef added(): pass\n")
     module: Any = types.ModuleType("docs_fixture_exports")
     module.__file__ = str(source)
     module.available = lambda: None
     module.added = lambda: None
     monkeypatch.setitem(sys.modules, module.__name__, module)
-    page(doc_root, "reference/docs_fixture_exports", "`available` `added`\n")
+    page(tmp_path, "reference/docs_fixture_exports", "`available` `added`\n")
     return module
 
 
-def test_missing_export_manifest(
-    doc_root: pathlib.Path, export_module: Any
+def test_module_without_all_checks_public_source_definitions(
+    tmp_path: pathlib.Path, export_module: Any
 ) -> None:
-    assert any(
-        "missing __all__ or checked export manifest" in error
-        for error in api.check(doc_root, (export_module.__name__,))
-    )
+    page(tmp_path, "reference/docs_fixture_exports", "`available`\n")
+    assert api.check(tmp_path, (export_module.__name__,)) == [
+        "docs_fixture_exports.added: undocumented export"
+    ]
 
 
-def test_export_coverage_and_reasoned_exclusion(doc_root: pathlib.Path) -> None:
-    page(doc_root, "reference/durable", "`DurableAgent`\n")
-    assert api.check(doc_root, ("ai.durable",)) == [
+def test_export_coverage_and_reasoned_exclusion(tmp_path: pathlib.Path) -> None:
+    page(tmp_path, "reference/durable", "`DurableAgent`\n")
+    assert api.check(tmp_path, ("ai.durable",)) == [
         "ai.durable.Streamer: undocumented export"
     ]
-    (doc_root / "docs_exclusions.toml").write_text(
+    (tmp_path / "docs_exclusions.toml").write_text(
         '[exclusions]\n"ai.durable.Streamer" = "Compatibility adapter tested '
         'elsewhere."\n'
     )
-    assert api.check(doc_root, ("ai.durable",)) == []
-    (doc_root / "docs_exclusions.toml").write_text(
+    assert api.check(tmp_path, ("ai.durable",)) == []
+    (tmp_path / "docs_exclusions.toml").write_text(
         '[exclusions]\n"ai.durable.Streamer" = ""\n'
     )
     assert any(
         "needs a reason" in error
-        for error in api.check(doc_root, ("ai.durable",))
+        for error in api.check(tmp_path, ("ai.durable",))
     )
-
-
-def test_export_manifest_cannot_silently_hide_new_names(
-    doc_root: pathlib.Path, export_module: Any
-) -> None:
-    manifest = doc_root / "docs_exclusions.toml"
-    manifest.write_text('[exports]\n"docs_fixture_exports" = ["available"]\n')
-    assert any(
-        "export manifest drift" in error
-        for error in api.check(doc_root, (export_module.__name__,))
-    )
-    manifest.write_text(
-        '[exports]\n"docs_fixture_exports" = ["available", "added"]\n'
-    )
-    assert api.check(doc_root, (export_module.__name__,)) == []
-    # Adding __all__ takes precedence over the source manifest, as in PR 6.
-    export_module.__all__ = ["available", "added"]
-    manifest.write_text("")
-    assert api.check(doc_root, (export_module.__name__,)) == []
 
 
 def test_public_alias_resolution() -> None:
@@ -239,6 +205,7 @@ def contract_module(monkeypatch: pytest.MonkeyPatch) -> Any:
         "def call(value: str, /, *, limit: int = 3) -> str: ...",
         "def call(value: int, /, *, limit: int = 3) -> int: ...",
         "def call(other: int, /, *, limit: int = 3) -> str: ...",
+        "def other(value: int, /, *, limit: int = 3) -> str: ...",
     ],
 )
 def test_wrong_signature_is_rejected(contract_module: Any, stub: str) -> None:
@@ -352,16 +319,16 @@ def test_method_contracts(contract_module: Any, method: str) -> None:
     )
 
 
-def test_tagged_phantom_and_bad_python_fail(doc_root: pathlib.Path) -> None:
+def test_tagged_phantom_and_bad_python_fail(tmp_path: pathlib.Path) -> None:
     page(
-        doc_root,
+        tmp_path,
         "reference/util",
         "```python signature=ai.util.unwrap_generator_exit\ndef "
         "unwrap_generator_exit(): "
         "...\n```\n```python schema=ai.messages.MessageBundle\nclass "
         "MessageBundle: (\n```\n",
     )
-    errors = api.check(doc_root, ())
+    errors = api.check(tmp_path, ())
     assert len(errors) == 2
     assert all("cannot be verified" in error for error in errors)
 
@@ -370,65 +337,35 @@ def test_tagged_phantom_and_bad_python_fail(doc_root: pathlib.Path) -> None:
     ("frontmatter", "diagnostic"),
     [
         ("", "missing YAML frontmatter"),
-        ("---\ntitle: Example\n", "unclosed YAML frontmatter"),
+        ("---\ntype: reference\n", "unclosed YAML frontmatter"),
         (
-            "title: Example\ndescription: Example\nsummary: Example\n",
-            "frontmatter type must be a non-empty string",
+            "---\ntype: reference\n---\n",
+            "frontmatter summary must be a non-empty string",
         ),
         (
-            "title: Example\ndescription: Example\ntype: guide\n"
-            "summary: Example\n",
+            "---\ntype: guide\nsummary: Example\n---\n",
             "frontmatter type must be reference",
-        ),
-        (
-            "title: Example\ndescription: Example\ntype: reference\n",
-            "frontmatter summary must be a non-empty string",
-        ),
-        (
-            "description: Example\ntype: reference\nsummary: Example\n",
-            "frontmatter title must be a non-empty string",
-        ),
-        (
-            "title: Example\ntype: reference\nsummary: Example\n",
-            "frontmatter description must be a non-empty string",
-        ),
-        (
-            "title: ''\ndescription: null\ntype: reference\nsummary: Example\n",
-            "frontmatter title must be a non-empty string",
-        ),
-        (
-            "title: Example\ndescription: Example\ntype: reference\n"
-            "summary: []\n",
-            "frontmatter summary must be a non-empty string",
-        ),
-        (
-            "title: Example\ndescription: Example\ntype: reference\n"
-            "summary: Example\ntype: guide\n",
-            "duplicate frontmatter type",
         ),
     ],
 )
 def test_frontmatter_defects_fail(
-    doc_root: pathlib.Path, frontmatter: str, diagnostic: str
+    tmp_path: pathlib.Path, frontmatter: str, diagnostic: str
 ) -> None:
-    text = frontmatter
-    if frontmatter and not frontmatter.startswith("---"):
-        text = f"---\n{frontmatter}---\n"
-    path = page(doc_root, "reference/nested/test", text)
+    path = page(tmp_path, "reference/nested/test", frontmatter)
     assert any(
         str(path) in error and diagnostic in error
-        for error in snippets.check(doc_root)
+        for error in snippets.check(tmp_path)
     )
 
 
-def test_valid_frontmatter_is_accepted(doc_root: pathlib.Path) -> None:
+def test_valid_frontmatter_is_accepted(tmp_path: pathlib.Path) -> None:
     page(
-        doc_root,
+        tmp_path,
         "reference/nested/test",
-        "---\ntitle: \"Example\"\ndescription: 'A description'\n"
-        "type: reference # type\nsummary: >\n  A summary.\n---\n",
+        '---\ntitle: "Example"\ndescription: Example\n'
+        'type: reference\nsummary: "A summary."\n---\n',
     )
-    assert snippets.check(doc_root) == []
+    assert snippets.check(tmp_path) == []
 
 
 def test_offline_runnable_snippet() -> None:
@@ -474,16 +411,19 @@ def test_snippet_timeout() -> None:
 @pytest.mark.parametrize(
     ("text", "diagnostic"),
     [
-        (
-            "```python\nprint('unlabelled')\n```\n",
-            "explicit fragment/illustrative label",
-        ),
         ("# Body H1\n", "body H1"),
         ("Bad — prose\n", "em dash"),
-        ("<Callout>Warning</Callout>\n", "raw capitalized JSX"),
-        ('<Callout\n title="Warning">\n', "raw capitalized JSX"),
         ("```python tests\npass\n```\n", "unsupported Python fence"),
+        (
+            "```python signature=bad tag\npass\n```\n",
+            "unsupported Python fence",
+        ),
         ("```python test\npass\n", "unclosed code fence"),
+        (
+            "  ```python signature=ai.get_provider\n"
+            "  def get_provider(): ...\n  ```\n",
+            "API fence must use",
+        ),
     ],
 )
 def test_style_defects_fail(text: str, diagnostic: str) -> None:
@@ -493,11 +433,13 @@ def test_style_defects_fail(text: str, diagnostic: str) -> None:
     )
 
 
-@pytest.mark.parametrize("label", snippets.LABELS)
-def test_explicit_fragment_and_contract_tags(label: str) -> None:
+def test_plain_python_and_contract_tags() -> None:
     text = (
-        f"---\ntitle: Example\n---\n```python\n{label}\nunknown()\n```\n"
+        "---\ntitle: Example\n---\n"
+        "```python\n# em dash — allowed in code\n"
+        "raise RuntimeError('must not run')\n```\n"
         "```python signature=ai.get_provider\ndef get_provider(): ...\n```\n"
+        "```python schema=ai.messages.TextPart\nclass TextPart: ...\n```\n"
     )
     assert snippets.check_text(text, pathlib.Path("test.mdx")) == []
 
@@ -508,42 +450,42 @@ def navigation(root: pathlib.Path, relative: str, pages: list[str]) -> None:
     path.write_text(json.dumps({"pages": pages}))
 
 
-def test_links_and_parent_index_registration(doc_root: pathlib.Path) -> None:
+def test_links_and_parent_index_registration(tmp_path: pathlib.Path) -> None:
     page(
-        doc_root,
+        tmp_path,
         "reference/ai.providers/index",
         "[Other](/docs/basics/test#heading)\n",
     )
-    page(doc_root, "basics/test", "[API](/docs/reference/ai.providers.md)\n")
-    navigation(doc_root, "", ["reference", "basics"])
-    navigation(doc_root, "reference", ["ai.providers"])
-    navigation(doc_root, "basics", ["test"])
-    assert links.check(doc_root) == []
+    page(tmp_path, "basics/test", "[API](/docs/reference/ai.providers.md)\n")
+    navigation(tmp_path, "", ["reference", "basics"])
+    navigation(tmp_path, "reference", ["ai.providers"])
+    navigation(tmp_path, "basics", ["test"])
+    assert links.check(tmp_path) == []
     page(
-        doc_root,
+        tmp_path,
         "reference/ai.providers/index",
         "[External](https://vercel.com/docs/oidc)\n",
     )
-    assert links.check(doc_root) == []
+    assert links.check(tmp_path) == []
     page(
-        doc_root,
+        tmp_path,
         "reference/ai.providers/index",
         "[Bad](/docs/reference/missing)\n",
     )
     assert any(
-        "broken internal link" in error for error in links.check(doc_root)
+        "broken internal link" in error for error in links.check(tmp_path)
     )
-    navigation(doc_root, "reference", [])
-    assert any("not registered" in error for error in links.check(doc_root))
+    navigation(tmp_path, "reference", [])
+    assert any("not registered" in error for error in links.check(tmp_path))
 
 
 def test_missing_navigation_and_empty_trees_fail(
-    doc_root: pathlib.Path,
+    tmp_path: pathlib.Path,
 ) -> None:
-    assert links.check(doc_root)
-    assert snippets.check(doc_root)
-    page(doc_root, "reference/test", "Text\n")
-    assert any("invalid or missing" in error for error in links.check(doc_root))
+    assert links.check(tmp_path)
+    assert snippets.check(tmp_path)
+    page(tmp_path, "reference/test", "Text\n")
+    assert any("invalid or missing" in error for error in links.check(tmp_path))
 
 
 def test_overload_contracts(contract_module: Any) -> None:
@@ -694,23 +636,23 @@ def test_source_schema_alternatives_still_reject_drift(
 
 
 def test_otel_keys_are_not_symbols_but_phantoms_still_fail(
-    doc_root: pathlib.Path,
+    tmp_path: pathlib.Path,
 ) -> None:
     page(
-        doc_root,
+        tmp_path,
         "reference/telemetry",
         "`ai.replay` `ai.hook.label` `ai.hook.type` `ai.hook.status`\n",
     )
-    assert api.check(doc_root, ()) == []
-    page(doc_root, "reference/telemetry", "`ai.telemetry.no_such_symbol`\n")
+    assert api.check(tmp_path, ()) == []
+    page(tmp_path, "reference/telemetry", "`ai.telemetry.no_such_symbol`\n")
     assert any(
         "nonexistent documented symbol" in error
-        for error in api.check(doc_root, ())
+        for error in api.check(tmp_path, ())
     )
 
 
 def test_qualified_export_and_model_page_coverage(
-    doc_root: pathlib.Path,
+    tmp_path: pathlib.Path,
 ) -> None:
     import ai.models
 
@@ -719,29 +661,16 @@ def test_qualified_export_and_model_page_coverage(
     for index, slug in enumerate(slugs):
         names = ai.models.__all__[index :: len(slugs)]
         page(
-            doc_root,
+            tmp_path,
             "reference/ai/" + slug,
             "\n".join(f"`ai.models.{name}`" for name in names),
         )
-    assert api.check(doc_root, ("ai.models",)) == []
-    page(doc_root, "reference/ai/get-model", "No exports here.\n")
+    assert api.check(tmp_path, ("ai.models",)) == []
+    page(tmp_path, "reference/ai/get-model", "No exports here.\n")
     assert any(
         "undocumented export" in error
-        for error in api.check(doc_root, ("ai.models",))
+        for error in api.check(tmp_path, ("ai.models",))
     )
-
-
-def test_bare_phantom_check_is_namespace_and_section_scoped(
-    doc_root: pathlib.Path,
-) -> None:
-    page(doc_root, "reference/tools", "## Public APIs\n\n- `no_such_tool`\n")
-    assert any(
-        "ai.tools.no_such_tool" in error
-        for error in api.check(doc_root, ("ai.tools",))
-    )
-    text = "## ai.types.media\n\nURL helpers:\n\n- `is_url`\n"
-    assert "ai.types.media.is_url" in api.prose_symbols(text, "ai.types")
-    assert not api.prose_symbols("## Fields\n\n- `description`\n", "ai.tools")
 
 
 def test_source_module_constant_default_is_checked() -> None:

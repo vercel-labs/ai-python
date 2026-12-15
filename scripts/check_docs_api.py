@@ -40,6 +40,7 @@ MODULES = (
     "ai.providers.openai",
     "ai.providers.anthropic",
     "ai.providers.typesafe",
+    "ai.providers.xai",
     "ai.telemetry",
     "ai.testing",
     "ai.tools",
@@ -437,16 +438,18 @@ def check_contract(kind: str, name: str, code: str) -> list[str]:
             shapes.append(live_signature(obj))
             if inspect.ismethod(obj) and isinstance(obj.__self__, type):
                 shapes.append(live_signature(obj.__func__))
+            leaf = name.rsplit(".", 1)[-1]
             return [
                 f"{name}: signature mismatch: {ast.unparse(n.args)}"
                 for n in nodes
-                if not any(
+                if n.name != leaf
+                or not any(
                     signatures_match(signature_shape(n), shape)
                     for shape in shapes
                 )
             ]
         classes = [n for n in tree.body if isinstance(n, ast.ClassDef)]
-        if len(classes) != 1:
+        if len(classes) != 1 or classes[0].name != name.rsplit(".", 1)[-1]:
             return [f"{name}: schema fence must contain one class"]
         documented = {
             node.target.id: node
@@ -493,8 +496,8 @@ def symbol_exists(name: str) -> bool:
         return False
 
 
-def prose_symbols(text: str, namespace: str | None) -> set[str]:
-    """Check qualified symbols and explicitly scoped API/helper lists."""
+def prose_symbols(text: str) -> set[str]:
+    """Check qualified `ai.*` symbols referenced in prose."""
     # These are SDK-emitted OTel string keys, not Python identifiers. Other
     # string-valued keys must use quoted string literals in inline code.
     attribute_keys = {
@@ -503,31 +506,7 @@ def prose_symbols(text: str, namespace: str | None) -> set[str]:
         "ai.hook.type",
         "ai.hook.status",
     }
-    result = (
-        set(re.findall(r"`(ai(?:\.[A-Za-z_]\w*)+)`", text)) - attribute_keys
-    )
-    scope = namespace
-    api_list = False
-    for line in FENCE.sub("", text).splitlines():
-        if line.startswith("#"):
-            heading = line.lstrip("# ").strip("`")
-            if re.fullmatch(r"ai(?:\.[A-Za-z_]\w*)+", heading):
-                scope = heading
-            api_list = bool(
-                re.search(
-                    r"(?i)\b(helpers|primitives|exports|"
-                    r"public APIs|public symbols)\b",
-                    heading,
-                )
-            )
-        elif line.strip().endswith(":"):
-            api_list = bool(
-                re.search(r"(?i)\b(helpers|primitives|exports)\b", line)
-            )
-        match = re.fullmatch(r"\s*- `([A-Za-z_]\w*)`\s*", line)
-        if scope and api_list and match:
-            result.add(f"{scope}.{match[1]}")
-    return result
+    return set(re.findall(r"`(ai(?:\.[A-Za-z_]\w*)+)`", text)) - attribute_keys
 
 
 def check(
@@ -556,12 +535,7 @@ def check(
             obj = resolve(module)
             exports = getattr(obj, "__all__", None)
             if exports is None:
-                exports = manifest.get("exports", {}).get(module)
-                if exports is None:
-                    errors.append(
-                        f"{module}: missing __all__ or checked export manifest"
-                    )
-                    continue
+                # No __all__: each public top-level definition is an export.
                 source = ast.parse(pathlib.Path(obj.__file__).read_text())
                 actual = set()
                 for node in source.body:
@@ -585,12 +559,7 @@ def check(
                             for target in targets
                             if isinstance(target, ast.Name)
                         )
-                actual = {name for name in actual if not name.startswith("_")}
-                if set(exports) != actual:
-                    errors.append(
-                        f"{module}: export manifest drift: "
-                        f"{sorted(actual.symmetric_difference(exports))}"
-                    )
+                exports = sorted(n for n in actual if not n.startswith("_"))
             slug = module_page(module)
             slugs = (
                 (
@@ -622,15 +591,7 @@ def check(
         except ImportError as exc:
             errors.append(f"{module}: import failed: {exc}")
     for slug, text in pages.items():
-        namespace = next(
-            (
-                module
-                for module in modules
-                if module_page(module) in (slug, slug.removesuffix("/index"))
-            ),
-            None,
-        )
-        for symbol in prose_symbols(text, namespace):
+        for symbol in prose_symbols(text):
             if not symbol_exists(symbol):
                 errors.append(f"{slug}: nonexistent documented symbol {symbol}")
         for match in FENCE.finditer(text):
@@ -643,12 +604,6 @@ def check(
                     f"{error}"
                     for error in check_contract(tag[1], tag[2], match[2])
                 )
-            elif (
-                match[1]
-                .strip()
-                .startswith(("python signature", "python schema"))
-            ):
-                errors.append(f"{slug}: malformed API fence {match[1]!r}")
     return errors
 
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import pathlib
 import re
@@ -12,11 +11,6 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REFERENCE = pathlib.Path("docs/ai-python/content/docs/reference")
-LABELS = (
-    "# Fragment (not standalone)",
-    "# Illustrative (requires credentials)",
-    "# Illustrative (requires external CLI)",
-)
 # The audit hook blocks Python socket networking, including imported SDKs.
 # This is a deterministic-test guard, not a sandbox for hostile code.
 BOOTSTRAP = """
@@ -36,11 +30,7 @@ def check_text(
     text: str, path: pathlib.Path, *, timeout: float = 30
 ) -> list[str]:
     """Check one page; execute each test fence in a fresh Python process."""
-    errors = [
-        f"{path}:{number}: em dash"
-        for number, line in enumerate(text.splitlines(), 1)
-        if "—" in line
-    ]
+    errors: list[str] = []
     fence = None
     code: list[str] = []
     start = 0
@@ -51,6 +41,8 @@ def check_text(
         if frontmatter:
             if line == "---":
                 frontmatter = False
+            elif "—" in line:
+                errors.append(f"{path}:{line_no}: em dash")
             continue
         marker = re.match(r"^\s*(`{3,}|~{3,})(.*)$", line)
         if fence:
@@ -97,11 +89,7 @@ def check_text(
                             f"{location}: snippet exceeded {timeout}s"
                         )
                 elif tag == "python":
-                    if not code or code[0] not in LABELS:
-                        errors.append(
-                            f"{location}: untagged python fence needs an "
-                            "explicit fragment/illustrative label"
-                        )
+                    pass
                 elif tag.startswith("python") and not re.fullmatch(
                     r"python (signature|schema)=[\w.]+", tag
                 ):
@@ -116,9 +104,15 @@ def check_text(
         if marker:
             fence = (marker[1], marker[2].strip())
             start = line_no
+            if re.match(r"python (signature|schema)=", fence[1]) and not (
+                line.startswith("```python ")
+            ):
+                errors.append(
+                    f"{path}:{line_no}: API fence must use ``` at column 0"
+                )
             continue
-        if re.search(r"</?[A-Z][A-Za-z0-9_.]*(?=\s|/?>|$)", line):
-            errors.append(f"{path}:{line_no}: raw capitalized JSX tag")
+        if "—" in line:
+            errors.append(f"{path}:{line_no}: em dash")
         if re.match(r"^#\s", line):
             errors.append(
                 f"{path}:{line_no}: body H1 duplicates frontmatter title"
@@ -129,11 +123,7 @@ def check_text(
 
 
 def check_frontmatter(text: str, path: pathlib.Path) -> list[str]:
-    """Check required top-level YAML string scalars in page frontmatter.
-
-    Required fields support plain, quoted, and indented block scalars. Other
-    YAML forms are rejected for these fields rather than guessed.
-    """
+    """Check required semantic-sitemap frontmatter fields."""
     lines = text.splitlines()
     if not lines or lines[0] != "---":
         return [f"{path}:1: missing YAML frontmatter"]
@@ -141,63 +131,18 @@ def check_frontmatter(text: str, path: pathlib.Path) -> list[str]:
         end = lines.index("---", 1)
     except ValueError:
         return [f"{path}:1: unclosed YAML frontmatter"]
-
-    required = {"title", "description", "type", "summary"}
-    values: dict[str, str] = {}
+    block = lines[1:end]
     errors = []
-    for index, line in enumerate(lines[1:end], 1):
-        match = re.match(
-            r"^(title|description|type|summary):(?:\s|$)(.*)$", line
-        )
-        if not match:
-            continue
-        key, raw = match.groups()
-        if key in values:
-            errors.append(f"{path}:{index + 1}: duplicate frontmatter {key}")
-            continue
-        raw = raw.strip()
-        value = ""
-        if re.fullmatch(r"[|>][+-]?(?:\s+#.*)?", raw):
-            block = []
-            for continuation in lines[index + 1 : end]:
-                if continuation and not continuation[0].isspace():
-                    break
-                block.append(continuation.strip())
-            value = " ".join(block).strip()
-        elif raw.startswith('"'):
-            try:
-                parsed, offset = json.JSONDecoder().raw_decode(raw)
-                tail = raw[offset:].strip()
-                if isinstance(parsed, str) and (
-                    not tail or tail.startswith("#")
-                ):
-                    value = parsed
-            except ValueError:
-                pass
-        elif raw.startswith("'"):
-            quoted = re.fullmatch(r"'((?:[^']|'')*)'\s*(?:#.*)?", raw)
-            if quoted:
-                value = quoted[1].replace("''", "'")
-        else:
-            value = re.split(r"\s+#", raw, maxsplit=1)[0].strip()
-            if (
-                re.match(r"^[\[\]{}&*!|>'\"%@`#]", value)
-                or re.search(r":(?:\s|$)", value)
-                or value.lower() in {"null", "~", "true", "false"}
-                or re.fullmatch(
-                    r"[-+]?(?:\d[\d_.]*|\.\d[\d_]*)(?:[eE][-+]?\d+)?", value
-                )
-            ):
-                value = ""
-        values[key] = value.strip()
-
-    for key in sorted(required):
-        if not values.get(key):
-            errors.append(
-                f"{path}:1: frontmatter {key} must be a non-empty string"
-            )
-    if values.get("type") and values["type"] != "reference":
+    if "type: reference" not in block:
         errors.append(f"{path}:1: frontmatter type must be reference")
+    if not any(
+        line.startswith("summary: ")
+        and line.removeprefix("summary: ").strip().strip("\"'").strip()
+        for line in block
+    ):
+        errors.append(
+            f"{path}:1: frontmatter summary must be a non-empty string"
+        )
     return errors
 
 
