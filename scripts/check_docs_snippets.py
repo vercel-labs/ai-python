@@ -96,6 +96,13 @@ def check_text(
                     errors.append(
                         f"{location}: unsupported Python fence tag {tag!r}"
                     )
+                if re.match(r"python (signature|schema)=", tag) and not (
+                    marker[1] == "```" and line.startswith("```")
+                ):
+                    errors.append(
+                        f"{path}:{line_no}: API fence must close with ``` at "
+                        "column 0"
+                    )
                 fence = None
                 code = []
             else:

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import ast
+import collections.abc
+import contextlib
 import dataclasses
 import importlib
 import inspect
@@ -17,9 +19,9 @@ import warnings
 from typing import Any
 
 ParameterShape = tuple[str, str, str, str]
-SignatureShape = tuple[tuple[ParameterShape, ...], str]
+SignatureShape = tuple[str, tuple[ParameterShape, ...], str]
 LiveParameterShape = tuple[str, str, set[str], set[str]]
-LiveSignatureShape = tuple[tuple[LiveParameterShape, ...], set[str]]
+LiveSignatureShape = tuple[set[str], tuple[LiveParameterShape, ...], set[str]]
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REFERENCE = pathlib.Path("docs/ai-python/content/docs/reference")
@@ -48,7 +50,49 @@ MODULES = (
     "ai.ui.ai_sdk",
     "ai.util",
 )
-FENCE = re.compile(r"^```([^\n]*)\n(.*?)^```\s*$", re.M | re.S)
+
+
+async def _async_cm_sample() -> collections.abc.AsyncIterator[None]:
+    yield
+
+
+_ASYNC_CM_CODE = getattr(
+    contextlib.asynccontextmanager(_async_cm_sample), "__code__", None
+)
+
+
+def fences(text: str) -> list[tuple[int, str, str]]:
+    """Parse Markdown fenced code blocks using the snippet checker's rules."""
+    blocks: list[tuple[int, str, str]] = []
+    fence: tuple[str, str] | None = None
+    code: list[str] = []
+    start = 0
+    frontmatter = text.startswith("---\n")
+    for line_no, line in enumerate(text.splitlines(), 1):
+        if line_no == 1 and frontmatter:
+            continue
+        if frontmatter:
+            if line == "---":
+                frontmatter = False
+            continue
+        marker = re.match(r"^\s*(`{3,}|~{3,})(.*)$", line)
+        if fence:
+            if (
+                marker
+                and marker[1][0] == fence[0][0]
+                and len(marker[1]) >= len(fence[0])
+                and not marker[2].strip()
+            ):
+                blocks.append((start, fence[1], "\n".join(code) + "\n"))
+                fence = None
+                code = []
+            else:
+                code.append(line)
+            continue
+        if marker:
+            fence = (marker[1], marker[2].strip())
+            start = line_no
+    return blocks
 
 
 def resolve(name: str) -> Any:
@@ -166,6 +210,33 @@ def expression(node: ast.expr | None) -> str:
     return normalized(ast.unparse(node)) if node is not None else ""
 
 
+def signature_kind(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    if any(
+        expression(decorator) == normalized("asynccontextmanager")
+        for decorator in node.decorator_list
+    ):
+        return (
+            "asynccontextmanager"
+            if isinstance(node, ast.AsyncFunctionDef)
+            else "invalid"
+        )
+    return "async" if isinstance(node, ast.AsyncFunctionDef) else "sync"
+
+
+def live_kinds(obj: Any) -> set[str]:
+    if inspect.iscoroutinefunction(obj) or inspect.isasyncgenfunction(obj):
+        return {"async"}
+    func = getattr(obj, "__func__", obj)
+    if (
+        callable(func)
+        and _ASYNC_CM_CODE is not None
+        and getattr(func, "__code__", None) is _ASYNC_CM_CODE
+        and inspect.isasyncgenfunction(inspect.unwrap(func))
+    ):
+        return {"sync", "asynccontextmanager"}
+    return {"sync"}
+
+
 def signature_shape(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> SignatureShape:
@@ -211,7 +282,7 @@ def signature_shape(
                 "",
             )
         )
-    return tuple(result), expression(node.returns)
+    return signature_kind(node), tuple(result), expression(node.returns)
 
 
 def default_options(value: object, factory: object = None) -> set[str]:
@@ -249,7 +320,7 @@ def live_signature(obj: Any) -> LiveSignatureShape:
     if tree and isinstance(
         tree.body[0], ast.FunctionDef | ast.AsyncFunctionDef
     ):
-        params, returns = signature_shape(tree.body[0])
+        _, params, returns = signature_shape(tree.body[0])
         source_parameters = {param[0]: param for param in params}
         source_returns.add(returns)
     if dataclasses.is_dataclass(obj):
@@ -277,18 +348,21 @@ def live_signature(obj: Any) -> LiveSignatureShape:
             annotations.add(expression(declaration.annotation))
             defaults.add(expression(declaration.value))
         parameters.append((param.name, param.kind.name, annotations, defaults))
-    return tuple(parameters), {
-        annotation(sig.return_annotation)
-    } | source_returns
+    return (
+        live_kinds(obj),
+        tuple(parameters),
+        {annotation(sig.return_annotation)} | source_returns,
+    )
 
 
 def signatures_match(
     documented: SignatureShape, runtime: LiveSignatureShape
 ) -> bool:
-    params, returns = documented
-    live_params, live_returns = runtime
+    kind, params, returns = documented
+    live_kind, live_params, live_returns = runtime
     return (
-        returns in live_returns
+        kind in live_kind
+        and returns in live_returns
         and len(params) == len(live_params)
         and all(
             doc[:2] == live[:2] and doc[2] in live[2] and doc[3] in live[3]
@@ -440,7 +514,9 @@ def check_contract(kind: str, name: str, code: str) -> list[str]:
                 shapes.append(live_signature(obj.__func__))
             leaf = name.rsplit(".", 1)[-1]
             return [
-                f"{name}: signature mismatch: {ast.unparse(n.args)}"
+                f"{name}: signature mismatch: "
+                f"{'async ' if isinstance(n, ast.AsyncFunctionDef) else ''}"
+                f"def {n.name}({ast.unparse(n.args)})"
                 for n in nodes
                 if n.name != leaf
                 or not any(
@@ -594,15 +670,12 @@ def check(
         for symbol in prose_symbols(text):
             if not symbol_exists(symbol):
                 errors.append(f"{slug}: nonexistent documented symbol {symbol}")
-        for match in FENCE.finditer(text):
-            tag = re.fullmatch(
-                r"python (signature|schema)=([\w.]+)", match[1].strip()
-            )
+        for start, header, code in fences(text):
+            tag = re.fullmatch(r"python (signature|schema)=([\w.]+)", header)
             if tag:
                 errors.extend(
-                    f"{slug}:{text.count(chr(10), 0, match.start()) + 1}: "
-                    f"{error}"
-                    for error in check_contract(tag[1], tag[2], match[2])
+                    f"{slug}:{start}: {error}"
+                    for error in check_contract(tag[1], tag[2], code)
                 )
     return errors
 

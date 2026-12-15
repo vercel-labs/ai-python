@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import ast
+import collections.abc
+import contextlib
 import dataclasses
 import importlib.util
 import json
@@ -15,6 +17,7 @@ from typing import (
     ClassVar,
     Literal,
     NotRequired,
+    Protocol,
     TypedDict,
     overload,
 )
@@ -689,3 +692,175 @@ def test_source_module_constant_default_is_checked() -> None:
     assert api.check_contract(
         "schema", "ai.events.ModelEvent", stub.replace("_DUMMY_MESSAGE", "None")
     )
+
+
+@pytest.mark.parametrize("closing", ["  ```", "````"])
+def test_api_fence_closing_and_preceding_fence_sync(
+    tmp_path: pathlib.Path, closing: str
+) -> None:
+    bad_close = (
+        "```python signature=ai.get_provider\n"
+        "def get_provider(wrong: int) -> None: ...\n"
+        f"{closing}\n"
+    )
+    assert any(
+        "API fence must close with" in error
+        for error in snippets.check_text(bad_close, pathlib.Path("test.mdx"))
+    )
+    page(tmp_path, "reference/util", bad_close)
+    assert any(
+        "signature mismatch" in error for error in api.check(tmp_path, ())
+    )
+
+    preceded = (
+        "```python\n"
+        "x = 1\n"
+        f"{closing}\n\n"
+        "```python signature=ai.get_provider\n"
+        "def get_provider(wrong: int) -> None: ...\n"
+        "```\n"
+    )
+    page(tmp_path, "reference/util", preceded)
+    assert any(
+        "signature mismatch" in error for error in api.check(tmp_path, ())
+    )
+
+
+def test_function_kind_mismatch_is_rejected(contract_module: Any) -> None:
+    async def coro(value: int) -> int:
+        return value
+
+    async def agen(value: int) -> collections.abc.AsyncGenerator[int]:
+        yield value
+
+    @contextlib.asynccontextmanager
+    async def acm(value: int) -> collections.abc.AsyncIterator[int]:
+        yield value
+
+    def returns_cm(
+        value: int,
+    ) -> contextlib.AbstractAsyncContextManager[int]:
+        return acm(value)
+
+    def returns_awaitable(value: int) -> collections.abc.Awaitable[int]:
+        return coro(value)
+
+    class AsyncMethods:
+        def __init__(self, value: int) -> None:
+            self.value = value
+
+        @classmethod
+        async def build(cls, value: int) -> int:
+            return value
+
+    class Proto(Protocol):
+        async def fetch(self, value: int) -> int: ...
+        def stream(self, value: int) -> collections.abc.AsyncGenerator[int]: ...
+
+    @overload
+    async def async_overloaded(value: int) -> int: ...
+
+    @overload
+    async def async_overloaded(value: str) -> str: ...
+
+    async def async_overloaded(value: int | str) -> int | str:
+        return value
+
+    contract_module.coro = coro
+    contract_module.agen = agen
+    contract_module.acm = acm
+    contract_module.returns_cm = returns_cm
+    contract_module.returns_awaitable = returns_awaitable
+    contract_module.AsyncMethods = AsyncMethods
+    contract_module.Proto = Proto
+    contract_module.async_overloaded = async_overloaded
+
+    valid = [
+        ("coro", "async def coro(value: int) -> int: ..."),
+        ("agen", "async def agen(value: int) -> AsyncGenerator[int]: ..."),
+        (
+            "acm",
+            "@contextlib.asynccontextmanager\n"
+            "async def acm(value: int) -> AsyncIterator[int]: ...",
+        ),
+        ("acm", "def acm(value: int) -> AsyncIterator[int]: ..."),
+        (
+            "returns_cm",
+            "def returns_cm(value: int) -> AbstractAsyncContextManager[int]: "
+            "...",
+        ),
+        (
+            "returns_awaitable",
+            "def returns_awaitable(value: int) -> Awaitable[int]: ...",
+        ),
+        (
+            "AsyncMethods.__init__",
+            "def __init__(self, value: int) -> None: ...",
+        ),
+        (
+            "AsyncMethods.build",
+            "@classmethod\nasync def build(cls, value: int) -> int: ...",
+        ),
+        ("Proto.fetch", "async def fetch(self, value: int) -> int: ..."),
+        (
+            "Proto.stream",
+            "def stream(self, value: int) -> AsyncGenerator[int]: ...",
+        ),
+        (
+            "async_overloaded",
+            "@overload\nasync def async_overloaded(value: int) -> int: ...\n"
+            "@overload\nasync def async_overloaded(value: str) -> str: ...\n",
+        ),
+    ]
+    for name, stub in valid:
+        assert (
+            api.check_contract("signature", f"docs_fixture.{name}", stub) == []
+        )
+
+    invalid = [
+        (
+            "call",
+            "async def call(value: int, /, *, limit: int = 3) -> str: ...",
+        ),
+        ("coro", "def coro(value: int) -> int: ..."),
+        ("agen", "def agen(value: int) -> AsyncGenerator[int]: ..."),
+        ("acm", "async def acm(value: int) -> AsyncIterator[int]: ..."),
+        (
+            "acm",
+            "@contextlib.asynccontextmanager\n"
+            "def acm(value: int) -> AsyncIterator[int]: ...",
+        ),
+        (
+            "returns_cm",
+            "async def returns_cm(value: int) -> "
+            "AbstractAsyncContextManager[int]: ...",
+        ),
+        (
+            "returns_awaitable",
+            "async def returns_awaitable(value: int) -> Awaitable[int]: ...",
+        ),
+        (
+            "AsyncMethods.__init__",
+            "async def __init__(self, value: int) -> None: ...",
+        ),
+        (
+            "AsyncMethods.build",
+            "@classmethod\ndef build(cls, value: int) -> int: ...",
+        ),
+        ("Proto.fetch", "def fetch(self, value: int) -> int: ..."),
+        (
+            "Proto.stream",
+            "async def stream(self, value: int) -> AsyncGenerator[int]: ...",
+        ),
+        (
+            "async_overloaded",
+            "@overload\ndef async_overloaded(value: int) -> int: ...\n",
+        ),
+    ]
+    for name, stub in invalid:
+        errors = api.check_contract("signature", f"docs_fixture.{name}", stub)
+        assert errors and "signature mismatch" in errors[0], (
+            name,
+            stub,
+            errors,
+        )
