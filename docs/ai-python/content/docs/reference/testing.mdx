@@ -10,6 +10,15 @@ calling a provider.
 
 ## FakeModel
 
+```python signature=ai.testing.FakeModel.__init__
+def __init__(
+    self,
+    *scripts: Sequence[messages_.Message],
+    id: str = "fake-model",
+) -> None:
+    ...
+```
+
 ```python
 model = ai.testing.FakeModel(
     script,
@@ -22,6 +31,10 @@ Each script is a sequence of `ai.messages.Message` values. A model call matches
 the script that continues the supplied conversation and returns its next
 assistant message.
 
+`FakeModel` checks scripts in constructor order and picks the first match.
+Playing a response does not consume it, so the same conversation replays the
+same response.
+
 Matching behavior:
 
 - Unscripted system messages are ignored.
@@ -32,6 +45,10 @@ Matching behavior:
 - Tool call IDs must be unique across all scripts on one model.
 - A completed assistant response can only be followed by new user input. Two
   consecutive scripted assistant messages require tool calls on the first.
+
+Construction raises `ValueError` if a script is empty, has no assistant
+messages, reuses a tool call ID, or has consecutive assistant messages without
+tool calls on the first.
 
 The model raises `AssertionError` when no script continues the conversation.
 The error includes the received message and the closest matching script.
@@ -59,6 +76,13 @@ both generated messages and completed streams.
 
 ## tool_call
 
+```python signature=ai.testing.tool_call
+def tool_call(
+    tool: agents.AgentTool | str, /, **kwargs: Any
+) -> messages_.ToolCallPart:
+    ...
+```
+
 ```python
 part = ai.testing.tool_call(tool, city="San Francisco")
 part = ai.testing.tool_call("get_weather", city="San Francisco")
@@ -68,7 +92,15 @@ part = ai.testing.tool_call("get_weather", city="San Francisco")
 `tool` is an `AgentTool`, the helper validates the arguments against its
 signature. A string supplies only the tool name.
 
+Raises `pydantic.ValidationError` when an `AgentTool` validator rejects
+`kwargs`.
+
 ## fingerprint
+
+```python signature=ai.testing.fingerprint
+def fingerprint(message: messages_.Message) -> str:
+    ...
+```
 
 ```python
 value = ai.testing.fingerprint(message)

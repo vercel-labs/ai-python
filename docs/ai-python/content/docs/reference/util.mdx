@@ -9,6 +9,14 @@ summary: Reference for ai.util.
 
 ## merge
 
+```python signature=ai.util.merge
+def merge[T](
+    *aiterables: AsyncIterable[T],
+    restart: bool = True,
+    priority: bool = False,
+) -> AsyncContextManagerGenerator[T, None]: ...
+```
+
 `merge` consumes multiple async iterables concurrently and yields items as they
 become available.
 
@@ -18,7 +26,22 @@ async with ai.util.merge(stream, tool_runner.events()) as events:
         ...
 ```
 
+- `restart`: Restarts exhausted sources that are not their own iterators (not
+  async generators) after another source yields an item.
+- `priority`: Yields ready items from earlier sources before later ones.
+
+Raises `ValueError` on first iteration when both `priority=True` and
+`restart=True`. Pass `restart=False` with `priority=True`.
+
 ## decouple
+
+```python signature=ai.util.decouple
+async def decouple[T](
+    iter: AsyncIterable[T],
+    *,
+    buffer: int | None,
+) -> AsyncGenerator[T]: ...
+```
 
 `decouple` runs an async iterable in its own task and hands its items to the
 consumer through a buffer. Use it to let a producer keep going while the
@@ -42,22 +65,248 @@ Every step of the iterable runs in the same worker task.
 This makes the lockstep variant useful for when an async generator needs to
 be driven from multiple different tasks.
 
+A negative `buffer` raises `ValueError` at the first read. An error in the
+source reaches the consumer after the items that came before it.
+
 ## Queues
 
-Queue primitives:
+### AsyncIterableQueue
 
-- `AsyncIterableQueue`
-- `MultiWaiter`
+```python signature=ai.util.AsyncIterableQueue.__init__
+def __init__(self, maxsize: int = 0) -> None: ...
+```
 
-`AsyncIterableQueue` is an async iterable queue that can be closed. `MultiWaiter`
-waits for the first completed item across multiple async sources.
+```python signature=ai.util.AsyncIterableQueue.__aiter__
+async def __aiter__(self) -> AsyncIterator[T]: ...
+```
 
-## Lifecycle Helpers
+```python signature=ai.util.AsyncIterableQueue.athrow
+async def athrow(self, e: BaseException) -> None: ...
+```
 
-Lifecycle helpers:
+```python signature=ai.util.AsyncIterableQueue.astop
+async def astop(self) -> None: ...
+```
 
-- `unwrap_generator_exit`
-- `maybe_aclosing`
+`AsyncIterableQueue` is an async iterable `asyncio.Queue` that can be closed by
+calling `astop()` to end iteration or `athrow(e)` to raise `e` in the consumer
+after previously queued items. Only one task may iterate over a queue at a
+time, and iteration does not call `task_done()`.
+
+```python test
+import asyncio
+
+import ai
+
+
+async def main():
+    queue = ai.util.AsyncIterableQueue[int]()
+    await queue.put(1)
+    await queue.put(2)
+    await queue.astop()
+
+    async for item in queue:
+        print(item)  # 1, then 2
+
+
+asyncio.run(main())
+```
+
+### MultiWaiter
+
+```python signature=ai.util.MultiWaiter.__init__
+def __init__(self, *tasks: asyncio.Future[T]) -> None: ...
+```
+
+```python signature=ai.util.MultiWaiter.add
+def add(self, *tasks: asyncio.Future[T]) -> None: ...
+```
+
+```python signature=ai.util.MultiWaiter.discard
+def discard(self, *tasks: asyncio.Future[T]) -> None: ...
+```
+
+```python signature=ai.util.MultiWaiter.clear
+def clear(self) -> None: ...
+```
+
+```python signature=ai.util.MultiWaiter.tasks
+def tasks(self) -> Collection[asyncio.Future[T]]: ...
+```
+
+```python signature=ai.util.MultiWaiter.wait
+async def wait(self) -> asyncio.Future[T] | None: ...
+```
+
+```python signature=ai.util.MultiWaiter.__await__
+def __await__(self) -> Generator[Any, Any, asyncio.Future[T] | None]: ...
+```
+
+```python signature=ai.util.MultiWaiter.__aenter__
+async def __aenter__(self) -> MultiWaiter[T]: ...
+```
+
+```python signature=ai.util.MultiWaiter.__aexit__
+async def __aexit__(
+    self,
+    exc_type: type[BaseException] | None,
+    exc: BaseException | None,
+    tb: Any | None,
+) -> bool: ...
+```
+
+`MultiWaiter` waits for the next completed future across multiple
+`asyncio.Future` objects in completion order. `await waiter` removes and
+returns one completed future without reading its result, or `None` when no
+tracked futures remain. You can call `add()` and `discard()` while a wait is
+pending, and exiting `async with` detaches callbacks without canceling or
+awaiting unfinished futures.
+
+```python test
+import asyncio
+
+import ai
+
+
+async def work(value: int) -> int:
+    return value
+
+
+async def main():
+    tasks = [asyncio.create_task(work(1)), asyncio.create_task(work(2))]
+    async with ai.util.MultiWaiter(*tasks) as waiter:
+        while completed := await waiter:
+            print(completed.result())
+
+
+asyncio.run(main())
+```
+
+## Lifecycle helpers
 
 Use these helpers when implementing custom async generators or safely closing
 optional async resources.
+
+### TaskGroup
+
+```python signature=ai.util.TaskGroup.__init__
+def __init__(self) -> None: ...
+```
+
+```python signature=ai.util.TaskGroup.__aexit__
+async def __aexit__(
+    self,
+    et: type[BaseException] | None,
+    exc: BaseException | None,
+    tb: TracebackType | None,
+) -> None: ...
+```
+
+`TaskGroup` extends `asyncio.TaskGroup` for use inside async generators. If
+the body raises `GeneratorExit` and no other exception occurs, `__aexit__`
+re-raises `GeneratorExit` directly instead of wrapping it in a
+`BaseExceptionGroup` so `aclose()` succeeds. On exceptional exit, the group
+cancels child tasks in creation order.
+
+```python test
+import asyncio
+
+import ai
+
+
+async def values():
+    async with ai.util.TaskGroup():
+        yield 1
+        yield 2
+
+
+async def main():
+    stream = values()
+    print(await anext(stream))  # 1
+    await stream.aclose()
+
+
+asyncio.run(main())
+```
+
+### maybe_aclosing
+
+```python signature=ai.util.maybe_aclosing
+@contextlib.asynccontextmanager
+async def maybe_aclosing(
+    iter: AsyncIterable[Any],
+) -> AsyncIterator[AsyncIterable[Any]]: ...
+```
+
+`maybe_aclosing` works like `contextlib.aclosing`, except it is a no-op when
+`iter` has no `aclose` attribute or `aclose` is `None`.
+
+## OrderedSet
+
+```python signature=ai.util.OrderedSet.__init__
+def __init__(self, iterable: Iterable[T] = ()) -> None: ...
+```
+
+```python signature=ai.util.OrderedSet.add
+def add(self, value: T) -> None: ...
+```
+
+```python signature=ai.util.OrderedSet.discard
+def discard(self, value: T) -> None: ...
+```
+
+`OrderedSet` is a `collections.abc.MutableSet` that preserves insertion order.
+Adding an element already in the set keeps its existing position.
+
+## FrozenMapping
+
+```python signature=ai.util.FrozenMapping.__init__
+def __init__(self, data: Mapping[K, V]) -> None: ...
+```
+
+`FrozenMapping` is a picklable read-only `collections.abc.Mapping` backed by a
+shallow copy of `data`.
+
+## AsyncContextManagerGenerator
+
+```python signature=ai.util.AsyncContextManagerGenerator.__init__
+def __init__(self, iter: AsyncGenerator[YieldT, SendT]) -> None: ...
+```
+
+```python signature=ai.util.AsyncContextManagerGenerator.__aiter__
+def __aiter__(self) -> AsyncIterator[YieldT]: ...
+```
+
+```python signature=ai.util.AsyncContextManagerGenerator.__anext__
+async def __anext__(self) -> YieldT: ...
+```
+
+```python signature=ai.util.AsyncContextManagerGenerator.aclose
+async def aclose(self) -> None: ...
+```
+
+```python signature=ai.util.AsyncContextManagerGenerator.asend
+async def asend(self, value: SendT, /) -> YieldT: ...
+```
+
+```python signature=ai.util.AsyncContextManagerGenerator.athrow
+async def athrow(self, *args: Any) -> YieldT: ...
+```
+
+```python signature=ai.util.AsyncContextManagerGenerator.__aenter__
+async def __aenter__(
+    self,
+) -> AsyncContextManagerGenerator[YieldT, SendT]: ...
+```
+
+```python signature=ai.util.AsyncContextManagerGenerator.__aexit__
+async def __aexit__(
+    self,
+    exc_type: type[BaseException] | None,
+    exc_value: BaseException | None,
+    traceback: TracebackType | None,
+) -> None: ...
+```
+
+`AsyncContextManagerGenerator` wraps an async generator so you can use it with
+`async with`, and awaits `aclose()` on exit.

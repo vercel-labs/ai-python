@@ -8,7 +8,11 @@ summary: Reference for ai.events.
 Streams and agents yield event objects from `ai.events`. This is the public
 event-model namespace, and events are Pydantic models.
 
-## Stream Events
+`ai.events` is an attribute on `ai`, not a submodule. Use `from ai import events` or `from ai.types.events import ...`, not `from ai.events import ...`.
+
+Events are shallowly frozen, and retained model events share the live `message` object. Call `event.model_copy(deep=True)` to keep a historical snapshot.
+
+## Stream events
 
 Model stream events inherit from `ModelEvent`.
 
@@ -18,13 +22,74 @@ event.usage
 event.provider_metadata
 ```
 
-Text events:
+```python schema=ai.events.BaseEvent
+class BaseEvent(pydantic.BaseModel):
+    replay: bool = False
+```
 
-- `StreamStart`
-- `TextStart`
-- `TextDelta`
-- `TextEnd`
-- `StreamEnd`
+```python schema=ai.events.ModelEvent
+class ModelEvent(BaseEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+```
+
+`replay` is excluded from serialization. `usage` is the latest provider-reported total, not an increment.
+
+### Text events
+
+```python schema=ai.events.StreamStart
+class StreamStart(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    kind: Literal['stream_start'] = 'stream_start'
+```
+
+```python schema=ai.events.TextStart
+class TextStart(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    block_id: str = ''
+    kind: Literal['text_start'] = 'text_start'
+```
+
+```python schema=ai.events.TextDelta
+class TextDelta(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    chunk: str
+    block_id: str = ''
+    kind: Literal['text_delta'] = 'text_delta'
+```
+
+```python schema=ai.events.TextEnd
+class TextEnd(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    block_id: str = ''
+    kind: Literal['text_end'] = 'text_end'
+```
+
+```python schema=ai.events.StreamEnd
+class StreamEnd(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    kind: Literal['stream_end'] = 'stream_end'
+    finish_reason: str | None = None
+    response_id: str | None = None
+    response_model: str | None = None
+```
 
 `StreamEnd` carries the final response metadata. New in 0.4.0:
 
@@ -34,42 +99,238 @@ Text events:
 - `response_model`: The model that produced the response. It can differ from
   the requested model under gateway routing or fallbacks.
 
-Reasoning events:
+### Reasoning events
 
-- `ReasoningStart`
-- `ReasoningDelta`
-- `ReasoningEnd`
+```python schema=ai.events.ReasoningStart
+class ReasoningStart(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    block_id: str = ''
+    kind: Literal['reasoning_start'] = 'reasoning_start'
+```
 
-Tool events:
+```python schema=ai.events.ReasoningDelta
+class ReasoningDelta(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    chunk: str
+    block_id: str = ''
+    kind: Literal['reasoning_delta'] = 'reasoning_delta'
+```
 
-- `ToolStart`
-- `ToolDelta`
-- `ToolEnd`
-- `BuiltinToolStart`
-- `BuiltinToolDelta`
-- `BuiltinToolEnd`
-- `BuiltinToolResult`
+```python schema=ai.events.ReasoningEnd
+class ReasoningEnd(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    block_id: str = ''
+    kind: Literal['reasoning_end'] = 'reasoning_end'
+```
 
-File events:
+### Tool events
 
-- `FileEvent`
+```python schema=ai.events.ToolStart
+class ToolStart(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    tool_call_id: str = ''
+    tool_name: str = ''
+    kind: Literal['tool_start'] = 'tool_start'
+```
+
+```python schema=ai.events.ToolDelta
+class ToolDelta(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    chunk: str
+    tool_call_id: str = ''
+    kind: Literal['tool_delta'] = 'tool_delta'
+```
+
+```python schema=ai.events.ToolEnd
+class ToolEnd(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    tool_call: messages.ToolCallPart
+    tool_call_id: str = ''
+    kind: Literal['tool_end'] = 'tool_end'
+```
+
+```python schema=ai.events.BuiltinToolStart
+class BuiltinToolStart(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    tool_call_id: str = ''
+    tool_name: str = ''
+    kind: Literal['builtin_tool_start'] = 'builtin_tool_start'
+```
+
+```python schema=ai.events.BuiltinToolDelta
+class BuiltinToolDelta(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    chunk: str
+    tool_call_id: str = ''
+    kind: Literal['builtin_tool_delta'] = 'builtin_tool_delta'
+```
+
+```python schema=ai.events.BuiltinToolEnd
+class BuiltinToolEnd(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    tool_call: messages.BuiltinToolCallPart
+    tool_call_id: str = ''
+    kind: Literal['builtin_tool_end'] = 'builtin_tool_end'
+```
+
+```python schema=ai.events.BuiltinToolResult
+class BuiltinToolResult(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    result: messages.BuiltinToolReturnPart
+    tool_call_id: str = ''
+    kind: Literal['builtin_tool_result'] = 'builtin_tool_result'
+```
+
+### File events
+
+```python schema=ai.events.FileEvent
+class FileEvent(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    block_id: str = ''
+    media_type: str
+    data: str | bytes
+    filename: str | None = None
+    kind: Literal['file'] = 'file'
+```
+
+`FileEvent` carries a complete file, and `bytes` values in `data` serialize as base64 strings in JSON.
 
 Stream event union:
 
 - `Event`: union of all model stream events above.
 
-## Agent Events
+## Agent events
 
 Agents can emit event values that are not raw provider stream events.
 
+```python schema=ai.events.ToolCallResult
+class ToolCallResult(BaseEvent):
+    replay: bool = False
+    message: messages.Message
+    results: Sequence[messages.ToolResultPart]
+    exception: BaseException | None = None
+    kind: Literal['tool_call_result'] = 'tool_call_result'
+```
+
 - `ToolCallResult`: Carries the tool result message and result parts.
+
+`exception` holds a caught tool exception at runtime and is excluded from serialization.
+
+```python schema=ai.events.PartialToolCallResult
+class PartialToolCallResult(BaseEvent):
+    replay: bool = False
+    tool_call_id: str | None = None
+    tool_name: str | None = None
+    label: object = None
+    value: Any = None
+    aggregator_factory: Callable[[], Aggregator[Any, Any, Any]] | None = None
+    kind: Literal['partial_tool_call_result'] = 'partial_tool_call_result'
+```
+
+```python signature=ai.events.PartialToolCallResult.key
+def key(self) -> object:
+    ...
+```
+
 - `PartialToolCallResult`: Carries values yielded by streaming tools and
   `yield_from`.
+
+`key()` returns `(tool_call_id, label)`, and `aggregator_factory` is excluded from serialization.
+
+```python schema=ai.events.HookEvent
+class HookEvent(BaseEvent):
+    replay: bool = False
+    message: messages.Message
+    hook: messages.HookPart[Any]
+    kind: Literal['hook'] = 'hook'
+```
+
+```python schema=ai.events.PendingHookEvent
+class PendingHookEvent(HookEvent):
+    replay: bool = False
+    message: messages.Message
+    hook: messages.HookPart[Any]
+    kind: Literal['hook'] = 'hook'
+```
+
+```python schema=ai.events.ResolvedHookEvent
+class ResolvedHookEvent(HookEvent):
+    replay: bool = False
+    message: messages.Message
+    hook: messages.HookPart[Any]
+    kind: Literal['hook'] = 'hook'
+```
+
+```python schema=ai.events.CancelledHookEvent
+class CancelledHookEvent(HookEvent):
+    replay: bool = False
+    message: messages.Message
+    hook: messages.HookPart[Any]
+    kind: Literal['hook'] = 'hook'
+```
+
+```python signature=ai.events.HookEvent.for_hook
+def for_hook(message: messages.Message, hook: messages.HookPart[Any]) -> HookEvent:
+    ...
+```
+
 - `HookEvent`: Carries an internal hook message and `HookPart`. Every
-  instance is one of the per-status subclasses — `PendingHookEvent`,
-  `ResolvedHookEvent`, or `CancelledHookEvent` — so match on the subclass
+  instance is one of the per-status subclasses (`PendingHookEvent`,
+  `ResolvedHookEvent`, or `CancelledHookEvent`), so match on the subclass
   instead of checking `hook.status`.
+
+Direct `HookEvent(...)` construction raises `TypeError`. Use `HookEvent.for_hook` or a per-status subclass instead.
+
+```python schema=ai.events.RunBlocked
+class RunBlocked(BaseEvent):
+    replay: bool = False
+    hooks: tuple[messages.HookPart[Any], ...] = ()
+    kind: Literal['run_blocked'] = 'run_blocked'
+```
+
 - `RunBlocked`: Emitted when the run is blocked on deferred hooks.
+
+There is no mirror unblocked event. The next `ResolvedHookEvent` or `CancelledHookEvent` signals that the run resumed.
+
+```python schema=ai.events.Retry
+class Retry(BaseEvent):
+    replay: bool = False
+    kind: Literal['retry'] = 'retry'
+```
+
 - `Retry`: Discards everything since the most recent `StreamStart`: the
   in-progress assistant message and any tool results for it. The
   library does not emit this yet; it is for custom loops that retry a model
@@ -88,7 +349,56 @@ Agent event union:
   `kind: "hook"`; validating against `HookEvent` dispatches to the
   per-status subclass from `hook.status`.
 
+## MessageHydrator
+
+```python signature=ai.events.MessageHydrator.__init__
+def __init__(self, seed_message: messages.Message | None=None) -> None:
+    ...
+```
+
+```python signature=ai.events.MessageHydrator.feed
+def feed[T: BaseEvent](self, event: T) -> T:
+    ...
+```
+
+`MessageHydrator` reconstructs `Message` objects from a sequential event stream and sets `message`, `messages`, `messages_by_id`, `ended`, `finish_reason`, `response_id`, and `response_model`. Feed events in producer order, and `feed` returns each event stamped with the hydrated `message`. Raises `ValueError` if the first real model event has a different message ID than `seed_message`.
+
+```python test
+import ai
+
+hydrator = ai.events.MessageHydrator()
+for event in (
+    ai.events.StreamStart(),
+    ai.events.TextStart(block_id="t1"),
+    ai.events.TextDelta(block_id="t1", chunk="Hello"),
+    ai.events.TextEnd(block_id="t1"),
+    ai.events.StreamEnd(finish_reason="stop"),
+):
+    hydrator.feed(event)
+
+print(hydrator.message.text, hydrator.finish_reason)  # Hello stop
+```
+
+## RunStateTracker
+
+```python signature=ai.events.RunStateTracker.__init__
+def __init__(self) -> None:
+    ...
+```
+
+```python signature=ai.events.RunStateTracker.feed
+def feed(self, event: AgentEvent) -> RunBlocked | None:
+    ...
+```
+
+`RunStateTracker` folds an ordered event stream into `blocked` and `deferred_hooks` state. `feed` returns `RunBlocked` only on the transition into the blocked state. Custom tool gating must pass `tool_call_id` to `ai.hook()`, or in-flight tool calls suppress `RunBlocked`.
+
 ## drop_discarded
+
+```python signature=ai.events.drop_discarded
+async def drop_discarded[E: BaseEvent](events: AsyncIterable[E]) -> AsyncGenerator[E]:
+    ...
+```
 
 A tool scheduled for a response that later gets retried can still produce
 output after the `Retry`, for example when the tool runs in a separate durable
@@ -109,6 +419,26 @@ event streams need it.
 
 ## Aggregator
 
+```python signature=ai.events.Aggregator.feed
+def feed(self, item: Item) -> None:
+    ...
+```
+
+```python signature=ai.events.Aggregator.snapshot
+def snapshot(self) -> Result:
+    ...
+```
+
+```python signature=ai.events.Aggregator.get_model_input
+def get_model_input(self) -> ModelInput:
+    ...
+```
+
+```python signature=ai.events.Aggregator.to_model_input
+def to_model_input(snapshot: Result) -> ModelInput:
+    ...
+```
+
 `Aggregator[Item, Result, ModelInput]` is the interface used by streaming tools
 and `yield_from`.
 
@@ -123,3 +453,9 @@ class MyAggregator(ai.events.Aggregator[Item, Result, ModelInput]):
 
 `snapshot()` is the rich value stored in tool results. `get_model_input()` is
 the value sent back to the model.
+
+By default, `get_model_input()` calls `type(self).to_model_input(self.snapshot())`.
+
+## OmitEventMessages
+
+Wrapping a type with `OmitEventMessages[T]` serializes model-event `message` fields as `{"id": message.id}`, which deserialize as empty assistant message shells for reconstruction with `MessageHydrator`.

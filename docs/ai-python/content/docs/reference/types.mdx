@@ -14,25 +14,86 @@ helper modules that do not have a shorter public alias.
 `ai.types.media` contains URL, data URL, media type inference, and magic-byte
 detection helpers.
 
-URL helpers:
+### URL helpers
 
-- `is_url`
-- `is_downloadable_url`
-- `split_data_url`
+```python signature=ai.types.media.is_url
+def is_url(data: str) -> bool: ...
+```
 
-Encoding helpers:
+Returns `True` for `http://`, `https://`, and `data:` prefixes (case-sensitive).
 
-- `data_to_base64`
-- `data_to_data_url`
+```python signature=ai.types.media.is_downloadable_url
+def is_downloadable_url(data: str) -> bool: ...
+```
 
-Media type helpers:
+Returns `True` for `http://` and `https://` prefixes only, excluding `data:` URLs.
 
-- `infer_media_type`
-- `detect_media_type`
-- `detect_image_media_type`
-- `detect_audio_media_type`
+```python signature=ai.types.media.split_data_url
+def split_data_url(url: str) -> tuple[str | None, str | None]: ...
+```
+
+Splits a `data:` URL at the first comma into `(media_type, content)`. Returns `(None, None)` when the `data:` prefix or comma is missing, and replaces an empty media type or content with `None`.
+
+### Encoding helpers
+
+```python signature=ai.types.media.data_to_base64
+def data_to_base64(data: str | bytes) -> str: ...
+```
+
+Encodes `bytes` as ASCII base64, extracts content from a `data:` URL when non-empty, and returns other strings unchanged.
+
+```python signature=ai.types.media.data_to_data_url
+def data_to_data_url(data: str | bytes, media_type: str) -> str: ...
+```
+
+Returns existing URLs unchanged. Wraps `bytes` or base64 strings as `data:{media_type};base64,...`.
+
+### Media type helpers
+
+```python signature=ai.types.media.infer_media_type
+def infer_media_type(url: str) -> str: ...
+```
+
+Reads the media type from a `data:` prefix or guesses from the URL extension via `mimetypes.guess_type`. Raises `ValueError` if neither succeeds.
+
+```python signature=ai.types.media.detect_media_type
+def detect_media_type(
+    data: bytes | str,
+    signatures: list[_Signature],
+) -> str | None: ...
+```
+
+```python signature=ai.types.media.detect_image_media_type
+def detect_image_media_type(data: bytes | str) -> str | None: ...
+```
+
+```python signature=ai.types.media.detect_audio_media_type
+def detect_audio_media_type(data: bytes | str) -> str | None: ...
+```
+
+```python signature=ai.types.media.detect_video_media_type
+def detect_video_media_type(data: bytes | str) -> str | None: ...
+```
+
+Pass raw bytes or a base64 string, not an HTTP or `data:` URL. Each entry in `signatures` is `(media_type, byte_prefix)`, and `None` in `byte_prefix` matches any byte. Detection reads at most the first 24 decoded bytes, and the first matching entry wins. Decode failures or unmatched inputs return `None`.
+
+The wrappers match `IMAGE_SIGNATURES` (GIF, PNG, JPEG, WebP, BMP, TIFF, AVIF, HEIC), `AUDIO_SIGNATURES` (MPEG, WAV, Ogg, FLAC, AAC, MP4, WebM, with leading ID3v2 tags stripped), and `VIDEO_SIGNATURES` (MP4, WebM, QuickTime, AVI).
 
 ## ai.types.usage
+
+```python schema=ai.types.usage.Usage
+class Usage(pydantic.BaseModel):
+    input_tokens: int = 0
+    output_tokens: int = 0
+    reasoning_tokens: int | None = None
+    cache_read_tokens: int | None = None
+    cache_write_tokens: int | None = None
+    raw: dict[str, Any] | None = None
+```
+
+```python signature=ai.types.usage.Usage.__add__
+def __add__(self, other: Usage) -> Usage: ...
+```
 
 `Usage` is normalized token usage from a single model call.
 
@@ -47,3 +108,7 @@ usage.total_tokens
 ```
 
 Use `usage_a + usage_b` to accumulate usage across calls.
+
+`Usage` is frozen. `input_tokens` includes both cached and uncached input tokens, `total_tokens` returns `input_tokens + output_tokens`, and `None` on optional breakdown fields means not reported rather than zero.
+
+Addition treats `None` as zero for an optional breakdown unless both operands are `None`, and sets `raw=None`.

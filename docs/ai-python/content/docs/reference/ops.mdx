@@ -8,7 +8,19 @@ summary: Reference for image, video, speech, embedding, transcription, reranking
 `ai.ops` contains model operations that return standalone values instead of
 language-model messages.
 
+Each operation raises `NotImplementedError` when the model's provider does not
+support it.
+
 ## Item
+
+```python schema=ai.ops.Item
+class Item[T](pydantic.BaseModel):
+    value: T
+    usage: types.usage.Usage | None = None
+    warnings: list[Warning] = []
+    metadata: dict[str, Any] | None = None
+    provider_metadata: dict[str, Any] | None = None
+```
 
 Every operation returns `Item[T]`.
 
@@ -24,6 +36,15 @@ Fields:
 
 ## Warning
 
+```python schema=ai.ops.Warning
+class Warning(pydantic.BaseModel):
+    kind: str = 'other'
+    message: str | None = None
+    feature: str | None = None
+    setting: str | None = None
+    details: str | None = None
+```
+
 A warning reported while running an operation, such as an unsupported or
 partially applied feature.
 
@@ -38,24 +59,32 @@ Fields:
 
 ## generate_image
 
-```python
-await ai.ops.generate_image(
-    model,
-    prompt,
+```python signature=ai.ops.generate_image
+async def generate_image(
+    model: model_.Model,
+    prompt: str | ImagePrompt,
     *,
-    params=None,
-)
+    params: ImageParams | None = None,
+) -> items.Item[list[types.messages.FilePart]]:
+    ...
 ```
 
-Arguments:
+```python
+model = ai.get_model("google/imagen-4.0-generate-001")
 
-- `model`: Image model.
-- `prompt`: Text prompt as a string, or an `ImagePrompt`.
-- `params`: Optional `ImageParams`.
+result = await ai.ops.generate_image(model, "A sunset over Tokyo")
+result.value  # list[FilePart]
+```
 
-Returns `Item[list[FilePart]]`.
+### ImagePrompt
 
-`ImagePrompt` fields:
+```python schema=ai.ops.ImagePrompt
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class ImagePrompt:
+    text: str | None = None
+    images: Sequence[types.messages.FilePart | bytes | str] = ()
+    mask: types.messages.FilePart | bytes | str | None = None
+```
 
 - `text`: Text prompt. Optional for operations that do not need one, such as
   upscaling.
@@ -63,7 +92,17 @@ Returns `Item[list[FilePart]]`.
   `FilePart`, raw bytes, or a URL or base64 string.
 - `mask`: Mask image for inpainting operations.
 
-`ImageParams` fields:
+### ImageParams
+
+```python schema=ai.ops.ImageParams
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class ImageParams:
+    n: int = 1
+    size: str | None = None
+    aspect_ratio: str | None = None
+    seed: int | None = None
+    provider_options: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+```
 
 - `n`: Number of images. The default is `1`.
 - `size`: Image size such as `"1024x1024"`.
@@ -73,24 +112,33 @@ Returns `Item[list[FilePart]]`.
 
 ## generate_video
 
-```python
-await ai.ops.generate_video(
-    model,
-    prompt,
+```python signature=ai.ops.generate_video
+async def generate_video(
+    model: model_.Model,
+    prompt: str | VideoPrompt,
     *,
-    params=None,
-)
+    params: VideoParams | None = None,
+) -> items.Item[list[types.messages.FilePart]]:
+    ...
 ```
 
-Arguments:
+```python
+model = ai.get_model("google/veo-3.0-generate-001")
 
-- `model`: Video model.
-- `prompt`: Text prompt as a string, or a `VideoPrompt`.
-- `params`: Optional `VideoParams`.
+result = await ai.ops.generate_video(model, "A cat walking on a beach")
+result.value  # list[FilePart]
+```
 
-Returns `Item[list[FilePart]]`.
+### VideoPrompt
 
-`VideoPrompt` fields:
+```python schema=ai.ops.VideoPrompt
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class VideoPrompt:
+    text: str | None = None
+    image: types.messages.FilePart | bytes | str | None = None
+    frame_images: Sequence[FrameImage] = ()
+    references: Sequence[types.messages.FilePart | bytes | str] = ()
+```
 
 - `text`: Text prompt.
 - `image`: Input image for image-to-video generation, used as the starting
@@ -100,13 +148,33 @@ Returns `Item[list[FilePart]]`.
 - `references`: Reference images or videos for reference-to-video generation.
   Cannot be combined with `frame_images`.
 
-`FrameImage` fields:
+### FrameImage
+
+```python schema=ai.ops.FrameImage
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class FrameImage:
+    image: types.messages.FilePart | bytes | str
+    frame_type: Literal['first_frame', 'last_frame']
+```
 
 - `image`: The image as a `FilePart`, raw bytes, or a URL or base64 string.
 - `frame_type`: `"first_frame"` to animate from the image, or `"last_frame"`
   to animate towards it.
 
-`VideoParams` fields:
+### VideoParams
+
+```python schema=ai.ops.VideoParams
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class VideoParams:
+    n: int = 1
+    aspect_ratio: str | None = None
+    resolution: str | None = None
+    duration: int | None = None
+    fps: int | None = None
+    seed: int | None = None
+    generate_audio: bool | None = None
+    provider_options: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+```
 
 - `n`: Number of videos. The default is `1`.
 - `aspect_ratio`: Aspect ratio such as `"16:9"`.
@@ -120,29 +188,46 @@ Returns `Item[list[FilePart]]`.
 
 ## generate_audio
 
-```python
-await ai.ops.generate_audio(
-    model,
-    prompt,
+```python signature=ai.ops.generate_audio
+async def generate_audio(
+    model: model_.Model,
+    prompt: str | AudioPrompt,
     *,
-    params=None,
-)
+    params: AudioParams | None = None,
+) -> items.Item[list[types.messages.FilePart]]:
+    ...
 ```
 
-Arguments:
+```python
+model = ai.get_model("openai/tts-1")
 
-- `model`: Speech model.
-- `prompt`: The text to speak as a string, or an `AudioPrompt`.
-- `params`: Optional `AudioParams`.
+result = await ai.ops.generate_audio(model, "Hello from the AI SDK!")
+result.value  # list[FilePart]
+```
 
-Returns `Item[list[FilePart]]`.
+### AudioPrompt
 
-`AudioPrompt` fields:
+```python schema=ai.ops.AudioPrompt
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class AudioPrompt:
+    text: str
+    instructions: str | None = None
+```
 
 - `text`: The text to convert to speech.
 - `instructions`: Instructions for tone, emotion, or delivery.
 
-`AudioParams` fields:
+### AudioParams
+
+```python schema=ai.ops.AudioParams
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class AudioParams:
+    voice: str | None = None
+    output_format: str | None = None
+    speed: float | None = None
+    language: str | None = None
+    provider_options: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+```
 
 - `voice`: Provider voice ID or name.
 - `output_format`: Audio format such as `"mp3"` or `"wav"`.
@@ -152,55 +237,89 @@ Returns `Item[list[FilePart]]`.
 
 ## embed
 
-```python
-await ai.ops.embed(
-    model,
-    values,
+```python signature=ai.ops.embed
+async def embed(
+    model: model_.Model,
+    values: list[str],
     *,
-    params=None,
-)
+    params: EmbedParams | None = None,
+) -> items.Item[list[list[float]]]:
+    ...
 ```
 
-Arguments:
+```python
+model = ai.get_model("openai/text-embedding-3-small")
 
-- `model`: Embedding model.
-- `values`: Text strings to embed.
-- `params`: Optional `EmbedParams`.
+result = await ai.ops.embed(model, ["hello", "world"])
+result.value  # list[list[float]], same order as the input
+```
 
 Returns `Item[list[list[float]]]` with one vector per input string, in input
 order.
+
+### EmbedParams
+
+```python schema=ai.ops.EmbedParams
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class EmbedParams:
+    provider_options: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+```
 
 `EmbedParams` contains `provider_options`, keyed by provider name.
 
 ## transcribe
 
-```python
-await ai.ops.transcribe(
-    model,
-    audio,
+```python signature=ai.ops.transcribe
+async def transcribe(
+    model: model_.Model,
+    audio: types.messages.FilePart | bytes,
     *,
-    params=None,
-)
+    params: TranscribeParams | None = None,
+) -> items.Item[Transcription]:
+    ...
 ```
 
-Arguments:
+```python
+model = ai.get_model("openai/whisper-1")
+audio = pathlib.Path("speech.mp3").read_bytes()
 
-- `model`: Transcription model.
-- `audio`: Audio as a `FilePart` or raw bytes.
-- `params`: Optional `TranscribeParams`.
+result = await ai.ops.transcribe(model, audio)
+result.value.text  # the transcript
+```
 
-Returns `Item[Transcription]`.
+### TranscribeParams
+
+```python schema=ai.ops.TranscribeParams
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class TranscribeParams:
+    provider_options: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+```
 
 `TranscribeParams` contains `provider_options`, keyed by provider name.
 
-`Transcription` fields:
+### Transcription
+
+```python schema=ai.ops.Transcription
+class Transcription(pydantic.BaseModel):
+    text: str
+    segments: list[TranscriptionSegment] = []
+    language: str | None = None
+    duration_seconds: float | None = None
+```
 
 - `text`: Complete transcript.
 - `segments`: Timed `TranscriptionSegment` values when reported.
 - `language`: Detected ISO 639-1 language code when reported.
 - `duration_seconds`: Total input duration when reported.
 
-`TranscriptionSegment` fields:
+### TranscriptionSegment
+
+```python schema=ai.ops.TranscriptionSegment
+class TranscriptionSegment(pydantic.BaseModel):
+    text: str
+    start_second: float
+    end_second: float
+```
 
 - `text`: Segment text.
 - `start_second`: Segment start time.
@@ -208,33 +327,48 @@ Returns `Item[Transcription]`.
 
 ## rerank
 
-```python
-await ai.ops.rerank(
-    model,
-    documents,
-    query,
+```python signature=ai.ops.rerank
+async def rerank(
+    model: model_.Model,
+    documents: list[str] | list[dict[str, Any]],
+    query: str,
     *,
-    params=None,
-)
+    params: RerankParams | None = None,
+) -> items.Item[list[RankedDocument]]:
+    ...
 ```
 
-Arguments:
+```python
+model = ai.get_model("cohere/rerank-v3.5")
+documents = ["Paris is in France.", "Tokyo is in Japan."]
 
-- `model`: Reranking model.
-- `documents`: Text strings or JSON objects to rank.
-- `query`: Query used to score the documents.
-- `params`: Optional `RerankParams`.
+result = await ai.ops.rerank(model, documents, "capital of Japan")
+[documents[r.index] for r in result.value]  # most relevant first
+```
 
 Returns `Item[list[RankedDocument]]`, ordered by descending relevance score.
 Passing an empty document list returns an empty result without calling the
 provider.
 
-`RerankParams` fields:
+### RerankParams
+
+```python schema=ai.ops.RerankParams
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class RerankParams:
+    top_n: int | None = None
+    provider_options: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+```
 
 - `top_n`: Maximum number of results. The default returns all documents.
 - `provider_options`: Provider-specific options keyed by provider name.
 
-`RankedDocument` fields:
+### RankedDocument
+
+```python schema=ai.ops.RankedDocument
+class RankedDocument(pydantic.BaseModel):
+    index: int
+    score: float
+```
 
 - `index`: Position of the document in the original input list.
 - `score`: Relevance score for the query.
@@ -244,31 +378,85 @@ provider.
 Decision questions, answers, `DecisionInput`, and `DecideParams` live
 under `ai.ops.experimental`.
 
-```python
-await ai.ops.experimental.decide(
-    model,
-    state,
-    questions,
+This namespace is experimental and may change or be removed.
+
+The old `evaluate`, `EvaluationInput`, `EvaluationParams`, and `Noul*` names,
+`type="noul"`, and `PredicateAnswer.noul` still work but emit a
+`DeprecationWarning`.
+
+```python signature=ai.ops.experimental.decide
+@overload
+async def decide[AnswerT: pydantic.BaseModel](
+    model: model_.Model,
+    state: DecisionInput,
+    questions: pydantic.BaseModel,
     *,
-    output_type=Answers,
-    params=None,
-)
+    output_type: type[AnswerT],
+    params: DecideParams | None = None,
+) -> items.Item[AnswerT]:
+    ...
+
+@overload
+async def decide(
+    model: model_.Model,
+    state: DecisionInput,
+    questions: Mapping[str, pydantic.BaseModel],
+    *,
+    output_type: None = None,
+    params: DecideParams | None = None,
+) -> items.Item[dict[str, _Answer]]:
+    ...
+
+async def decide(
+    model: model_.Model,
+    state: DecisionInput,
+    questions: pydantic.BaseModel | Mapping[str, pydantic.BaseModel],
+    *,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: DecideParams | None = None,
+) -> items.Item[Any]:
+    ...
 ```
 
 Arguments:
 
-- `model`: Decision model.
-- `state`: Shared JSON-compatible string, object, or array.
+- `state`: Shared `DecisionInput` (text, a `FilePart`, or JSON mapping or
+  sequence with `FilePart` values at any depth).
 - `questions`: A nonempty Pydantic model or mapping whose fields contain
   `ChoiceQuestion`, `ScoreQuestion`, or `PredicateQuestion` values.
 - `output_type`: Required with a Pydantic question model. It must be a Pydantic
-  model class with the same fields and corresponding answer types. Omit it with
-  mapped questions.
-- `params`: Optional `DecideParams`.
+  model class with the same fields and corresponding answer types, optionally
+  unioned with `RefusalAnswer` to accept refusals. Omit it with mapped
+  questions.
 
-Pydantic questions return `Item[Answers]`, whose value is an instance of
-`output_type`. Mapped questions return
-`Item[dict[str, ChoiceAnswer | ScoreAnswer | PredicateAnswer]]`:
+Pydantic questions return `Item[AnswerT]`, whose value is an instance of
+`output_type`:
+
+```python
+class Questions(pydantic.BaseModel):
+    requests_refund: ai.ops.experimental.PredicateQuestion
+
+
+class Answers(pydantic.BaseModel):
+    requests_refund: ai.ops.experimental.PredicateAnswer
+
+
+result = await ai.ops.experimental.decide(
+    ai.get_model("typesafe-ai/jev"),
+    {"message": "Please refund the duplicate charge."},
+    Questions(
+        requests_refund=ai.ops.experimental.PredicateQuestion(
+            instructions="Is the customer requesting a refund?",
+        ),
+    ),
+    output_type=Answers,
+)
+result.value.requests_refund
+```
+
+Mapped questions return
+`Item[dict[str, ChoiceAnswer | ScoreAnswer | PredicateAnswer | RefusalAnswer]]`
+and accept refusals on every question:
 
 ```python
 result = await ai.ops.experimental.decide(
@@ -284,32 +472,127 @@ for question_id, answer in result.value.items():
     print(question_id, answer)
 ```
 
+Raises `pydantic.ValidationError` for invalid `state` or provider answers,
+`TypeError` for mismatched question and output models or non-question values,
+and `ValueError` for empty questions, mismatched provider answer IDs, or an
+unaccepted refusal in typed mode.
+
 Provider-declared rounding is available under `result.metadata["rounding"]`.
 
-Question and answer types:
+### DecisionInput
 
-- `ChoiceQuestion`: Selects one key from a nonempty `criteria` mapping.
-  `ChoiceAnswer` contains the selected `choice` and an optional complete
-  `probabilities` distribution.
-- `ScoreQuestion`: Scores at least two ordered `criteria` levels, starting at
-  index `0`. `ScoreAnswer` contains a fractional `score` and an optional complete
-  `probabilities` distribution keyed by string indices. With a distribution,
-  `score` is its probability-weighted mean.
-- `PredicateQuestion`: Estimates whether its instructions are true. Its optional
-  `criteria` mapping can describe `"true"` and `"false"`. `PredicateAnswer.probability`
-  is the estimated probability of true, not confidence in either outcome.
+`state`, question `instructions`, and non-null criteria descriptions accept
+`DecisionInput`, which is a string, a `FilePart`, or a JSON mapping or sequence
+that may contain `FilePart` values at any depth. Plain strings are always text,
+never file URLs, so wrap URLs or bytes in `ai.file_part(...)`. Nested keys are
+model input and have no SDK-defined meaning.
+
+### DecideParams
+
+```python schema=ai.ops.experimental.DecideParams
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class DecideParams:
+    provider_options: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+```
+
+`DecideParams` contains `provider_options`, keyed by provider name.
+
+### ChoiceQuestion
+
+```python schema=ai.ops.experimental.ChoiceQuestion
+class ChoiceQuestion(pydantic.BaseModel):
+    instructions: DecisionInput
+    criteria: Annotated[dict[str, DecisionInput | None], pydantic.Field(min_length=1)]
+    type: Literal['choice'] = 'choice'
+```
+
+`ChoiceQuestion` selects one key from a nonempty `criteria` mapping.
+
+### ScoreQuestion
+
+```python schema=ai.ops.experimental.ScoreQuestion
+class ScoreQuestion(pydantic.BaseModel):
+    instructions: DecisionInput
+    criteria: Annotated[list[DecisionInput | None], pydantic.Field(min_length=2)]
+    type: Literal['score'] = 'score'
+```
+
+`ScoreQuestion` scores at least two ordered `criteria` levels, starting at
+index `0`.
+
+### PredicateQuestion
+
+```python schema=ai.ops.experimental.PredicateQuestion
+class PredicateQuestion(pydantic.BaseModel):
+    instructions: DecisionInput
+    criteria: PredicateCriteria | None = None
+    type: Literal['predicate'] = 'predicate'
+```
+
+`PredicateQuestion` estimates whether its instructions are true. Its optional
+`criteria` mapping can describe `"true"` and `"false"`.
+
+### PredicateCriteria
+
+```python schema=ai.ops.experimental.PredicateCriteria
+class PredicateCriteria(TypedDict, total=False):
+    true: DecisionInput | None
+    false: DecisionInput | None
+```
+
+`PredicateCriteria` supplies optional descriptions for the `"true"` and
+`"false"` outcomes of a `PredicateQuestion`.
+
+### ChoiceAnswer
+
+```python schema=ai.ops.experimental.ChoiceAnswer
+class ChoiceAnswer(pydantic.BaseModel):
+    type: Literal['choice'] = 'choice'
+    choice: str
+    probabilities: dict[str, Probability] | None = None
+    confidence: Probability | None = None
+```
+
+`ChoiceAnswer` contains the selected `choice` and an optional complete
+`probabilities` distribution. `Probability` is a finite float in `[0, 1]`.
+
+### ScoreAnswer
+
+```python schema=ai.ops.experimental.ScoreAnswer
+class ScoreAnswer(pydantic.BaseModel):
+    type: Literal['score'] = 'score'
+    score: ScoreValue
+    probabilities: dict[str, Probability] | None = None
+    confidence: Probability | None = None
+```
+
+`ScoreAnswer` contains a fractional `score` (finite float `ScoreValue`) and an
+optional complete `probabilities` distribution keyed by string indices. With a
+distribution, `score` is its probability-weighted mean.
 
 `ChoiceAnswer.confidence` and `ScoreAnswer.confidence` expose a value from 0 to 1
 when the provider supplies it, or `None` otherwise. For TypeSafe through AI Gateway,
 these values come from `provider_metadata["typesafe"]["confidence"]`, which is also
 preserved on the result. Predicate answers have no separate confidence field.
 
-Instructions accept strings, JSON objects, or JSON arrays. Criteria descriptions
-accept the same values or `None`. Nested keys are model input and have no
-SDK-defined meaning.
+### PredicateAnswer
 
-`DecideParams` contains `provider_options`, keyed by provider name.
+```python schema=ai.ops.experimental.PredicateAnswer
+class PredicateAnswer(pydantic.BaseModel):
+    type: Literal['predicate'] = 'predicate'
+    probability: Probability
+```
 
-The old `evaluate`, `EvaluationInput`, `EvaluationParams`, and `Noul*` names,
-`type="noul"`, and `PredicateAnswer.noul` still work but emit a
-`DeprecationWarning`.
+`PredicateAnswer.probability` is the estimated probability of true, not
+confidence in either outcome.
+
+### RefusalAnswer
+
+```python schema=ai.ops.experimental.RefusalAnswer
+class RefusalAnswer(pydantic.BaseModel):
+    type: Literal['refusal'] = 'refusal'
+```
+
+A provider returns `RefusalAnswer` when it declines to answer a question,
+either in mapped mode or when a typed output field is annotated as
+`XAnswer | RefusalAnswer`.

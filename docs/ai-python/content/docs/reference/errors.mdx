@@ -7,26 +7,76 @@ summary: Reference for ai.errors.
 
 `ai.errors` contains the framework and provider error hierarchy.
 
-## Base Errors
+Error classes in other modules, such as `ai.external.ExternalHarnessError` and `ai.models.core.helpers.files.DownloadError`, also inherit from `AIError`.
+
+```text
+Exception
+└── AIError
+    ├── ConfigurationError
+    │   └── InstallationError
+    ├── UnsupportedProviderError
+    └── ProviderError
+        ├── ProviderNotConfiguredError
+        └── ProviderAPIError
+            ├── ProviderConnectionError
+            │   └── ProviderTimeoutError
+            ├── ProviderResponseError
+            │   └── ProviderIncompleteResponseError
+            └── ProviderStatusError
+                ├── ProviderBadRequestError
+                ├── ProviderAuthenticationError
+                ├── ProviderPermissionDeniedError
+                ├── ProviderNotFoundError
+                │   └── ProviderModelNotFoundError
+                ├── ProviderConflictError
+                ├── ProviderRequestTooLargeError
+                ├── ProviderUnprocessableEntityError
+                ├── ProviderRateLimitError
+                └── ProviderInternalServerError
+                    ├── ProviderServiceUnavailableError
+                    ├── ProviderDeadlineExceededError
+                    └── ProviderOverloadedError
+```
+
+## Base errors
 
 Base errors are not tied to a provider HTTP response.
 
-- `AIError`
-- `ConfigurationError`
-- `InstallationError`
-- `UnsupportedProviderError`
+```python signature=ai.errors.UnsupportedProviderError.__init__
+def __init__(self, provider_id: str) -> None: ...
+```
 
-## Provider Errors
+## Provider errors
 
 Provider errors represent failures raised by model providers.
 
-- `ProviderError`
-- `ProviderNotConfiguredError`
-- `ProviderAPIError`
-- `ProviderConnectionError`
-- `ProviderTimeoutError`
-- `ProviderResponseError`
-- `ProviderIncompleteResponseError` (also available as `ai.ProviderIncompleteResponseError`)
+`ProviderIncompleteResponseError` is also available as `ai.ProviderIncompleteResponseError`.
+
+```python signature=ai.errors.ProviderError.__init__
+def __init__(
+    self,
+    message: str = "Provider request failed",
+    *,
+    provider: str | None = None,
+) -> None: ...
+```
+
+```python signature=ai.errors.ProviderAPIError.__init__
+def __init__(
+    self,
+    message: str = "Provider request failed",
+    *,
+    provider: str | None = None,
+    request_id: str | None = None,
+    http_context: HTTPErrorContext | None = None,
+    body: object | None = None,
+    code: str | None = None,
+    param: str | None = None,
+    error_type: str | None = None,
+    is_retryable: bool | None = None,
+    retry_after: float | None = None,
+) -> None: ...
+```
 
 `ProviderAPIError` includes `request_id`, `http_context`, `body`, `code`,
 `param`, `type`, `is_retryable`, and `retry_after`.
@@ -41,24 +91,29 @@ credential errors are not. Generic API and status errors use the HTTP status
 response. A past date gives zero; invalid or non-finite values give `None`.
 `ProviderError` also exposes both fields (False and None by default).
 
-## Provider Status Errors
+The `error_type` argument sets the `type` attribute.
+
+## Provider status errors
 
 Status errors represent provider responses with non-success HTTP status codes.
 
-- `ProviderStatusError`
-- `ProviderBadRequestError`
-- `ProviderAuthenticationError`
-- `ProviderPermissionDeniedError`
-- `ProviderNotFoundError`
-- `ProviderModelNotFoundError`
-- `ProviderConflictError`
-- `ProviderRequestTooLargeError`
-- `ProviderUnprocessableEntityError`
-- `ProviderRateLimitError`
-- `ProviderInternalServerError`
-- `ProviderServiceUnavailableError` (subclass of `ProviderInternalServerError`)
-- `ProviderDeadlineExceededError` (subclass of `ProviderInternalServerError`)
-- `ProviderOverloadedError`
+```python signature=ai.errors.ProviderModelNotFoundError.__init__
+def __init__(
+    self,
+    message: str = "Model not found",
+    *,
+    model_id: str | None = None,
+    provider: str | None = None,
+    request_id: str | None = None,
+    http_context: HTTPErrorContext | None = None,
+    body: object | None = None,
+    code: str | None = None,
+    param: str | None = None,
+    error_type: str | None = None,
+    is_retryable: bool | None = None,
+    retry_after: float | None = None,
+) -> None: ...
+```
 
 ## Handling provider failures
 
@@ -86,6 +141,14 @@ except ai.ProviderError as exc:
 
 ## HTTPErrorContext
 
+```python schema=ai.errors.HTTPErrorContext
+@dataclasses.dataclass(frozen=True)
+class HTTPErrorContext:
+    status_code: int
+    request: httpx.Request | None = None
+    response: httpx.Response | None = None
+```
+
 `HTTPErrorContext` exposes normalized HTTP context from provider errors.
 
 ```python
@@ -96,9 +159,39 @@ context.response
 
 ## http_status_to_provider_status_error_class
 
+```python signature=ai.errors.http_status_to_provider_status_error_class
+def http_status_to_provider_status_error_class(
+    status_code: int,
+) -> type[ProviderStatusError]: ...
+```
+
 `http_status_to_provider_status_error_class` returns the provider status error
 class for an HTTP status code.
+
+| Status | Returned class |
+| --- | --- |
+| 400 | `ProviderBadRequestError` |
+| 401 | `ProviderAuthenticationError` |
+| 403 | `ProviderPermissionDeniedError` |
+| 404 | `ProviderNotFoundError` |
+| 409 | `ProviderConflictError` |
+| 413 | `ProviderRequestTooLargeError` |
+| 422 | `ProviderUnprocessableEntityError` |
+| 429 | `ProviderRateLimitError` |
+| 503 | `ProviderServiceUnavailableError` |
+| 504 | `ProviderDeadlineExceededError` |
+| 529 | `ProviderOverloadedError` |
+| Other `>= 500` | `ProviderInternalServerError` |
+| All other values | `ProviderStatusError` |
 
 ```python
 error_cls = ai.errors.http_status_to_provider_status_error_class(429)
 ```
+
+## retry_after_seconds
+
+```python signature=ai.errors.retry_after_seconds
+def retry_after_seconds(headers: Mapping[str, str]) -> float | None: ...
+```
+
+`retry_after_seconds` reads `retry-after-ms` first, then `Retry-After` (seconds or an HTTP date), and returns a finite, non-negative delay in seconds or `None`.
