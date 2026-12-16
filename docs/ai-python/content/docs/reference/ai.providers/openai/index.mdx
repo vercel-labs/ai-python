@@ -16,7 +16,23 @@ model = ai.Model(id="gpt-5", provider=provider)
 The optional upstream OpenAI SDK loads lazily when the provider creates or uses
 an SDK client.
 
+Install it with `uv add "ai[openai]"`. Missing the dependency raises `InstallationError` on client access.
+
 ## OpenAICompatibleProvider
+
+```python schema=ai.providers.openai.OpenAICompatibleProvider
+class OpenAICompatibleProvider:
+    provider_class_id: Literal["openai-compatible"] = "openai-compatible"
+    name: str
+    default_base_url: str
+    protocol_override: ProviderProtocol[Any] | None = None
+    api_key_value: str | None = None
+    api_key_env: str | None = None
+    base_url_env: str | None = None
+    config_envs: tuple[str, ...] = ()
+    headers: Mapping[str, str] = Field(default_factory=dict)
+    env: Mapping[str, str] = Field(default_factory=dict)
+```
 
 `OpenAICompatibleProvider` implements `Provider` for OpenAI-compatible APIs.
 
@@ -39,18 +55,64 @@ model = ai.Model(id="llama3", provider=provider)
 The provider supports model listing, probing, streaming, provider-executed
 tools, and custom OpenAI-compatible clients.
 
+`aclose()` closes the client only when you did not pass `client` to `get_provider`.
+
+- `probe` raises `ProviderNotConfiguredError` when credentials are missing.
+- `stream` raises `ProviderNotConfiguredError` unless an API key, a supplied SDK client, or an `authorization` header provides authentication.
+- Upstream SDK errors, and Responses `error` and `response.failed` stream events, map to [`ai.ProviderAPIError`](/docs/reference/errors) subclasses. A 404 for a known model ID raises `ProviderModelNotFoundError`.
+
 ## Protocols
 
 OpenAI-compatible protocols translate SDK messages and params to OpenAI wire
 formats.
 
-Types:
-
-- `OpenAIResponsesProtocol`
-- `OpenAIChatCompletionsProtocol`
-
 The provider chooses a default protocol for the configured provider. Use these
 classes directly only when you need a protocol override.
+
+`OpenAIResponsesProtocol` is the default when `provider.name == "openai"`, and all other provider names default to `OpenAIChatCompletionsProtocol`. Both protocols raise `ValueError` for `top_k`, `min_p`, `repetition_penalty`, `consideration_window`, and a `ToolSelection` with mode `none`.
+
+### OpenAIResponsesProtocol
+
+```python schema=ai.providers.openai.OpenAIResponsesProtocol
+class OpenAIResponsesProtocol:
+    protocol_class_id: Literal["openai_responses"] = "openai_responses"
+```
+
+`OpenAIResponsesProtocol` implements `stream` and `decide` and accepts [OpenAI provider tools](/docs/reference/ai.providers/openai/tools). Other operations raise `NotImplementedError`, and `ai.generate` falls back to streaming.
+
+- `FilePart` inputs can be images, PDF, or `text/*`. Other media types raise `ValueError`.
+- An explicit integer `seed` raises `ValueError`.
+
+### OpenAIChatCompletionsProtocol
+
+```python schema=ai.providers.openai.OpenAIChatCompletionsProtocol
+class OpenAIChatCompletionsProtocol:
+    protocol_class_id: Literal["openai_chat_completions"] = "openai_chat_completions"
+```
+
+`OpenAIChatCompletionsProtocol` implements `stream` only. Other operations, including `decide`, raise `NotImplementedError`, and so does any provider tool.
+
+- `FilePart` inputs can be images, audio, PDF, or `text/*`. The protocol downloads audio and PDF URLs.
+- The protocol sends an integer `seed` to the server.
+- `output.reasoning_summary`, `tool_calling.max_tool_calls`, `output.text_verbosity`, `output.include`, and context compaction raise `ValueError`.
+
+## OpenAIParams
+
+```python schema=ai.providers.openai.OpenAIParams
+class OpenAIParams:
+    store: bool | None = None
+```
+
+`OpenAIParams` carries OpenAI-specific request parameters attached through `InferenceRequestParams.with_provider_params`. Set `store=False` to disable server-side response storage.
+
+```python test
+import ai
+from ai.providers.openai import OpenAIParams
+
+params = ai.InferenceRequestParams().with_provider_params(
+    OpenAIParams(store=False)
+)
+```
 
 ## Tools
 

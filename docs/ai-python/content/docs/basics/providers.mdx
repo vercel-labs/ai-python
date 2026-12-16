@@ -135,6 +135,7 @@ except ai.ProviderError as exc:
 Pass request-scoped provider options with `params`:
 
 ```python
+model = ai.get_model("anthropic/claude-sonnet-4")
 params = ai.InferenceRequestParams(
     extra_body={
         "providerOptions": {
@@ -150,7 +151,9 @@ async with ai.stream(model, messages, params=params) as stream:
             print(event.chunk, end="", flush=True)
 ```
 
-Provider options pass through to the selected provider. Check the provider
+Provider options pass through to the selected provider. The
+`providerOptions` envelope above is specific to AI Gateway. Direct providers
+forward `extra_body` as top-level request fields. Check the provider
 documentation for supported fields.
 
 ## Add a provider

@@ -7,18 +7,158 @@ summary: Reference for Anthropic provider tool helpers.
 
 Anthropic tool helpers create provider-executed `ai.Tool` declarations.
 
+```python
+import ai
+from ai.providers.anthropic import tools
+
+async with ai.stream(
+    ai.get_model("anthropic:claude-sonnet-4-6"),
+    [ai.user_message("Find the latest Python release.")],
+    tools=[tools.web_search(max_uses=3)],
+) as stream:
+    async for event in stream:
+        if isinstance(event, ai.events.BuiltinToolResult):
+            print(event.result.result)
+```
+
 ## Tools
 
-- `web_search`
-- `web_fetch`
-- `code_execution`
-- `computer_use`
-- `text_editor`
-- `bash`
-- `memory`
+### web_search
+
+```python signature=ai.providers.anthropic.tools.web_search
+def web_search(
+    *,
+    max_uses: int | None = None,
+    allowed_domains: list[str] | None = None,
+    blocked_domains: list[str] | None = None,
+    user_location: UserLocation | None = None,
+) -> types.tools.Tool:
+    ...
+```
+
+`web_search` creates an Anthropic web search tool with ID `anthropic.web_search_20260209`. Raises `ValueError` when both `allowed_domains` and `blocked_domains` are nonempty.
+
+```python test
+from ai.providers.anthropic import tools
+
+search = tools.web_search(
+    max_uses=5,
+    allowed_domains=["example.com"],
+    user_location=tools.UserLocation(city="San Francisco", country="US"),
+)
+```
+
+### web_fetch
+
+```python signature=ai.providers.anthropic.tools.web_fetch
+def web_fetch(
+    *,
+    max_uses: int | None = None,
+    allowed_domains: list[str] | None = None,
+    blocked_domains: list[str] | None = None,
+    citations: Citations | bool | None = None,
+    max_content_tokens: int | None = None,
+) -> types.tools.Tool:
+    ...
+```
+
+`web_fetch` creates an Anthropic web fetch tool with ID `anthropic.web_fetch_20260209`. Passing a boolean for `citations` wraps it as `Citations(enabled=...)`, and passing both `allowed_domains` and `blocked_domains` as nonempty lists raises `ValueError`.
+
+### code_execution
+
+```python signature=ai.providers.anthropic.tools.code_execution
+def code_execution() -> types.tools.Tool:
+    ...
+```
+
+`code_execution` creates an Anthropic code execution tool with ID `anthropic.code_execution_20260120`.
+
+### computer_use
+
+```python signature=ai.providers.anthropic.tools.computer_use
+def computer_use(
+    *,
+    display_width_px: int,
+    display_height_px: int,
+    display_number: int | None = None,
+    enable_zoom: bool | None = None,
+) -> types.tools.Tool:
+    ...
+```
+
+`computer_use` creates an Anthropic computer use tool with ID `anthropic.computer_20251124` and tool name `computer`.
+
+```python test
+from ai.providers.anthropic import tools
+
+computer = tools.computer_use(
+    display_width_px=1280,
+    display_height_px=720,
+    enable_zoom=True,
+)
+```
+
+### text_editor
+
+```python signature=ai.providers.anthropic.tools.text_editor
+def text_editor(*, max_characters: int | None = None) -> types.tools.Tool:
+    ...
+```
+
+`text_editor` creates an Anthropic text editor tool with ID `anthropic.text_editor_20250728` and tool name `str_replace_based_edit_tool`.
+
+### bash
+
+```python signature=ai.providers.anthropic.tools.bash
+def bash() -> types.tools.Tool:
+    ...
+```
+
+`bash` creates an Anthropic bash tool with ID `anthropic.bash_20250124`.
+
+### memory
+
+```python signature=ai.providers.anthropic.tools.memory
+def memory() -> types.tools.Tool:
+    ...
+```
+
+`memory` creates an Anthropic memory tool with ID `anthropic.memory_20250818`.
 
 ## Option models and constants
 
-- `UserLocation`
-- `Citations`
-- `BETA_HEADERS`
+Option models are frozen Pydantic models that accept both snake_case field names and camelCase aliases.
+
+### UserLocation
+
+```python schema=ai.providers.anthropic.tools.UserLocation
+class UserLocation:
+    type: Literal['approximate'] = 'approximate'
+    city: str | None = None
+    region: str | None = None
+    country: str | None = None
+    timezone: str | None = None
+```
+
+`UserLocation` sets an approximate user location hint for `web_search`.
+
+### Citations
+
+```python schema=ai.providers.anthropic.tools.Citations
+class Citations:
+    enabled: bool
+```
+
+`Citations` controls whether `web_fetch` returns citations.
+
+### BETA_HEADERS
+
+`BETA_HEADERS` maps provider tool IDs to the `anthropic-beta` header values attached by `AnthropicMessagesProtocol` when `anthropic-beta` is not already set:
+
+| Tool ID | Header value |
+| --- | --- |
+| `anthropic.web_search_20260209` | `code-execution-web-tools-2026-02-09` |
+| `anthropic.web_fetch_20260209` | `code-execution-web-tools-2026-02-09` |
+| `anthropic.computer_20251124` | `computer-use-2025-11-24` |
+| `anthropic.bash_20250124` | `computer-use-2025-01-24` |
+| `anthropic.memory_20250818` | `context-management-2025-06-27` |

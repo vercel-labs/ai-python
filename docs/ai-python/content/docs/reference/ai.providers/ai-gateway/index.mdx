@@ -70,7 +70,6 @@ provider = ai.get_provider(
 An explicit API key takes priority over `AI_GATEWAY_API_KEY`. Either form takes
 priority over OIDC authentication.
 
-
 ## Stream a model response
 
 Pass the model to `ai.stream` with a list of messages:
@@ -101,6 +100,8 @@ print(stream.usage)
 AI Gateway streams text, reasoning, tool calls, tool results, generated files,
 and usage through the standard SDK event types.
 
+`StreamEnd.provider_metadata` holds the wire `providerMetadata` of the finish part. When the raw finish reason differs from `StreamEnd.finish_reason`, `provider_metadata["gateway"]["finish_reason"]` holds the raw value.
+
 ## Configure a provider
 
 Use `ai.get_provider("vercel")` when you need custom provider configuration:
@@ -121,7 +122,7 @@ model = ai.Model(
 )
 ```
 
-`GatewayProvider` accepts these configuration options:
+`ai.get_provider("vercel", ...)` accepts these configuration options:
 
 | Option | Description |
 | --- | --- |
@@ -129,7 +130,7 @@ model = ai.Model(
 | `base_url` | Gateway API base URL. The default is `https://ai-gateway.vercel.sh/v4/ai`. |
 | `headers` | Headers included with each Gateway request. |
 | `env` | Environment values used only by this provider instance. |
-| `client` | Custom `httpx.AsyncClient` used for requests. |
+| `client` | Custom `httpx2.AsyncClient` used for requests. |
 | `protocol` | Custom provider protocol. Most applications should use the default. |
 
 Close providers that your application creates:
@@ -139,7 +140,7 @@ await provider.aclose()
 ```
 
 The provider closes the HTTP client that it creates. If you pass a custom
-`httpx.AsyncClient`, close that client in your application.
+`httpx2.AsyncClient`, close that client in your application.
 
 ## List and check models
 
@@ -353,6 +354,8 @@ params = ai.InferenceRequestParams(
 The provider merges raw options after typed SDK options. When both forms set
 the same field, the value in `extra_body` takes priority.
 
+The generated `prompt`, a nonempty `tools`, and the `responseFormat` from `output_type` override the same keys in `extra_body`.
+
 Prefer typed fields such as `RoutingParams` and `GatewayParams` when they are
 available. Use `extra_body` for provider options that the SDK does not yet
 represent.
@@ -385,6 +388,8 @@ and raise `ValueError` when set:
 - `OutputParams.text_verbosity`.
 
 Context management requires an OpenAI or Anthropic model.
+
+On `GatewayV4Protocol`, setting `OutputParams.reasoning_summary`, including `None`, also requires an `openai/` or `anthropic/` model.
 
 ## Use tools
 
@@ -522,7 +527,10 @@ hierarchy:
 | Missing model | `ProviderModelNotFoundError` |
 | Gateway server failure | `ProviderInternalServerError` |
 | Invalid Gateway response | `ProviderResponseError` |
+| Connection or transport failure | `ProviderConnectionError` |
 | Request timeout | `ProviderTimeoutError` |
+
+Other HTTP error status codes map to the matching `ProviderStatusError` subclass.
 
 Catch a specific error when your application can handle it:
 
@@ -561,8 +569,24 @@ See [Model Operations](/docs/basics/model-operations) for usage examples and
 
 ### GatewayProvider
 
+```python schema=ai.providers.ai_gateway.GatewayProvider
+class GatewayProvider:
+    provider_class_id: Literal["gateway"] = "gateway"
+    name: Literal["ai-gateway"] = "ai-gateway"
+    default_base_url: str = "https://ai-gateway.vercel.sh/v4/ai"
+    protocol_override: ai.providers.base.ProviderProtocol[Any] | None = None
+    api_key_value: str | None = None
+    api_key_env: str | None = "AI_GATEWAY_API_KEY"
+    base_url_env: str | None = None
+    config_envs: tuple[str, ...] = ()
+    headers: collections.abc.Mapping[str, str] = Field(default_factory=dict)
+    env: collections.abc.Mapping[str, str] = Field(default_factory=dict)
+```
+
 `GatewayProvider` owns AI Gateway authentication, configuration, HTTP
 resources, model discovery, and the default protocol.
+
+`GatewayProvider(...)` takes the field names `api_key_value`, `default_base_url`, and `protocol_override`. It ignores the `get_provider` keywords `api_key`, `base_url`, `protocol`, and `client` with no error, so pass a custom `httpx2.AsyncClient` through `ai.get_provider("vercel", client=...)`.
 
 Get an instance with:
 
@@ -589,18 +613,42 @@ Methods and properties:
 - `decide(...)`: Decides typed questions about shared state.
 - `aclose()`: Closes provider-owned resources.
 
+```python signature=ai.providers.ai_gateway.GatewayProvider.is_configured
+def is_configured(self) -> bool: ...
+```
+
+```python signature=ai.providers.ai_gateway.GatewayProvider.list_models
+async def list_models(self) -> list[str]: ...
+```
+
+```python signature=ai.providers.ai_gateway.GatewayProvider.probe
+async def probe(self, model: model_.Model) -> None: ...
+```
+
+```python signature=ai.providers.ai_gateway.GatewayProvider.aclose
+async def aclose(self) -> None: ...
+```
+
 ### GatewayParams
 
-`GatewayParams` contains typed AI Gateway request options:
+```python schema=ai.providers.ai_gateway.GatewayParams
+class GatewayParams:
+    quota_entity_id: str | None = None
+    zero_data_retention: bool | None = None
+    hipaa_compliant: bool | None = None
+    disallow_prompt_training: bool | None = None
+    byok: collections.abc.Mapping[str, collections.abc.Iterable[collections.abc.Mapping[str, Any]]] | None = None
+    provider_timeouts: ai.providers.ai_gateway.params.ProviderTimeoutsParams | None = None
+```
 
-- `quota_entity_id`.
-- `zero_data_retention`.
-- `hipaa_compliant`.
-- `disallow_prompt_training`.
-- `byok`.
-- `provider_timeouts`.
+`GatewayParams` contains typed AI Gateway request options.
 
 ### ProviderTimeoutsParams
+
+```python schema=ai.providers.ai_gateway.ProviderTimeoutsParams
+class ProviderTimeoutsParams:
+    byok: collections.abc.Mapping[str, int] | None = None
+```
 
 `ProviderTimeoutsParams` contains per-provider timeout settings.
 
@@ -610,11 +658,25 @@ Fields:
 
 ### GatewayV4Protocol
 
+```python schema=ai.providers.ai_gateway.GatewayV4Protocol
+class GatewayV4Protocol:
+    protocol_class_id: Literal["gateway_v4"] = "gateway_v4"
+```
+
 `GatewayV4Protocol` translates SDK messages, tools, request parameters, stream
 events, and dedicated model operations to and from the AI Gateway v4 API.
 
 `GatewayProvider` uses this protocol by default. Pass it directly only when you
 need a protocol override.
+
+### GatewayV3Protocol
+
+```python schema=ai.providers.ai_gateway.GatewayV3Protocol
+class GatewayV3Protocol:
+    protocol_class_id: Literal["gateway_v3"] = "gateway_v3"
+```
+
+`GatewayV3Protocol` targets the AI Gateway v3 API. Unlike `GatewayV4Protocol`, it downloads HTTP(S) prompt file URLs client-side and raises `NotImplementedError` for `embed`, `transcribe`, `rerank`, and `decide`.
 
 ### Module exports
 

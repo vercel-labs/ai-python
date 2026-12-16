@@ -18,6 +18,16 @@ from ai.providers.xai import tools as xai_tools
 
 ### `web_search`
 
+```python signature=ai.providers.xai.tools.web_search
+def web_search(
+    *,
+    allowed_domains: list[str] | None = None,
+    excluded_domains: list[str] | None = None,
+    enable_image_search: bool | None = None,
+    enable_image_understanding: bool | None = None,
+) -> types.tools.Tool: ...
+```
+
 Server-side web search (wire type `web_search`).
 
 | Argument | Type | Effect |
@@ -28,6 +38,18 @@ Server-side web search (wire type `web_search`).
 | `enable_image_understanding` | `bool \| None` | Allow the model to inspect images found during search. |
 
 ### `x_search`
+
+```python signature=ai.providers.xai.tools.x_search
+def x_search(
+    *,
+    allowed_x_handles: list[str] | None = None,
+    excluded_x_handles: list[str] | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+    enable_image_understanding: bool | None = None,
+    enable_video_understanding: bool | None = None,
+) -> types.tools.Tool: ...
+```
 
 Server-side X post and user search (wire type `x_search`).
 
@@ -42,6 +64,10 @@ Server-side X post and user search (wire type `x_search`).
 
 ### `code_execution`
 
+```python signature=ai.providers.xai.tools.code_execution
+def code_execution() -> types.tools.Tool: ...
+```
+
 Server-side Python execution (wire type `code_interpreter`). Takes no arguments.
 
 ```python
@@ -49,6 +75,13 @@ tool = xai_tools.code_execution()
 ```
 
 ### `image_generation`
+
+```python signature=ai.providers.xai.tools.image_generation
+def image_generation(
+    *,
+    action: Literal["auto", "generate", "edit"] | None = None,
+) -> types.tools.Tool: ...
+```
 
 Server-side image generation and editing inside a Responses turn (wire type
 `image_generation`). Emits both `BuiltinTool*` events and a `FileEvent` with the
@@ -60,6 +93,14 @@ generated image.
 
 ### `file_search`
 
+```python signature=ai.providers.xai.tools.file_search
+def file_search(
+    *,
+    vector_store_ids: list[str],
+    max_num_results: int | None = None,
+) -> types.tools.Tool: ...
+```
+
 Server-side search over xAI collections and vector stores (wire type
 `file_search`).
 
@@ -69,6 +110,18 @@ Server-side search over xAI collections and vector stores (wire type
 | `max_num_results` | `int \| None` | Maximum number of results to return. |
 
 ### `mcp`
+
+```python signature=ai.providers.xai.tools.mcp
+def mcp(
+    *,
+    server_url: str,
+    server_label: str,
+    server_description: str | None = None,
+    allowed_tools: list[str] | None = None,
+    headers: dict[str, str] | None = None,
+    authorization: str | None = None,
+) -> types.tools.Tool: ...
+```
 
 Server-side remote Model Context Protocol (MCP) server connection (wire type
 `mcp`).

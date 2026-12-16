@@ -16,7 +16,24 @@ model = ai.Model(id="claude-sonnet-4-6", provider=provider)
 The optional upstream Anthropic SDK loads lazily when the provider creates or
 uses an SDK client.
 
+Install it with `uv add "ai[anthropic]"`. Missing the dependency raises `InstallationError` on client access.
+
 ## AnthropicCompatibleProvider
+
+```python schema=ai.providers.anthropic.AnthropicCompatibleProvider
+class AnthropicCompatibleProvider:
+    provider_class_id: Literal["anthropic-compatible"] = "anthropic-compatible"
+    name: str
+    default_base_url: str
+    protocol_override: ProviderProtocol[Any] | None = None
+    api_key_value: str | None = None
+    api_key_env: str | None = None
+    base_url_env: str | None = None
+    config_envs: tuple[str, ...] = ()
+    headers: Mapping[str, str] = Field(default_factory=dict)
+    env: Mapping[str, str] = Field(default_factory=dict)
+    anthropic_version: str = "2023-06-01"
+```
 
 `AnthropicCompatibleProvider` implements `Provider` for Anthropic-compatible
 APIs.
@@ -40,13 +57,38 @@ model = ai.Model(id="claude-sonnet-4-6", provider=provider)
 The provider supports model listing, probing, streaming, provider-executed
 tools, and custom Anthropic-compatible clients.
 
+`aclose()` closes the client only when you did not pass `client` to `get_provider`.
+
+- `probe` raises `ProviderNotConfiguredError` when credentials are missing.
+- `stream` raises `ProviderNotConfiguredError` unless an API key, a supplied SDK client, or an `authorization` or `x-api-key` header provides authentication.
+- Upstream SDK errors map to [`ai.ProviderAPIError`](/docs/reference/errors) subclasses. A 404 for a known model ID raises `ProviderModelNotFoundError`.
+
 ## AnthropicMessagesProtocol
+
+```python schema=ai.providers.anthropic.AnthropicMessagesProtocol
+class AnthropicMessagesProtocol:
+    protocol_class_id: Literal["anthropic_messages"] = "anthropic_messages"
+```
 
 `AnthropicMessagesProtocol` translates SDK messages and params to the
 Anthropic Messages API wire format.
 
 The provider uses this protocol by default. Use it directly only when you need
 a protocol override.
+
+The protocol implements `stream` only. Other operations raise `NotImplementedError`, and `ai.generate` falls back to streaming.
+
+- `output.max_tokens` defaults to `8192`.
+- `FilePart` inputs can be images, PDF, or `text/plain`.
+- Provider tools add their `BETA_HEADERS` value to `anthropic-beta`, unless `extra_headers` or context compaction already sets `anthropic-beta`.
+- A stop reason with no mapping gives `finish_reason="other"`, with the raw value in `provider_metadata["anthropic"]["stop_reason"]`.
+
+These inputs raise `ValueError`:
+
+- Unsupported `FilePart` media types.
+- Explicit integer `seed`, `top_k=None`, `min_p`, `repetition_penalty`, `frequency_penalty`, `presence_penalty`, and `consideration_window`.
+- `tool_calling.max_tool_calls`, parallel tool settings with tool choice `none`, and `ToolSelection` subsets other than a single `auto` or `required` tool.
+- `output.include`, `output.text_verbosity`, and `cache.key`.
 
 ## Tools
 

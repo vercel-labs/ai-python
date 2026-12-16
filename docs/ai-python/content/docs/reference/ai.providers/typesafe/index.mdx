@@ -1,0 +1,88 @@
+---
+title: "ai.providers.typesafe"
+description: Reference for the TypeSafe provider and System One protocol.
+type: reference
+summary: Reference for TypeSafeProvider and TypeSafeSystemOneProtocol.
+---
+
+`ai.providers.typesafe` provides the TypeSafe System One decision provider. Install the optional `ai[typesafe]` extra before making requests.
+
+## TypeSafeProvider
+
+```python schema=ai.providers.typesafe.TypeSafeProvider
+class TypeSafeProvider:
+    provider_class_id: Literal["typesafe"] = "typesafe"
+    name: str = "typesafe"
+    default_base_url: str = "https://api.typesafe.ai"
+    protocol_override: ProviderProtocol[Any] | None = None
+    api_key_value: str | None = None
+    api_key_env: str | None = "TYPESAFE_API_KEY"
+    base_url_env: str | None = "TYPESAFE_BASE_URL"
+    config_envs: tuple[str, ...] = ()
+    headers: Mapping[str, str] = Field(default_factory=dict)
+    env: Mapping[str, str] = Field(default_factory=dict)
+```
+
+```python signature=ai.providers.typesafe.TypeSafeProvider.__init__
+def __init__(
+    self,
+    *,
+    client: TypeSafeRuntimeClient | None = None,
+    **data: Any,
+) -> None: ...
+```
+
+Pass `client` as a `typesafe_sdk.AsyncTypeSafeClient`, an `httpx2.AsyncClient`, or `None`. `aclose()` closes a provider-created client only when you did not supply an SDK client or HTTP client. `list_models()` returns sorted model names and aliases. `probe(model)` checks membership in that list, so a pinned version accepted by the API can fail `probe`.
+
+- Raises `InstallationError` if `typesafe_sdk` is not installed.
+- Raises `ProviderNotConfiguredError` when creating the lazy client or calling `probe` without an API key or supplied SDK client.
+- Raises `ProviderModelNotFoundError` when `probe` does not find `model.id` in `list_models()`, or on HTTP 404 with a model ID.
+
+```python
+import asyncio
+
+import ai
+import pydantic
+from ai.providers.typesafe import TypeSafeProvider
+
+
+class Questions(pydantic.BaseModel):
+    urgent: ai.ops.experimental.PredicateQuestion
+
+
+class Answers(pydantic.BaseModel):
+    urgent: ai.ops.experimental.PredicateAnswer
+
+
+async def main() -> None:
+    provider = TypeSafeProvider()
+    try:
+        model = ai.Model(id="jev-latest", provider=provider)
+        result = await ai.ops.experimental.decide(
+            model,
+            {"message": "The service is down."},
+            Questions(
+                urgent=ai.ops.experimental.PredicateQuestion(
+                    instructions="Does `message` describe an urgent issue?",
+                ),
+            ),
+            output_type=Answers,
+        )
+        print(result.value.urgent.probability)
+    finally:
+        await provider.aclose()
+
+
+asyncio.run(main())
+```
+
+## TypeSafeSystemOneProtocol
+
+```python schema=ai.providers.typesafe.TypeSafeSystemOneProtocol
+class TypeSafeSystemOneProtocol:
+    protocol_class_id: Literal["typesafe-system-one"] = "typesafe-system-one"
+```
+
+This protocol supports only `decide`, and all other operations raise `NotImplementedError`. It converts `image/*` `FilePart` values in dictionaries and lists into images and downloads remote image URLs before sending the request. The download accepts only public `http(s)` URLs and raises `DownloadError` on failure. A non-image media type raises `ValueError`.
+
+Pass extra top-level request body fields as a mapping in `provider_options[provider]`, or it raises `TypeError`. Response `provider_metadata[provider]` contains `model` and any score `legends`.
