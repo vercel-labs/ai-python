@@ -18,6 +18,7 @@ import textwrap
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
+import pydantic
 import pytest
 
 import ai
@@ -424,3 +425,66 @@ async def test_two_remote_runs_cannot_bind_a_live_host_cli_at_once(
         is not None
     )
     assert [e["ppid"] for e in fake.log("start")] == [os.getpid(), worker]
+
+
+class _Weather(pydantic.BaseModel):
+    temp: int
+
+
+@ai.tool
+async def _weather() -> _Weather:
+    """Return the temperature."""
+    return _Weather(temp=72)
+
+
+def test_load_remote_state_validates_tool_results_against_agent_tools(
+    fake: Fake,
+) -> None:
+    harness = fake.harness()
+    before = [ai.user_message("before")]
+    harness.session.id = "thr-before"
+    harness.session.messages = list(before)
+    bad_state: dict[str, pydantic.JsonValue] = {
+        "id": "thr-bad",
+        "messages": [
+            {
+                "role": "tool",
+                "parts": [
+                    {
+                        "kind": "tool_result",
+                        "tool_call_id": "tc-1",
+                        "tool_name": "_weather",
+                        "result": {"temp": "hot"},
+                    }
+                ],
+            }
+        ],
+    }
+
+    with pytest.raises(pydantic.ValidationError, match="temp"):
+        harness.load_remote_state(bad_state, [_weather])
+
+    assert harness.session.id == "thr-before"
+    assert harness.session.messages == before
+
+    good_state: dict[str, pydantic.JsonValue] = {
+        "id": "thr-good",
+        "messages": [
+            {
+                "role": "tool",
+                "parts": [
+                    {
+                        "kind": "tool_result",
+                        "tool_call_id": "tc-2",
+                        "tool_name": "_weather",
+                        "result": {"temp": "72"},
+                    }
+                ],
+            }
+        ],
+    }
+    harness.load_remote_state(good_state, [_weather])
+    assert harness.session.id == "thr-good"
+    assert harness.session.messages[0].tool_results[0].result == _Weather(
+        temp=72
+    )

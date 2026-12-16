@@ -11,12 +11,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from typing import TYPE_CHECKING
 
 import pydantic
 
-from ..types import messages as messages_  # noqa: TC001 (pydantic reads it)
+from ..types import messages as messages_
 from . import _errors as errors
 from . import _session as session_
 
@@ -113,7 +113,9 @@ async def open_copy(
 
 
 def load(
-    harness: ExternalHarness, state: dict[str, pydantic.JsonValue]
+    harness: ExternalHarness,
+    state: dict[str, pydantic.JsonValue],
+    tools: Sequence[messages_.ToolResultValidatorTool],
 ) -> None:
-    parsed = _State.model_validate(state)
+    parsed = _State.model_validate(state, context=messages_.tool_context(tools))
     harness.session.id, harness.session.messages = parsed.id, parsed.messages

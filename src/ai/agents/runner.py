@@ -14,11 +14,14 @@ from collections.abc import (
     Awaitable,
     Callable,
     Iterable,
+    Sequence,
 )
 from typing import TYPE_CHECKING, Any, Protocol, Self, runtime_checkable
 
 if TYPE_CHECKING:
     import pydantic
+
+    from ..types import messages
 
 __all__ = [
     "RemoteCall",
@@ -113,8 +116,16 @@ class RemoteModelLike(Protocol):
         """
 
     @abc.abstractmethod
-    def load_remote_state(self, state: dict[str, pydantic.JsonValue]) -> None:
-        """On the host: take a state that the worker copy sent."""
+    def load_remote_state(
+        self,
+        state: dict[str, pydantic.JsonValue],
+        tools: Sequence[messages.ToolResultValidatorTool],
+    ) -> None:
+        """On the host: take a state that the worker copy sent.
+
+        ``tools`` is the agent's tool set, so any tool results in the
+        state get the same return-type check as stream events.
+        """
 
 
 _runner: contextvars.ContextVar[RunnerLike | None] = contextvars.ContextVar(

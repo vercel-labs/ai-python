@@ -14,6 +14,7 @@ from collections.abc import (
     AsyncIterator,
     Callable,
     Iterable,
+    Sequence,
 )
 from typing import Any, Self, cast
 
@@ -608,6 +609,9 @@ class Tally(remote.RemoteModelLike):
     id: str = "tally"
     call: remote.RemoteCall[Tally] | None = None  # the last run's, on the host
     added: asyncio.Event = dataclasses.field(default_factory=asyncio.Event)
+    seen_tools: list[messages.ToolResultValidatorTool] = dataclasses.field(
+        default_factory=list
+    )
 
     def __reduce__(self) -> Any:
         return Tally, (self.count, self.pid)
@@ -634,9 +638,14 @@ class Tally(remote.RemoteModelLike):
 
         yield changed
 
-    def load_remote_state(self, state: dict[str, pydantic.JsonValue]) -> None:
+    def load_remote_state(
+        self,
+        state: dict[str, pydantic.JsonValue],
+        tools: Sequence[messages.ToolResultValidatorTool],
+    ) -> None:
         parsed = TallyState.model_validate(state)
         self.count, self.pid = parsed.count, parsed.pid
+        self.seen_tools = list(tools)
 
 
 async def add(tally: Tally, n: int) -> None:
@@ -645,9 +654,16 @@ async def add(tally: Tally, n: int) -> None:
     tally.added.set()
 
 
-async def _run_tally(tally: Tally, *, stop_at: str | None = None) -> str:
+async def _run_tally(
+    tally: Tally,
+    *,
+    tools: Sequence[ai.AgentTool] = (),
+    stop_at: str | None = None,
+) -> str:
     """Run `tally` in a `RemoteAgent`; add 5 at "waiting", or stop there."""
-    async with remote.RemoteAgent().run(tally, [ai.user_message("go")]) as s:
+    async with remote.RemoteAgent(tools=tools).run(
+        tally, [ai.user_message("go")]
+    ) as s:
         async for event in s:
             if isinstance(event, events.TextDelta) and event.chunk == "waiting":
                 if stop_at == "waiting":
@@ -664,11 +680,13 @@ async def test_a_remote_model_moves_for_one_run() -> None:
         remote.use_runner(runner),
     ):
         worker = await runner.run(os.getpid)
-        assert await _run_tally(tally) == "waiting count=5"
+        assert await _run_tally(tally, tools=[locate]) == "waiting count=5"
         assert (tally.count, tally.pid) == (5, worker)
+        assert tally.seen_tools == [locate]
         # The next run moves the model again, from its state here.
         assert await _run_tally(tally) == "waiting count=10"
         assert (tally.count, tally.pid) == (10, worker)
+        assert tally.seen_tools == []
         assert tally.call is not None
         with pytest.raises(RuntimeError):
             await tally.call(add, 1)  # the copy ended with its run

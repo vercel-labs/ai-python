@@ -316,7 +316,7 @@ class RemoteAgent(agents.Agent):
                                 "the worker sent a state for a model "
                                 "that does not move"
                             )
-                        moving.load_remote_state(item.state)
+                        moving.load_remote_state(item.state, self._tools)
                         continue
                     if (
                         isinstance(item, events.PartialToolCallResult)

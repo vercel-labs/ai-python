@@ -279,5 +279,9 @@ class ExternalHarness(runner.RemoteModelLike):
     ]:
         return _remote.open_copy(self)
 
-    def load_remote_state(self, state: dict[str, pydantic.JsonValue]) -> None:
-        _remote.load(self, state)
+    def load_remote_state(
+        self,
+        state: dict[str, pydantic.JsonValue],
+        tools: Sequence[messages_.ToolResultValidatorTool],
+    ) -> None:
+        _remote.load(self, state, tools)
