@@ -1,6 +1,6 @@
 ---
 title: ai.external
-description: Experimental coding-agent CLI harnesses for Claude Code, Codex, Fx, and Pi.
+description: Experimental coding-agent CLI harnesses for Claude Code, Codex, fx, and Pi.
 type: reference
 summary: Reference for ai.external harnesses, providers, sessions, events, telemetry, and errors.
 ---
@@ -180,9 +180,9 @@ class Fx(ExternalHarness):
     effort: str | None = None
 ```
 
-Runs Fx over `fx acp --permission-mode full-access`.
+Runs fx over `fx acp --permission-mode full-access`.
 Built-in tools cannot be limited, `instructions` stay fixed on `resume`, streamed tool results are short previews, and Python bridge tool calls have a 5-minute deadline.
-Fx loads user settings and project `AGENTS.md`. Pass `FxProvider(env={"FX_HOME": ...})` to isolate settings and session storage.
+fx loads user settings and project `AGENTS.md`. Pass `FxProvider(env={"FX_HOME": ...})` to isolate settings and session storage.
 Seeding writes fx's internal session format, and a new fx release can break it so the external harness raises instead of starting a session with a wrong past.
 
 - `model_provider`: Provider flag (`--provider`) for `model_name`.
