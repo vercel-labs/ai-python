@@ -1,4 +1,4 @@
-"""Fx ACP v1 over JSON-RPC stdio. Shapes verified with fx 0.0.17."""
+"""fx ACP v1 over JSON-RPC stdio. Shapes verified with fx 0.0.17."""
 
 from __future__ import annotations
 

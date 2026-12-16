@@ -1,4 +1,4 @@
-"""Claude Code, Codex, Fx and Pi coding-agent CLIs as external harnesses.
+"""Claude Code, Codex, fx and Pi coding-agent CLIs as external harnesses.
 
 Experimental: not part of the stable API, may change or be removed.
 

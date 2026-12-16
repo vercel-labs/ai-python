@@ -26,7 +26,7 @@ has the context, and the rule for what becomes what is the same everywhere:
   reasoning, and the external harness warns with the count, because dropping
   context silently is the one thing this SDK never does. Pi omits it too, for
   both reasons: pi drops thinking another model wrote, and pi often runs Claude.
-  Fx omits it as well: its session store keeps reasoning only as the provider's
+  fx omits it as well: its session store keeps reasoning only as the provider's
   own records, with no portable form.
 - files: images go to every harness, as the image input each takes (pi and
   fx take bytes, so an image known only by URL becomes a note naming it);
