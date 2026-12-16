@@ -1,0 +1,5 @@
+# Do not add omissions here to make the baseline pass. Each exception needs a
+# specific compatibility or internal-only reason. New public APIs need docs.
+[exclusions]
+"ai.experimental_telemetry" = "Compatibility alias for ai.telemetry; new code must use ai.telemetry."
+"ai.messages.DUMMY_TOOL_CALL" = "Internal placeholder ToolCallPart used by provider protocol adapters; not an application tool call."
