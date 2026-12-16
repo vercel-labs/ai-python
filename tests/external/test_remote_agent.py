@@ -106,6 +106,7 @@ FAKE_CODEX = textwrap.dedent(
                 say(thread, turn, "a", "tool said " + call_tool(text[5:]))
             elif text == "boom":
                 say(thread, turn, "a", "partial")
+                time.sleep(0.3)
                 end(thread, turn, "failed", "mid-turn boom")
                 continue
             elif text == "wait":
