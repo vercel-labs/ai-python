@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING
 
 import pydantic
 
@@ -22,14 +22,6 @@ from . import _session as session_
 
 if TYPE_CHECKING:
     from ._harness import ExternalHarness
-
-    class _Call(Protocol):
-        async def __call__[*Ts](
-            self,
-            func: Callable[[ExternalHarness, *Ts], Awaitable[None]],
-            /,
-            *args: *Ts,
-        ) -> None: ...
 
 
 # The copies open in this worker, each with an event set when it closed. A
@@ -47,7 +39,7 @@ class _State(pydantic.BaseModel):
 class Host:
     """On the host, during a remote run: the session's way to the copy."""
 
-    def __init__(self, call: _Call) -> None:
+    def __init__(self, call: Callable[..., Awaitable[None]]) -> None:
         self._call = call
 
     async def send(self, message: messages_.Message) -> None:
@@ -73,7 +65,9 @@ async def _interrupt(harness: ExternalHarness) -> None:
 
 
 @contextlib.asynccontextmanager
-async def bind(harness: ExternalHarness, call: _Call) -> AsyncIterator[None]:
+async def bind(
+    harness: ExternalHarness, call: Callable[..., Awaitable[None]]
+) -> AsyncIterator[None]:
     session = harness.session
     if not session._open:
         raise errors.ExternalHarnessError(session_.CALL_NOT_OPEN)
