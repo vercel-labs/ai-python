@@ -5,6 +5,7 @@ See :mod:`ai.remote`.
 
 from __future__ import annotations
 
+import abc
 import contextlib
 import contextvars
 from collections.abc import (
@@ -14,9 +15,18 @@ from collections.abc import (
     Callable,
     Iterable,
 )
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, Self, runtime_checkable
 
-__all__ = ["RemoteIterator", "RunnerLike", "use_runner"]
+if TYPE_CHECKING:
+    import pydantic
+
+__all__ = [
+    "RemoteCall",
+    "RemoteIterator",
+    "RemoteModelLike",
+    "RunnerLike",
+    "use_runner",
+]
 
 
 class RemoteIterator(Protocol):
@@ -55,6 +65,56 @@ class RunnerLike(Protocol):
         *args: *Ts,
         free_running: bool = False,
     ) -> RemoteIterator: ...
+
+
+class RemoteCall[M](Protocol):
+    """Runs ``func(copy, *args)`` on the worker copy of a model.
+
+    ``func`` and the arguments are pickled; nothing comes back but an
+    error.
+    """
+
+    @abc.abstractmethod
+    async def __call__[*Ts](
+        self, func: Callable[[M, *Ts], Awaitable[None]], /, *args: *Ts
+    ) -> None: ...
+
+
+@runtime_checkable
+class RemoteModelLike(Protocol):
+    """A model that ``ai.remote.RemoteAgent`` moves to the worker.
+
+    Another way of running the model (``ai.stream``, ``ai.Agent``)
+    leaves it where it is.  For one run, the model is pickled to the
+    worker, and its copy there lives only as long as the run.
+    """
+
+    @abc.abstractmethod
+    def bind_remote(
+        self, call: RemoteCall[Self]
+    ) -> contextlib.AbstractAsyncContextManager[None]:
+        """On the host: hold the model for one run.
+
+        Entered before the model is pickled, so it can refuse the run
+        or change what goes; exited when the run ends.  In between,
+        ``call`` reaches the worker copy.
+        """
+
+    @abc.abstractmethod
+    def open_remote(
+        self,
+    ) -> contextlib.AbstractAsyncContextManager[
+        Callable[[], dict[str, pydantic.JsonValue] | None]
+    ]:
+        """In the worker: open the copy for the run, and close it after.
+
+        Yields a function that returns the state of the copy if it
+        changed since the last call, and None if not.
+        """
+
+    @abc.abstractmethod
+    def load_remote_state(self, state: dict[str, pydantic.JsonValue]) -> None:
+        """On the host: take a state that the worker copy sent."""
 
 
 _runner: contextvars.ContextVar[RunnerLike | None] = contextvars.ContextVar(

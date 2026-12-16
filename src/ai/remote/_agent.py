@@ -6,7 +6,13 @@ import asyncio
 import contextlib
 import dataclasses
 import uuid
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Sequence,
+)
 from typing import Any, cast
 
 import pydantic
@@ -65,14 +71,62 @@ class _SyncingContext(agents.Context):
             queue.put_nowait(cast("events.AgentEvent", added))
 
 
+@dataclasses.dataclass
+class _State:
+    """A state that the worker copy of the model sent."""
+
+    state: dict[str, pydantic.JsonValue]
+
+
 # The hook registries of the loops running in this process, by key, so
 # that hooks can be resolved and cancelled from the other side.
 _registries: dict[str, hooks_.HookRegistry] = {}
 
+# The worker copies of the models that moved, by the key of the run, so
+# that the host can call them.
+_models: dict[str, runner_.RemoteModelLike] = {}
+
+
+@contextlib.asynccontextmanager
+async def _open_copy(
+    model: object, key: str
+) -> AsyncIterator[Callable[[], dict[str, pydantic.JsonValue] | None]]:
+    """Run in the worker: open the copy of a model that moves."""
+    if not isinstance(model, runner_.RemoteModelLike):
+        yield lambda: None
+        return
+    async with model.open_remote() as changed:
+        _models[key] = model
+        try:
+            yield changed
+        finally:
+            del _models[key]
+
+
+async def _call_copy[M, *Ts](
+    key: str, func: Callable[[M, *Ts], Awaitable[None]], args: tuple[*Ts]
+) -> None:
+    if (model := _models.get(key)) is None:
+        raise RuntimeError("the remote run ended")
+    await func(cast("M", model), *args)
+
+
+@dataclasses.dataclass(frozen=True)
+class _Call:
+    """A `runner_.RemoteCall` to the worker copy of one run's model."""
+
+    runner: runner_.RunnerLike
+    key: str
+
+    async def __call__[M, *Ts](
+        self, func: Callable[[M, *Ts], Awaitable[None]], /, *args: *Ts
+    ) -> None:
+        await self.runner.run(_call_copy, self.key, func, args)
+
 
 async def _remote_loop(
     agent: RemoteAgent, context: agents.Context, key: str
-) -> AsyncGenerator[events.AgentEvent | _Added | dict[str, Any]]:
+) -> AsyncGenerator[events.AgentEvent | _Added | _State | dict[str, Any]]:
     """Run in the worker: the agent's loop.
 
     Tools put partial results on the runtime, so this runs its own, to
@@ -85,14 +139,28 @@ async def _remote_loop(
     hooks_._hook_registry.set(registry)
     agent_._current_agent.set(agent)
     try:
-        loop = agent.loop(context)
-        async with contextlib.aclosing(runtime_.run(loop)) as stream:
-            async for event in stream:
-                if not isinstance(event, _Added) and event.replay:
-                    # Not serialized with the event, but validated.
-                    yield {**event.model_dump(mode="json"), "replay": True}
-                else:
-                    yield event
+        async with (
+            _open_copy(context.model, key) as changed,
+            contextlib.aclosing(runtime_.run(agent.loop(context))) as stream,
+        ):
+            try:
+                async for event in stream:
+                    if not isinstance(event, _Added) and event.replay:
+                        # Not serialized with the event, but validated.
+                        yield {
+                            **event.model_dump(mode="json"),
+                            "replay": True,
+                        }
+                    else:
+                        yield event
+                    if (state := changed()) is not None:
+                        yield _State(state)
+            except Exception:
+                if (state := changed()) is not None:
+                    yield _State(state)
+                raise
+            if (state := changed()) is not None:
+                yield _State(state)
     finally:
         del _registries[key]
 
@@ -200,6 +268,7 @@ class RemoteAgent(agents.Agent):
     """An agent that runs its loop in the ambient runner, if there is one.
 
     Override ``loop`` as usual; it's the loop that runs in the worker.
+    A model that implements :class:`~ai.remote.RemoteModelLike` goes with it.
     """
 
     async def _loop(
@@ -214,9 +283,11 @@ class RemoteAgent(agents.Agent):
         key = uuid.uuid4().hex
         bridge = _HookBridge(runner, key)
         tools = messages_.tool_context(self._tools)
-        items = pydantic.TypeAdapter[events.AgentEvent | _Added](
-            events.AgentEvent | _Added
+        items = pydantic.TypeAdapter[events.AgentEvent | _Added | _State](
+            events.AgentEvent | _Added | _State
         )
+        model = context.model
+        moving = model if isinstance(model, runner_.RemoteModelLike) else None
         streaming = {
             t.name: (
                 t.aggregator,
@@ -226,13 +297,26 @@ class RemoteAgent(agents.Agent):
             if t.aggregator is not None
         }
         try:
-            async with runner.iterate(
-                _remote_loop, self, context, key, free_running=True
-            ) as s:
+            async with (
+                moving.bind_remote(_Call(runner, key))
+                if moving is not None
+                else contextlib.nullcontext(),
+                runner.iterate(
+                    _remote_loop, self, context, key, free_running=True
+                ) as s,
+            ):
                 async for data in s:
                     item = items.validate_python(data, context=tools)
                     if isinstance(item, _Added):
                         context.messages.extend(item.messages)
+                        continue
+                    if isinstance(item, _State):
+                        if moving is None:
+                            raise RuntimeError(
+                                "the worker sent a state for a model "
+                                "that does not move"
+                            )
+                        moving.load_remote_state(item.state)
                         continue
                     if (
                         isinstance(item, events.PartialToolCallResult)
