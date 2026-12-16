@@ -115,9 +115,10 @@ class Session:
 
     `provider_metadata["external"]` marks a message that the external harness
     wrote outside a complete model call: `{"stop_reason": "interrupted"}` on a
-    reply that an interrupt or a close cut, `{"error": text}` on the reply of a
-    failed turn, and `{"synthetic": True}` on a tool message for calls that got
-    no result.
+    reply that an interrupt or a close cut, `{"stop_reason": "steered"}` on a
+    reply that a mid-turn steer split, `{"steer": True}` on a user message sent
+    during `stream()`, `{"error": text}` on the reply of a failed turn, and
+    `{"synthetic": True}` on a tool message for calls that got no result.
     """
 
     def __init__(
@@ -194,6 +195,15 @@ class Session:
             )
         if not self._open:
             raise errors.ExternalHarnessError(NOT_OPEN)
+        if self._stream_lock.locked() and message.role == "user":
+            message = message.model_copy(
+                update={
+                    "provider_metadata": {
+                        **(message.provider_metadata or {}),
+                        METADATA_KEY: {"steer": True},
+                    }
+                }
+            )
         await self._send(message)
 
     async def _send(self, message: messages_.Message) -> None:
@@ -465,6 +475,9 @@ class _CliRun:
         # Turn errors, by the id of the assistant message they ended.
         # `stream()` raises them; `events()` gives only the message.
         self.failures: dict[str, BaseException] = {}
+        # Assistant messages ended by a mid-turn steer split: the CLI turn
+        # continues after them, so `stream()` keeps reading.
+        self.steer_splits: set[str] = set()
 
         # The open assistant message.
         self.hydrator: events_.MessageHydrator | None = None
@@ -718,7 +731,7 @@ class _CliRun:
                 pass
         self._emit(event)
         if self.inputs and not self.open:
-            await self._end_message("other")
+            await self._end_message("other", steer_split=True)
 
     async def _handle_accepted(self, message: messages_.Message) -> None:
         self.idle.clear()
@@ -729,7 +742,7 @@ class _CliRun:
         # and a new assistant message starts.
         self.inputs.append(message)
         if not self.open:
-            await self._end_message("other")
+            await self._end_message("other", steer_split=True)
 
     async def _handle_tool_call(self, call: _Call) -> None:
         if self.hydrator is None:
@@ -850,6 +863,7 @@ class _CliRun:
         *,
         usage: usage_.Usage | None = None,
         interrupted: bool = False,
+        steer_split: bool = False,
         error: BaseException | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> None:
@@ -857,6 +871,8 @@ class _CliRun:
             await self._begin_message()
         assert self.hydrator is not None
         self.close_at = None
+        if steer_split:
+            self.steer_splits.add(self.message_id)
         metadata = dict(metadata or {})
         if error is not None:
             metadata[METADATA_KEY] = {"error": str(error)}
@@ -864,6 +880,8 @@ class _CliRun:
         elif interrupted:
             # Not in the finish-reason vocabulary: `other`, and the raw value.
             metadata[METADATA_KEY] = {"stop_reason": "interrupted"}
+        elif steer_split:
+            metadata[METADATA_KEY] = {"stop_reason": "steered"}
         self._emit(
             events_.StreamEnd(
                 finish_reason=reason,
