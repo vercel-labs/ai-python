@@ -15,21 +15,19 @@ The state and direct control are in the session.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import dataclasses
 import os
-from collections.abc import AsyncGenerator, Callable, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import pydantic
 
-from ..agents import runner
 from ..types import events as events_
 from ..types import messages as messages_
 from ..types import tools as tools_
 from . import _errors as errors
-from . import _remote, _wire
 from . import _session as session_
+from . import _wire
 
 if TYPE_CHECKING:
     from ..models.core import params as params_
@@ -164,7 +162,7 @@ class ExternalHarnessProvider(pydantic.BaseModel):
 
 
 @dataclasses.dataclass(kw_only=True, eq=False)
-class ExternalHarness(runner.RemoteModelLike):
+class ExternalHarness:
     """A coding-agent CLI, in the shape of an `ai.Model`.
 
     One external harness is one conversation. It comes with one session,
@@ -266,22 +264,3 @@ class ExternalHarness(runner.RemoteModelLike):
     @property
     def id(self) -> str:
         return self.model_name or "default"
-
-    def bind_remote(
-        self, call: runner.RemoteCall[Self]
-    ) -> contextlib.AbstractAsyncContextManager[None]:
-        return _remote.bind(self, call)
-
-    def open_remote(
-        self,
-    ) -> contextlib.AbstractAsyncContextManager[
-        Callable[[], dict[str, pydantic.JsonValue] | None]
-    ]:
-        return _remote.open_copy(self)
-
-    def load_remote_state(
-        self,
-        state: dict[str, pydantic.JsonValue],
-        tools: Sequence[messages_.ToolResultValidatorTool],
-    ) -> None:
-        _remote.load(self, state, tools)

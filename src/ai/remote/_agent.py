@@ -17,11 +17,12 @@ from typing import Any, cast
 
 import pydantic
 
-from .. import agents, models
+from .. import agents, external, models
 from ..agents import agent as agent_
 from ..agents import hooks as hooks_
 from ..agents import runner as runner_
 from ..agents import runtime as runtime_
+from ..external import _remote
 from ..types import events
 from ..types import messages as messages_
 
@@ -73,7 +74,7 @@ class _SyncingContext(agents.Context):
 
 @dataclasses.dataclass
 class _State:
-    """A state that the worker copy of the model sent."""
+    """A state that the worker copy of the harness sent."""
 
     state: dict[str, pydantic.JsonValue]
 
@@ -82,46 +83,35 @@ class _State:
 # that hooks can be resolved and cancelled from the other side.
 _registries: dict[str, hooks_.HookRegistry] = {}
 
-# The worker copies of the models that moved, by the key of the run, so
+# The worker copies of the harnesses that moved, by the key of the run, so
 # that the host can call them.
-_models: dict[str, runner_.RemoteModelLike] = {}
+_harnesses: dict[str, external.ExternalHarness] = {}
 
 
 @contextlib.asynccontextmanager
 async def _open_copy(
     model: object, key: str
 ) -> AsyncIterator[Callable[[], dict[str, pydantic.JsonValue] | None]]:
-    """Run in the worker: open the copy of a model that moves."""
-    if not isinstance(model, runner_.RemoteModelLike):
+    """Run in the worker: open the copy of an external harness."""
+    if not isinstance(model, external.ExternalHarness):
         yield lambda: None
         return
-    async with model.open_remote() as changed:
-        _models[key] = model
+    async with _remote.open_copy(model) as changed:
+        _harnesses[key] = model
         try:
             yield changed
         finally:
-            del _models[key]
+            del _harnesses[key]
 
 
-async def _call_copy[M, *Ts](
-    key: str, func: Callable[[M, *Ts], Awaitable[None]], args: tuple[*Ts]
+async def _call_copy[*Ts](
+    key: str,
+    func: Callable[[external.ExternalHarness, *Ts], Awaitable[None]],
+    args: tuple[*Ts],
 ) -> None:
-    if (model := _models.get(key)) is None:
+    if (harness := _harnesses.get(key)) is None:
         raise RuntimeError("the remote run ended")
-    await func(cast("M", model), *args)
-
-
-@dataclasses.dataclass(frozen=True)
-class _Call:
-    """A `runner_.RemoteCall` to the worker copy of one run's model."""
-
-    runner: runner_.RunnerLike
-    key: str
-
-    async def __call__[M, *Ts](
-        self, func: Callable[[M, *Ts], Awaitable[None]], /, *args: *Ts
-    ) -> None:
-        await self.runner.run(_call_copy, self.key, func, args)
+    await func(harness, *args)
 
 
 async def _remote_loop(
@@ -268,7 +258,7 @@ class RemoteAgent(agents.Agent):
     """An agent that runs its loop in the ambient runner, if there is one.
 
     Override ``loop`` as usual; it's the loop that runs in the worker.
-    A model that implements :class:`~ai.remote.RemoteModelLike` goes with it.
+    An :class:`~ai.external.ExternalHarness` goes with it.
     """
 
     async def _loop(
@@ -287,7 +277,15 @@ class RemoteAgent(agents.Agent):
             events.AgentEvent | _Added | _State
         )
         model = context.model
-        moving = model if isinstance(model, runner_.RemoteModelLike) else None
+        harness = model if isinstance(model, external.ExternalHarness) else None
+
+        async def call[*Ts](
+            func: Callable[[external.ExternalHarness, *Ts], Awaitable[None]],
+            /,
+            *args: *Ts,
+        ) -> None:
+            await runner.run(_call_copy, key, func, args)
+
         streaming = {
             t.name: (
                 t.aggregator,
@@ -298,8 +296,8 @@ class RemoteAgent(agents.Agent):
         }
         try:
             async with (
-                moving.bind_remote(_Call(runner, key))
-                if moving is not None
+                _remote.bind(harness, call)
+                if harness is not None
                 else contextlib.nullcontext(),
                 runner.iterate(
                     _remote_loop, self, context, key, free_running=True
@@ -311,12 +309,12 @@ class RemoteAgent(agents.Agent):
                         context.messages.extend(item.messages)
                         continue
                     if isinstance(item, _State):
-                        if moving is None:
+                        if harness is None:
                             raise RuntimeError(
                                 "the worker sent a state for a model "
-                                "that does not move"
+                                "that is not an external harness"
                             )
-                        moving.load_remote_state(item.state, self._tools)
+                        _remote.load(harness, item.state, self._tools)
                         continue
                     if (
                         isinstance(item, events.PartialToolCallResult)

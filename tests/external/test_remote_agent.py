@@ -23,6 +23,7 @@ import pytest
 
 import ai
 from ai import external, remote
+from ai.external import _remote
 from ai.external.codex import Codex, CodexProvider
 
 FAKE_CODEX = textwrap.dedent(
@@ -437,7 +438,7 @@ async def _weather() -> _Weather:
     return _Weather(temp=72)
 
 
-def test_load_remote_state_validates_tool_results_against_agent_tools(
+def test_remote_state_validates_tool_results_against_agent_tools(
     fake: Fake,
 ) -> None:
     harness = fake.harness()
@@ -462,7 +463,7 @@ def test_load_remote_state_validates_tool_results_against_agent_tools(
     }
 
     with pytest.raises(pydantic.ValidationError, match="temp"):
-        harness.load_remote_state(bad_state, [_weather])
+        _remote.load(harness, bad_state, [_weather])
 
     assert harness.session.id == "thr-before"
     assert harness.session.messages == before
@@ -483,8 +484,26 @@ def test_load_remote_state_validates_tool_results_against_agent_tools(
             }
         ],
     }
-    harness.load_remote_state(good_state, [_weather])
+    _remote.load(harness, good_state, [_weather])
     assert harness.session.id == "thr-good"
     assert harness.session.messages[0].tool_results[0].result == _Weather(
         temp=72
     )
+
+
+@ai.tool
+async def _pair() -> tuple[int, str]:
+    """Return a temperature and unit."""
+    return (72, "F")
+
+
+async def test_remote_agent_validates_session_tool_results_with_its_tools(
+    fake: Fake,
+) -> None:
+    async with _worker(), fake.harness() as harness:
+        output = await _run(
+            remote.RemoteAgent(tools=[_pair]), harness, "tool:_pair"
+        )
+    assert output == 'tool said [72, "F"]'
+    tool_results = [r for m in harness.session.messages for r in m.tool_results]
+    assert [r.result for r in tool_results] == [(72, "F")]

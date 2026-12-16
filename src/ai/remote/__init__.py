@@ -22,10 +22,9 @@ since what runs there may not be trusted: events and tool results come
 back as JSON and are validated here, tool results against the tool's
 return type.  A tool without one gets its result as plain JSON data.
 
-A model that implements :class:`RemoteModelLike` moves with a
-:class:`RemoteAgent`: its copy in the worker lives for the run, the
-host reaches it with a :class:`RemoteCall`, and its state comes back
-as JSON.  ``ai.stream`` and ``ai.Agent`` leave every model here.
+An :class:`~ai.external.ExternalHarness` moves to the worker with a
+:class:`RemoteAgent` for the run; ``ai.stream`` and ``ai.Agent`` leave
+it here.
 
 Get a runner for a place: :class:`LocalRunner` starts a worker process
 on this machine, and :class:`VercelSandboxRunner` starts one in a Vercel
@@ -39,13 +38,7 @@ from __future__ import annotations
 import importlib
 from typing import TYPE_CHECKING, Any
 
-from ..agents.runner import (
-    RemoteCall,
-    RemoteIterator,
-    RemoteModelLike,
-    RunnerLike,
-    use_runner,
-)
+from ..agents.runner import RemoteIterator, RunnerLike, use_runner
 from ._agent import RemoteAgent, with_resolved_key
 from ._protocol import RemoteError
 
@@ -57,10 +50,8 @@ if TYPE_CHECKING:
 __all__ = [
     "LocalRunner",
     "RemoteAgent",
-    "RemoteCall",
     "RemoteError",
     "RemoteIterator",
-    "RemoteModelLike",
     "Runner",
     "RunnerLike",
     "VercelSandboxRunner",

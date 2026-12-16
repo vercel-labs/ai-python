@@ -1,18 +1,18 @@
 """An external harness in `ai.remote.RemoteAgent`: the remote half.
 
-`ExternalHarness` implements `ai.agents.runner.RemoteModelLike` with this
-module. For one run, the copy of the harness in the worker holds the
-conversation and its CLI. The session on the host forwards `send()` and
-`interrupt()` to it, and refuses what needs the CLI here. The copy sends `id`
-and `messages` back as they change.
+`ai.remote._agent` calls this module when the model is an `ExternalHarness`.
+For one run, the copy of the harness in the worker holds the conversation and
+its CLI. The session on the host forwards `send()` and `interrupt()` to it,
+and refuses what needs the CLI here. The copy sends `id` and `messages` back
+as they change.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Callable, Sequence
-from typing import TYPE_CHECKING
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from typing import TYPE_CHECKING, Protocol
 
 import pydantic
 
@@ -21,8 +21,15 @@ from . import _errors as errors
 from . import _session as session_
 
 if TYPE_CHECKING:
-    from ..agents import runner
     from ._harness import ExternalHarness
+
+    class _Call(Protocol):
+        async def __call__[*Ts](
+            self,
+            func: Callable[[ExternalHarness, *Ts], Awaitable[None]],
+            /,
+            *args: *Ts,
+        ) -> None: ...
 
 
 # The copies open in this worker, each with an event set when it closed. A
@@ -40,7 +47,7 @@ class _State(pydantic.BaseModel):
 class Host:
     """On the host, during a remote run: the session's way to the copy."""
 
-    def __init__(self, call: runner.RemoteCall[ExternalHarness]) -> None:
+    def __init__(self, call: _Call) -> None:
         self._call = call
 
     async def send(self, message: messages_.Message) -> None:
@@ -66,9 +73,7 @@ async def _interrupt(harness: ExternalHarness) -> None:
 
 
 @contextlib.asynccontextmanager
-async def bind(
-    harness: ExternalHarness, call: runner.RemoteCall[ExternalHarness]
-) -> AsyncIterator[None]:
+async def bind(harness: ExternalHarness, call: _Call) -> AsyncIterator[None]:
     session = harness.session
     if not session._open:
         raise errors.ExternalHarnessError(session_.CALL_NOT_OPEN)
