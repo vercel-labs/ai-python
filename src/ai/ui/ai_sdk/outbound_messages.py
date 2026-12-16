@@ -388,10 +388,7 @@ def to_ui_messages(
                     "internal",
                 ):
                     current = messages[i]
-                    if (
-                        current.turn_id is not None
-                        and current.turn_id != bubble_id
-                    ):
+                    if current.turn_id and current.turn_id != bubble_id:
                         break
                     source_messages.append(current)
                     match current.role:
