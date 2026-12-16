@@ -3,6 +3,9 @@
 Experimental: may change or be removed. There is no guide page yet, so read
 the examples below before writing code.
 
+Read `https://ai-python.dev/docs/reference/external.md` for the full API
+reference.
+
 An external harness is a coding-agent CLI in the shape of a model:
 `ai.external.ClaudeCode`, `ai.external.Codex`, `ai.external.Fx`, or
 `ai.external.Pi`. Open it and pass it where a model goes:

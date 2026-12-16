@@ -1,0 +1,499 @@
+---
+title: ai.external
+description: Experimental coding-agent CLI harnesses for Claude Code, Codex, Fx, and Pi.
+type: reference
+summary: Reference for ai.external harnesses, providers, sessions, events, telemetry, and errors.
+---
+
+`ai.external` is experimental and may change or be removed.
+An external harness runs a coding-agent CLI (`ClaudeCode`, `Codex`, `Fx`, or `Pi`) in the shape of an `ai.Model`.
+
+Each harness runs a CLI with access to the host environment and working directory.
+The SDK provides no sandbox, and an [`ai.Agent` approval gate](/docs/reference/ai/agent) does not govern the CLI's built-in tools.
+
+| Harness | Command | Install | Auth | Approval | Sandbox |
+| --- | --- | --- | --- | --- | --- |
+| `ClaudeCode` | `claude` (`claude-agent-sdk`) | `uv add 'ai[claude-code]'`, `npm install -g @anthropic-ai/claude-code` | `claude` login or `ANTHROPIC_API_KEY` | `bypassPermissions` | None |
+| `Codex` | `codex app-server` | `npm install -g @openai/codex` | `codex login` or `OPENAI_API_KEY` | `approvalPolicy="never"` | `sandbox` (`"danger-full-access"` default) |
+| `Fx` | `fx acp` | `curl -fsSL https://fx.sh/setup.sh \| bash` | `fx login` or `AI_GATEWAY_API_KEY` | `--permission-mode full-access` | None |
+| `Pi` | `pi --mode rpc` | `npm install -g @earendil-works/pi-coding-agent` | `/login` or provider key | None (dialogs canceled) | None |
+
+## ExternalHarness
+
+```python schema=ai.external.ExternalHarness
+class ExternalHarness:
+    provider: ExternalHarnessProvider
+    model_name: str | None = None
+    cwd: str = dataclasses.field(default_factory=os.getcwd)
+    instructions: str | None = None
+    tools: list[ai.tools.Tool] = dataclasses.field(default_factory=list)
+    resume: dataclasses.InitVar[str | None] = None
+    history: dataclasses.InitVar[list[ai.messages.Message] | None] = None
+    session: ai.external.Session = dataclasses.field(init=False, repr=False)
+```
+
+Base keyword-only dataclass for coding-agent CLI harnesses.
+Open a concrete subclass (`ClaudeCode`, `Codex`, `Fx`, or `Pi`) with `async with harness` and run `ai.stream`, `ai.generate`, or `ai.Agent.run` inside the block.
+One harness holds one conversation (`harness.session`) and one live CLI, and re-entering `async with` resumes it.
+
+Copying or pickling saves settings, session ID, and messages, not the live CLI.
+The restored harness is closed.
+
+- `model_name`: CLI model name. `None` uses the CLI default. `harness.id` returns `model_name` or `"default"`.
+- `instructions`: Text appended to the CLI system prompt at session start.
+- `tools`: Python function tools exposed to the CLI through a local Model Context Protocol (MCP) bridge. The CLI's own tools arrive as [`BuiltinTool*` events](/docs/reference/events).
+- `resume`: Existing CLI session ID to continue in the same `cwd` and CLI store. Constructor-only. Read the active ID from `harness.session.id`.
+- `history`: Past messages to seed a new session (lossy). With `resume`, initializes `harness.session.messages` without sending history to the CLI. Constructor-only. Read the conversation from `harness.session.messages`.
+- `harness_class_id`: Class variable identifying the CLI kind (`"claude-code"`, `"codex"`, `"fx"`, or `"pi"`).
+
+```python
+import ai
+
+messages = [ai.user_message("Fix the tests")]
+
+async with ai.external.Codex(cwd=".") as harness:
+    async with ai.stream(harness, messages) as stream:
+        async for event in stream:
+            ...
+
+    follow_up = [*harness.session.messages, ai.user_message("Run the linter")]
+    async with ai.stream(harness, follow_up) as stream:
+        async for event in stream:
+            ...
+
+    session_id = harness.session.id  # save to pass as resume= later
+```
+
+Pass Python tools through `ai.Agent`:
+
+```python
+import ai
+
+
+@ai.tool
+async def search_docs(query: str) -> str:
+    """Search project documentation."""
+    return "..."
+
+
+async with ai.external.Codex(cwd=".", sandbox="read-only") as harness:
+    agent = ai.Agent(tools=[search_docs])
+    async with agent.run(harness, [ai.user_message("Find the failing tests")]) as run:
+        async for event in run:
+            ...
+```
+
+### History seeding
+
+Seeding a new session with `history=` (or with past messages on the first `stream()` call) converts messages natively for the target CLI.
+Tool names and file paths stay unchanged, and the SDK warns and omits unsupported historical files.
+
+| Harness | Historical files kept | Historical reasoning |
+| --- | --- | --- |
+| `ClaudeCode` | Images, PDFs | Omitted (warns) |
+| `Codex` | Images | User-role note |
+| `Fx` | Images with bytes (URLs become notes) | Omitted (warns) |
+| `Pi` | Images with bytes (URLs become notes) | Omitted (warns) |
+
+## ClaudeCode
+
+```python schema=ai.external.ClaudeCode
+class ClaudeCode(ExternalHarness):
+    provider: ClaudeCodeProvider = dataclasses.field(
+        default_factory=ClaudeCodeProvider
+    )
+    model_name: str | None = None
+    cwd: str = dataclasses.field(default_factory=os.getcwd)
+    instructions: str | None = None
+    tools: list[ai.tools.Tool] = dataclasses.field(default_factory=list)
+    resume: dataclasses.InitVar[str | None] = None
+    history: dataclasses.InitVar[list[ai.messages.Message] | None] = None
+    session: ai.external.Session = dataclasses.field(init=False, repr=False)
+    allowed_tools: list[str] | None = None
+    disallowed_tools: list[str] = dataclasses.field(default_factory=list)
+    max_turns: int | None = None
+```
+
+Runs Claude Code through `claude-agent-sdk` (requires the `claude-code` extra) with `permission_mode="bypassPermissions"`.
+Raises `ai.errors.InstallationError` at startup if `claude-agent-sdk` is missing.
+
+- `allowed_tools`: Allowlist of Claude Code built-in tools (for example `["Read", "Grep"]`, or `[]` for none). Does not block `ai` bridge tools.
+- `disallowed_tools`: Built-in tool names to disable.
+- `max_turns`: Maximum agent steps in one turn. Reaching it ends the message with `finish_reason="length"`.
+
+```python test
+import ai
+
+harness = ai.external.ClaudeCode(
+    cwd=".",
+    allowed_tools=["Read", "Grep"],
+    max_turns=10,
+)
+```
+
+## Codex
+
+```python schema=ai.external.Codex
+class Codex(ExternalHarness):
+    provider: CodexProvider = dataclasses.field(default_factory=CodexProvider)
+    model_name: str | None = None
+    cwd: str = dataclasses.field(default_factory=os.getcwd)
+    instructions: str | None = None
+    tools: list[ai.tools.Tool] = dataclasses.field(default_factory=list)
+    resume: dataclasses.InitVar[str | None] = None
+    history: dataclasses.InitVar[list[ai.messages.Message] | None] = None
+    session: ai.external.Session = dataclasses.field(init=False, repr=False)
+    sandbox: (
+        Literal["read-only", "workspace-write", "danger-full-access"] | None
+    ) = None
+    config: dict[str, Any] = dataclasses.field(default_factory=dict)
+```
+
+Runs Codex over `codex app-server` with `approvalPolicy="never"`.
+
+- `sandbox`: Codex's own sandbox mode. `None` sends `"danger-full-access"`. Set `"read-only"` or `"workspace-write"` to restrict the CLI.
+- `config`: Codex `-c` overrides, for example `{"model_reasoning_effort": "high"}`.
+
+```python test
+import ai
+
+harness = ai.external.Codex(
+    cwd=".",
+    sandbox="workspace-write",
+    config={"model_reasoning_effort": "high"},
+)
+```
+
+## Fx
+
+```python schema=ai.external.Fx
+class Fx(ExternalHarness):
+    provider: FxProvider = dataclasses.field(default_factory=FxProvider)
+    model_name: str | None = None
+    cwd: str = dataclasses.field(default_factory=os.getcwd)
+    instructions: str | None = None
+    tools: list[ai.tools.Tool] = dataclasses.field(default_factory=list)
+    resume: dataclasses.InitVar[str | None] = None
+    history: dataclasses.InitVar[list[ai.messages.Message] | None] = None
+    session: ai.external.Session = dataclasses.field(init=False, repr=False)
+    model_provider: str | None = None
+    effort: str | None = None
+```
+
+Runs Fx over `fx acp --permission-mode full-access`.
+Built-in tools cannot be limited, `instructions` stay fixed on `resume`, streamed tool results are short previews, and Python bridge tool calls have a 5-minute deadline.
+Fx loads user settings and project `AGENTS.md`. Pass `FxProvider(env={"FX_HOME": ...})` to isolate settings and session storage.
+Seeding writes fx's internal session format, and a new fx release can break it so the external harness raises instead of starting a session with a wrong past.
+
+- `model_provider`: Provider flag (`--provider`) for `model_name`.
+- `effort`: Reasoning effort flag (`--effort`).
+
+```python test
+import ai
+
+harness = ai.external.Fx(
+    cwd=".",
+    model_provider="anthropic",
+    effort="high",
+    provider=ai.external.FxProvider(env={"FX_HOME": "/tmp/your_fx_home"}),
+)
+```
+
+## Pi
+
+```python schema=ai.external.Pi
+class Pi(ExternalHarness):
+    provider: PiProvider = dataclasses.field(default_factory=PiProvider)
+    model_name: str | None = None
+    cwd: str = dataclasses.field(default_factory=os.getcwd)
+    instructions: str | None = None
+    tools: list[ai.tools.Tool] = dataclasses.field(default_factory=list)
+    resume: dataclasses.InitVar[str | None] = None
+    history: dataclasses.InitVar[list[ai.messages.Message] | None] = None
+    session: ai.external.Session = dataclasses.field(init=False, repr=False)
+    model_provider: str | None = None
+    thinking: (
+        Literal["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+        | None
+    ) = None
+    allowed_tools: list[str] | None = None
+    disallowed_tools: list[str] | None = None
+    args: list[str] = dataclasses.field(default_factory=list)
+```
+
+Runs Pi over `pi --mode rpc` with no approval gate and cancels interactive dialogs.
+
+- `model_provider`: Provider flag (`--provider`) for `model_name`.
+- `thinking`: Thinking level flag (`--thinking`).
+- `allowed_tools`: Allowlist of Pi built-in tools (`--tools`, or `--no-builtin-tools` when `[]`). Does not disable `ai` bridge tools.
+- `disallowed_tools`: Built-in tool names to exclude (`--exclude-tools`).
+- `args`: Extra CLI arguments appended unchanged after SDK arguments.
+
+```python test
+import ai
+
+harness = ai.external.Pi(
+    cwd=".",
+    model_provider="anthropic",
+    thinking="high",
+    allowed_tools=["read", "grep"],
+)
+```
+
+## ExternalHarnessProvider
+
+```python schema=ai.external.ExternalHarnessProvider
+class ExternalHarnessProvider(pydantic.BaseModel):
+    name: str
+    executable: str | None = None
+    env: dict[str, str] = pydantic.Field(default_factory=dict)
+```
+
+Frozen Pydantic model (`extra="forbid"`) specifying the CLI executable and environment.
+Multiple harnesses can share one provider instance.
+
+- `name`: CLI name used in telemetry.
+- `executable`: CLI command or path. `None` uses the default command on `PATH`.
+- `env`: Environment variables added on top of `os.environ`.
+
+```python test
+import ai
+
+provider = ai.external.CodexProvider(
+    executable="/usr/local/bin/codex",
+    env={"OPENAI_API_KEY": "your_api_key_here"},
+)
+harness = ai.external.Codex(cwd=".", provider=provider)
+```
+
+### ExternalHarnessProvider.stream
+
+```python signature=ai.external.ExternalHarnessProvider.stream
+async def stream(
+    self,
+    harness: ExternalHarness,
+    messages: list[ai.messages.Message],
+    *,
+    tools: Sequence[ai.tools.Tool] | None = None,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: ai.InferenceRequestParams | None = None,
+) -> AsyncGenerator[ai.events.Event]: ...
+```
+
+Model-protocol entry point used by [`ai.stream`](/docs/reference/ai/stream), `ai.generate`, and [`ai.Agent.run`](/docs/reference/ai/agent) inside `async with harness`.
+Pass the whole conversation history on each call, and build follow-up calls from `harness.session.messages`.
+Continuation matches earlier messages by ID only, so editing an earlier message does not reach the CLI.
+
+- `params` has no effect. Configure the harness fields instead.
+- Non-`None` `tools` replaces `harness.tools` with its function tools. Changing tools restarts an idle CLI, or warns during an active turn and takes effect after restart.
+- When the CLI calls a Python tool, the assistant message ends with `finish_reason="tool_call"`, and the next call sends the tool results.
+- Canceling or closing the stream before it finishes interrupts the active turn.
+- Raises `UnsupportedError` when `output_type` is not `None`, or when a user message includes unsupported parts or file media types. All CLIs accept text, `text/*`, and images, and `ClaudeCode` also accepts `application/pdf`.
+- Raises `ExternalHarnessError` outside `async with harness` or when another `stream()` is already active on the same harness.
+- Raises `TranscriptMismatchError` when `messages` does not continue `harness.session.messages`, adds no new user or tool message, or (on the first call) does not end with a user message.
+
+### ExternalHarnessProvider.generate
+
+```python signature=ai.external.ExternalHarnessProvider.generate
+async def generate(
+    self,
+    harness: ExternalHarness,
+    messages: list[ai.messages.Message],
+    *,
+    tools: Sequence[ai.tools.Tool] | None = None,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: ai.InferenceRequestParams | None = None,
+) -> ai.messages.Message: ...
+```
+
+Raises `NotImplementedError`. `ai.generate` falls back to draining `stream()`.
+
+### ClaudeCodeProvider
+
+```python schema=ai.external.ClaudeCodeProvider
+class ClaudeCodeProvider(ExternalHarnessProvider):
+    name: str = "claude-code"
+    executable: str | None = None
+    env: dict[str, str] = pydantic.Field(default_factory=dict)
+```
+
+Provider of `ClaudeCode`. `executable=None` runs `claude`.
+
+### CodexProvider
+
+```python schema=ai.external.CodexProvider
+class CodexProvider(ExternalHarnessProvider):
+    name: str = "codex"
+    executable: str | None = None
+    env: dict[str, str] = pydantic.Field(default_factory=dict)
+```
+
+Provider of `Codex`. `executable=None` runs `codex`.
+
+### FxProvider
+
+```python schema=ai.external.FxProvider
+class FxProvider(ExternalHarnessProvider):
+    name: str = "fx"
+    executable: str | None = None
+    env: dict[str, str] = pydantic.Field(default_factory=dict)
+```
+
+Provider of `Fx`. `executable=None` runs `fx`.
+
+### PiProvider
+
+```python schema=ai.external.PiProvider
+class PiProvider(ExternalHarnessProvider):
+    name: str = "pi"
+    executable: str | None = None
+    env: dict[str, str] = pydantic.Field(default_factory=dict)
+```
+
+Provider of `Pi`. `executable=None` runs `pi`.
+
+## Session
+
+Holds a harness's conversation state and direct turn control.
+Access it through `harness.session`, because `async with harness` opens and closes it.
+Two open harnesses in one process cannot share the same non-`None` `session.id`. Entering the second raises `ExternalHarnessError`.
+
+- `id`: CLI session ID (`None` for a new session until startup). Save it to continue later with `resume=`.
+- `messages`: Tracked conversation history (`list[ai.messages.Message]`). Messages written outside a complete model call set `provider_metadata["external"]` to `{"stop_reason": "interrupted"}`, `{"error": text}`, or `{"synthetic": True}`.
+
+```python signature=ai.external.Session.__init__
+def __init__(
+    self,
+    harness: ai.external.ExternalHarness,
+    session_id: str | None = None,
+    messages: list[ai.messages.Message] | None = None,
+) -> None: ...
+```
+
+Created internally by `ExternalHarness`. Do not construct a `Session` directly.
+
+```python
+import ai
+
+async with ai.external.Codex(cwd=".", sandbox="read-only") as harness:
+    await harness.session.send(ai.user_message("List the source files"))
+    async for event in harness.session.events():
+        print(event)
+        if isinstance(event, ai.events.BuiltinToolStart):
+            await harness.session.interrupt()  # stop the turn
+        if isinstance(event, ai.events.StreamEnd):
+            break  # events() stays open across turns
+```
+
+### Session.start
+
+```python signature=ai.external.Session.start
+async def start(self) -> None: ...
+```
+
+Starts the CLI immediately instead of waiting for the first `send()` or model call.
+Does nothing if the CLI is already running, and restarts it if it stopped.
+Raises `ExternalHarnessError` outside `async with harness`.
+
+### Session.send
+
+```python signature=ai.external.Session.send
+async def send(self, message: ai.messages.Message) -> None: ...
+```
+
+Sends a `user` message (to start or steer a turn) or a `tool` message (to return results for waiting Python tool calls).
+Raises `ValueError` for other roles, empty tool results, or unknown tool call IDs.
+Raises `ExternalHarnessError` outside `async with harness` or if the CLI stopped.
+
+### Session.events
+
+```python signature=ai.external.Session.events
+async def events(self) -> AsyncGenerator[ExternalHarnessEvent]: ...
+```
+
+Yields `ExternalHarnessEvent` values across turns from where the previous reader stopped until the harness closes.
+Use one reader, because two readers split the events. If no reader takes an event during a whole turn, the next user turn drops the unread events. `session.messages` keeps the completed messages.
+Raises `ExternalHarnessError` outside `async with harness` when no unread events remain, or when the CLI fails.
+
+### Session.interrupt
+
+```python signature=ai.external.Session.interrupt
+async def interrupt(self) -> None: ...
+```
+
+Fails waiting Python tool calls, interrupts the active turn, and returns when the turn ends. If the turn does not end in 30s, it stops the CLI, and the next `send()` or model call restarts it.
+Does nothing when idle.
+
+## ExternalHarnessEvent
+
+Type alias for `ai.events.Event | ai.external.MessageEvent`.
+Yielded by `Session.events()`. `ExternalHarnessProvider.stream()` yields only `ai.events.Event`.
+
+## MessageEvent
+
+```python schema=ai.external.MessageEvent
+class MessageEvent(ai.events.BaseEvent):
+    replay: bool = False
+    message: ai.messages.Message
+    kind: Literal["external_message"] = "external_message"
+```
+
+Emitted by `Session.events()` when a complete message is appended to `session.messages`.
+
+## ExternalHarnessSessionSpanData
+
+```python schema=ai.external.ExternalHarnessSessionSpanData
+class ExternalHarnessSessionSpanData(pydantic.BaseModel):
+    kind: Literal["external_session"] = "external_session"
+    harness: str
+    model: str | None = None
+    cwd: str
+    session_id: str | None = None
+```
+
+Span payload emitted to [`ai.telemetry`](/docs/reference/telemetry) for one live CLI run from startup to stop.
+
+## ExternalHarnessMessageSpanData
+
+```python schema=ai.external.ExternalHarnessMessageSpanData
+class ExternalHarnessMessageSpanData(pydantic.BaseModel):
+    kind: Literal["external_message"] = "external_message"
+    harness: str
+    model: str | None = None
+    session_id: str | None = None
+    message: ai.messages.Message | None = None
+    usage: ai.types.usage.Usage | None = None
+    finish_reason: str | None = None
+```
+
+Span payload emitted to [`ai.telemetry`](/docs/reference/telemetry) for one assistant message.
+
+## Errors
+
+### ExternalHarnessError
+
+Subclasses `ai.errors.AIError`. Base error for external harness and CLI failures, including closed-session calls, duplicate open, overlapping `stream()` calls, unknown `resume` sessions, CLI crashes, and protocol errors.
+
+### UnsupportedError
+
+Subclasses `ExternalHarnessError`. Raised when a harness does not support a requested feature, such as `output_type` or an unsupported user message part or file media type.
+
+### TranscriptMismatchError
+
+Subclasses `ExternalHarnessError`. Raised by `stream()` when `messages` does not continue `harness.session.messages` or does not end with a new user or tool message.
+
+### ExecutableMissingError
+
+```python signature=ai.external.ExecutableMissingError.__init__
+def __init__(self, kind: str, executable: str, install: str) -> None: ...
+```
+
+Subclasses `ExternalHarnessError`. Raised when the CLI executable is missing, exits nonzero on `--version`, or times out during startup probing. Stores `kind` and `executable`.
+
+### NotAuthenticatedError
+
+```python signature=ai.external.NotAuthenticatedError.__init__
+def __init__(self, kind: str, detail: str, hint: str) -> None: ...
+```
+
+Subclasses `ExternalHarnessError`. Raised when a CLI failure matches missing or invalid credential errors. Stores `kind` and `detail`, and includes `hint` in the message.
