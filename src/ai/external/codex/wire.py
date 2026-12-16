@@ -231,6 +231,13 @@ class CodexWire:
         items = await _input_items(message)
         turn = self.running
         if turn is not None:
+
+            def _on_steer(
+                _request_id: int, future: asyncio.Future[Any]
+            ) -> None:
+                if not future.cancelled() and future.exception() is None:
+                    self.queue.put_nowait(("accepted", message, turn))
+
             try:
                 await self._rpc().call(
                     "turn/steer",
@@ -241,6 +248,7 @@ class CodexWire:
                         "expectedTurnId": turn,
                         "input": items,
                     },
+                    completed=_on_steer,
                 )
             except jsonrpc.JsonRpcError as exc:
                 # The turn ended before the steer. Only this explicit
@@ -253,7 +261,6 @@ class CodexWire:
                         f"{KIND}: steer rejected: {exc}"
                     ) from exc
             else:
-                self.queue.put_nowait(("accepted", message, turn))
                 return
         try:
             begun = await self._rpc().call(

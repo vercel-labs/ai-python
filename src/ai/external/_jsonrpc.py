@@ -93,14 +93,22 @@ class JsonRpcPeer:
                 self._on_crash(exc)
 
     async def call(
-        self, method: str, params: Any = None, *, timeout: float = 120
+        self,
+        method: str,
+        params: Any = None,
+        *,
+        timeout: float = 120,
+        completed: Callable[[int, asyncio.Future[Any]], None] | None = None,
     ) -> Any:
-        request_id, future = await self._begin_call(method, params)
+        request_id, future = await self._begin_call(
+            method, params, completed=completed
+        )
         try:
             async with asyncio.timeout(timeout):
                 return await future
         finally:
             self._waiters.pop(request_id, None)
+            self._completions.pop(request_id, None)
 
     async def _begin_call(
         self,
