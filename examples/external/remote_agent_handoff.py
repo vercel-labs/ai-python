@@ -1,8 +1,8 @@
 """Move a `Codex` conversation remote -> local -> remote.
 
-Shows the core rule: `ai.Agent` runs locally in an `async with harness:` block,
-while `ai.remote.RemoteAgent` runs the whole agent loop and harness inside a
-remote runner.
+Shows the core rule: open the harness on the host with `async with harness:`
+(no CLI starts there); `ai.Agent` runs the CLI on the host, while
+`ai.remote.RemoteAgent` moves the harness to the ambient runner.
 
 Turn 1 runs `RemoteAgent` + `Codex` + `@ai.tool(require_approval=True)` inside
 runner 1 (isolated `cwd` and `CODEX_HOME`), while approval happens on the host.
@@ -163,20 +163,23 @@ async def run_handoff(
             secret_path = await r1.run(
                 _write_secret_file, "sandbox_secret.txt", vault_secret
             )
-            h1 = external.Codex(model_name=model_name)
             hooks_approved = 0
-            async with remote.RemoteAgent(tools=[read_sandbox_secret]).run(
-                h1,
-                [
-                    ai.user_message(
-                        "Call the read_sandbox_secret tool with filename "
-                        "'sandbox_secret.txt' (do not use shell commands to "
-                        "read it). Remember the secret it returns AND remember "
-                        f"that the project codename is {codename}. "
-                        "Reply in one short sentence with both values."
-                    )
-                ],
-            ) as stream1:
+            async with (
+                external.Codex(cwd=info1["cwd"], model_name=model_name) as h1,
+                remote.RemoteAgent(tools=[read_sandbox_secret]).run(
+                    h1,
+                    [
+                        ai.user_message(
+                            "Call the read_sandbox_secret tool with filename "
+                            "'sandbox_secret.txt' (do not use shell commands "
+                            "to read it). Remember the secret it returns AND "
+                            f"remember that the project codename is "
+                            f"{codename}. Reply in one short sentence with "
+                            "both values."
+                        )
+                    ],
+                ) as stream1,
+            ):
                 async for event in stream1:
                     if isinstance(event, ai.events.PendingHookEvent):
                         hooks_approved += 1
@@ -249,18 +252,22 @@ async def run_handoff(
             open_runner(use_sandbox=use_sandbox, root=r2_root) as (r2, info2),
             remote.use_runner(r2),
         ):
-            h3 = external.Codex(model_name=model_name, history=history)
-            async with remote.RemoteAgent().run(
-                h3,
-                [
-                    *h3.session.messages,
-                    ai.user_message(
-                        "Without using tools, state: (1) the secret from "
-                        "sandbox_secret.txt, (2) the project codename, and "
-                        "(3) the launch city. Reply on one line."
-                    ),
-                ],
-            ) as stream3:
+            async with (
+                external.Codex(
+                    cwd=info2["cwd"], model_name=model_name, history=history
+                ) as h3,
+                remote.RemoteAgent().run(
+                    h3,
+                    [
+                        *h3.session.messages,
+                        ai.user_message(
+                            "Without using tools, state: (1) the secret from "
+                            "sandbox_secret.txt, (2) the project codename, and "
+                            "(3) the launch city. Reply on one line."
+                        ),
+                    ],
+                ) as stream3,
+            ):
                 async for _ in stream3:
                     pass
             sid3 = h3.session.id

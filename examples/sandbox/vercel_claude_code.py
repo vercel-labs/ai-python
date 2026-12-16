@@ -126,21 +126,24 @@ async def cmd_run1(name: str) -> None:
             ) as r,
             remote.use_runner(r),
         ):
-            harness = external.ClaudeCode(
-                model_name="anthropic/claude-haiku-4.5",
-                allowed_tools=[],
-                provider=external.ClaudeCodeProvider(env=env),
-            )
             try:
-                async with remote.RemoteAgent(tools=[read_vault]).run(
-                    harness,
-                    [
-                        ai.user_message(
-                            "Call read_vault on vault.txt and report "
-                            "what it returned."
-                        )
-                    ],
-                ) as stream:
+                async with (
+                    external.ClaudeCode(
+                        cwd=WORK_DIR,
+                        model_name="anthropic/claude-haiku-4.5",
+                        allowed_tools=[],
+                        provider=external.ClaudeCodeProvider(env=env),
+                    ) as harness,
+                    remote.RemoteAgent(tools=[read_vault]).run(
+                        harness,
+                        [
+                            ai.user_message(
+                                "Call read_vault on vault.txt and report "
+                                "what it returned."
+                            )
+                        ],
+                    ) as stream,
+                ):
                     async for ev in stream:
                         if isinstance(ev, ai.events.PendingHookEvent):
                             print(f"[host] approving {ev.hook.hook_id}")
@@ -183,21 +186,24 @@ async def cmd_run2(name: str, session_id: str) -> None:
             ) as r,
             remote.use_runner(r),
         ):
-            harness = external.ClaudeCode(
-                resume=session_id,
-                model_name="anthropic/claude-haiku-4.5",
-                allowed_tools=[],
-                provider=external.ClaudeCodeProvider(env=env),
-            )
-            async with remote.RemoteAgent().run(
-                harness,
-                [
-                    ai.user_message(
-                        "What secret was in vault.txt? Reply with "
-                        "only the code."
-                    )
-                ],
-            ) as stream:
+            async with (
+                external.ClaudeCode(
+                    cwd=WORK_DIR,
+                    resume=session_id,
+                    model_name="anthropic/claude-haiku-4.5",
+                    allowed_tools=[],
+                    provider=external.ClaudeCodeProvider(env=env),
+                ) as harness,
+                remote.RemoteAgent().run(
+                    harness,
+                    [
+                        ai.user_message(
+                            "What secret was in vault.txt? Reply with "
+                            "only the code."
+                        )
+                    ],
+                ) as stream,
+            ):
                 async for _ in stream:
                     pass
             print(f"session_id={harness.session.id}")

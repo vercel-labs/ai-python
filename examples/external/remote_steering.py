@@ -52,10 +52,10 @@ async def main() -> None:
         async with (
             remote.LocalRunner(main_path=__file__) as r,
             remote.use_runner(r),
+            external.Codex(cwd=str(cwd)) as harness,
         ):
             info = await r.run(_configure_worker, str(cwd), str(codex_home))
             print(f"host_pid={os.getpid()} runner_pid={info['pid']}")
-            harness = external.Codex()
 
             # 1. Steer during a turn
             print("\n--- Turn 1: steer during a turn ---")

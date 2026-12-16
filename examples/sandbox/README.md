@@ -2,15 +2,16 @@
 
 These examples show how `ai.remote.RemoteAgent` and `ai.remote` cover
 the capabilities of closed PR #318 without a separate sandbox adapter layer.
-The rule is: `ai.Agent` runs locally (inside `async with harness:`), and
-`ai.remote.RemoteAgent` runs the whole agent loop and harness inside a runner.
+The rule is: open the harness on the host with `async with harness:` (starts no
+CLI); `ai.stream` and `ai.Agent` run the CLI on the host, and
+`ai.remote.RemoteAgent` moves the harness to the ambient runner.
 
 | Capability | How we have it | File |
 | --- | --- | --- |
-| Run and stream | Sully's #350 (base) for `ai.Agent` tools and `RemoteAgent`; a change in this branch for an external harness in `RemoteAgent` (live VM proof of an external harness used a model stub because the gateway account has no credit) | `src/ai/remote/_agent.py`, `examples/sandbox/vercel_basic.py`, `examples/sandbox/vercel_claude_code.py` |
-| Resume | a change in this branch (live VM proof of an external harness used a model stub because the gateway account has no credit) | `src/ai/remote/_agent.py`, `tests/external/test_remote_agent.py`, `examples/sandbox/vercel_claude_code.py` |
+| Run and stream | `ai.remote.RemoteAgent` moves `ai.external` harnesses to the worker (`ai.Agent` leaves them on the host) | `src/ai/remote/_agent.py`, `src/ai/external/_remote.py`, `examples/sandbox/vercel_basic.py`, `examples/sandbox/vercel_claude_code.py` |
+| Resume | `RemoteAgent` continues the session by `session.id` across runs, or with `resume=` in a new process | `src/ai/external/_remote.py`, `tests/external/test_remote_agent.py`, `examples/sandbox/vercel_claude_code.py` |
 | Move by history | already on `main`, with an example in this branch | `src/ai/external/_harness.py`, `examples/external/remote_agent_handoff.py` |
-| Steer and stop | a change in this branch | `src/ai/remote/_agent.py`, `src/ai/external/_session.py`, `src/ai/external/_harness.py`, `examples/external/remote_steering.py` |
+| Steer and stop | `session.send()` and `session.interrupt()` on the host forward to the worker during a remote run | `src/ai/remote/_agent.py`, `src/ai/external/_remote.py`, `src/ai/external/_session.py`, `examples/external/remote_steering.py` |
 | Copy files | a change in this branch (raw `bytes` frame) and examples in this branch | `src/ai/remote/_protocol.py`, `src/ai/remote/_runner.py`, `examples/sandbox/files_copy.py`, `examples/sandbox/files_git_patch.py`, `examples/sandbox/vercel_files.py` |
 | Keep and reconnect | a change in this branch (`VercelSandboxRunner(..., cwd=..., sync=False)`) and an example in this branch | `src/ai/remote/vercel/__init__.py`, `examples/sandbox/vercel_reconnect.py` |
 | Key out of the VM | an example in this branch (verified up to AI Gateway egress auth; does not cover login-file auth such as Codex `auth.json`) | `examples/sandbox/vercel_key_injection.py`, `examples/sandbox/vercel_claude_code.py` |
