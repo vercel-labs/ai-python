@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from typing import Any
 
 from ai.providers import history_utils
 from ai.types import messages as messages_
@@ -701,3 +702,47 @@ def test_bundle_to_wire_output_uses_wire_aliases() -> None:
     assert tool_part["errorText"] == "boom"
     assert file_part["mediaType"] == "image/png"
     assert "providerExecuted" not in tool_part
+
+
+def test_to_ui_messages_returns_for_client_assistant_with_empty_id() -> None:
+    payload = {
+        "id": "",
+        "role": "assistant",
+        "parts": [{"type": "text", "text": "hi"}],
+    }
+    messages, _ = ai_sdk.to_messages([ai_sdk.UIMessage.model_validate(payload)])
+
+    class _Bounded(list[messages_.Message]):
+        reads = 0
+
+        def __getitem__(self, index: Any) -> Any:
+            self.reads += 1
+            assert self.reads <= 100
+            return super().__getitem__(index)
+
+    ui_messages = ai_sdk.to_ui_messages(_Bounded(messages))
+
+    (message,) = ui_messages
+    assert message.role == "assistant"
+    assert message.id == messages[0].id
+    assert message.parts == [UITextPart(type="text", text="hi")]
+
+
+def test_to_ui_messages_keeps_tool_result_with_empty_turn_id() -> None:
+    call = messages_.ToolCallPart(
+        tool_call_id="tc1", tool_name="search", tool_args="{}"
+    )
+    result = messages_.ToolResultPart(
+        tool_call_id="tc1", tool_name="search", result={"ok": True}
+    )
+    history = [
+        messages_.Message(
+            id="m1", turn_id="t1", role="assistant", parts=[call]
+        ),
+        messages_.Message(id="m2", turn_id="", role="tool", parts=[result]),
+    ]
+
+    ((tool_part,),) = [m.parts for m in ai_sdk.to_ui_messages(history)]
+    assert isinstance(tool_part, UIToolPart)
+    assert tool_part.state == "output-available"
+    assert tool_part.output == {"ok": True}
