@@ -28,7 +28,7 @@ from . import _bridge, _wire
 from . import _errors as errors
 
 if TYPE_CHECKING:
-    from . import _harness
+    from . import _harness, _remote
 
 # Seconds to wait for more `ai` tool calls before the message ends: a CLI
 # that calls tools in parallel sends the calls one by one.
@@ -43,6 +43,10 @@ NEW_MESSAGE = "No result: a new user message came before the result."
 INTERRUPTED = "No result: the turn was interrupted."
 CLOSED = "No result: the external harness closed."
 NOT_OPEN = "the external harness is not open: use `async with harness`"
+CALL_NOT_OPEN = (
+    "a model call of an external harness needs an open external "
+    "harness: use `async with harness`"
+)
 
 
 # The sessions that are open in this process. Two external harnesses on one
@@ -132,6 +136,8 @@ class Session:
         self.messages = list(messages or [])
         # Open: the CLI stays alive between turns, and `send()` works.
         self._open = False
+        # Set on the host while a remote agent runs the harness in a worker.
+        self._remote: _remote.Host | None = None
         self._run: _CliRun | None = None
         # What `events()` did not give yet.
         self._pending_events: collections.deque[Any] = collections.deque()
@@ -166,6 +172,8 @@ class Session:
         new one, seeded with `messages` (lossy). Started already: nothing
         happens. After the CLI stopped, start it again.
         """
+        if self._remote is not None:
+            raise self._remote.refusal()
         if not self._open:
             raise errors.ExternalHarnessError(NOT_OPEN)
         await self._start()
@@ -193,6 +201,9 @@ class Session:
             raise ValueError(
                 f"send() takes a user or tool message, not {message.role!r}"
             )
+        if self._remote is not None:
+            await self._remote.send(message)
+            return
         if not self._open:
             raise errors.ExternalHarnessError(NOT_OPEN)
         if self._stream_lock.locked() and message.role == "user":
@@ -251,6 +262,8 @@ class Session:
         If nobody reads during a whole turn, the events before the latest
         turn are dropped. The messages stay in `messages`.
         """
+        if self._remote is not None:
+            raise self._remote.refusal()
         if not self._open and not self._pending_events:
             raise errors.ExternalHarnessError(NOT_OPEN)
         while True:
@@ -272,6 +285,9 @@ class Session:
         `INTERRUPT_TIMEOUT` seconds, stop the CLI; the next `send()` or model
         call starts it again. No turn: nothing happens.
         """
+        if self._remote is not None:
+            await self._remote.interrupt()
+            return
         run = self._run
         if run is None or run.stopped is not None:
             return

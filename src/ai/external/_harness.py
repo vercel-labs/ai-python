@@ -15,19 +15,21 @@ The state and direct control are in the session.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import os
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import pydantic
 
+from ..agents import runner
 from ..types import events as events_
 from ..types import messages as messages_
 from ..types import tools as tools_
 from . import _errors as errors
+from . import _remote, _wire
 from . import _session as session_
-from . import _wire
 
 if TYPE_CHECKING:
     from ..models.core import params as params_
@@ -83,11 +85,10 @@ class ExternalHarnessProvider(pydantic.BaseModel):
                 "external harnesses do not support output_type yet"
             )
         session = harness.session
+        if session._remote is not None:
+            raise session._remote.refusal()
         if not session._open:
-            raise errors.ExternalHarnessError(
-                "a model call of an external harness needs an open external "
-                "harness: use `async with harness`"
-            )
+            raise errors.ExternalHarnessError(session_.CALL_NOT_OPEN)
         if session._stream_lock.locked():
             raise errors.ExternalHarnessError(
                 "an external harness runs one stream() at a time"
@@ -163,7 +164,7 @@ class ExternalHarnessProvider(pydantic.BaseModel):
 
 
 @dataclasses.dataclass(kw_only=True, eq=False)
-class ExternalHarness:
+class ExternalHarness(runner.RemoteModelLike):
     """A coding-agent CLI, in the shape of an `ai.Model`.
 
     One external harness is one conversation. It comes with one session,
@@ -190,6 +191,11 @@ class ExternalHarness:
     A copy or a pickle is a closed external harness with the same settings
     and the same conversation, not the live CLI. For a new conversation,
     make a new external harness.
+
+    `ai.remote.RemoteAgent` runs the CLI in its worker; `ai.stream` and
+    `ai.Agent` run it here. During a remote run, `session.send()` and
+    `session.interrupt()` reach the CLI there, and `session.id` and
+    `session.messages` follow it.
     """
 
     harness_class_id: ClassVar[str]
@@ -260,3 +266,18 @@ class ExternalHarness:
     @property
     def id(self) -> str:
         return self.model_name or "default"
+
+    def bind_remote(
+        self, call: runner.RemoteCall[Self]
+    ) -> contextlib.AbstractAsyncContextManager[None]:
+        return _remote.bind(self, call)
+
+    def open_remote(
+        self,
+    ) -> contextlib.AbstractAsyncContextManager[
+        Callable[[], dict[str, pydantic.JsonValue] | None]
+    ]:
+        return _remote.open_copy(self)
+
+    def load_remote_state(self, state: dict[str, pydantic.JsonValue]) -> None:
+        _remote.load(self, state)
