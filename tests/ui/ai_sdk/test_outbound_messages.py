@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import contextlib
+import signal
 from collections import Counter
+from collections.abc import Iterator
+from types import FrameType
 
 from ai.providers import history_utils
 from ai.types import messages as messages_
@@ -701,3 +705,161 @@ def test_bundle_to_wire_output_uses_wire_aliases() -> None:
     assert tool_part["errorText"] == "boom"
     assert file_part["mediaType"] == "image/png"
     assert "providerExecuted" not in tool_part
+
+
+@contextlib.contextmanager
+def _alarm(seconds: int = 1) -> Iterator[None]:
+    def _on_alarm(_signum: int, _frame: FrameType | None) -> None:
+        raise TimeoutError(f"call did not finish within {seconds}s")
+
+    prev_handler = signal.signal(signal.SIGALRM, _on_alarm)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, prev_handler)
+
+
+def test_to_ui_messages_handles_empty_turn_id() -> None:
+    single = [
+        messages_.Message(
+            id="m1",
+            turn_id="",
+            role="assistant",
+            parts=[messages_.TextPart(text="hi")],
+        )
+    ]
+    with _alarm():
+        out = ai_sdk.to_ui_messages(single)
+
+    assert len(out) == 1
+    assert out[0].role == "assistant"
+    assert out[0].id == "m1"
+    assert len(out[0].parts) == 1
+    assert isinstance(out[0].parts[0], UITextPart)
+    assert out[0].parts[0].text == "hi"
+
+    adjacent = [
+        messages_.Message(
+            id="m1",
+            turn_id=None,
+            role="assistant",
+            parts=[messages_.TextPart(text="first")],
+        ),
+        messages_.Message(
+            id="m2",
+            turn_id="",
+            role="assistant",
+            parts=[messages_.TextPart(text="second")],
+        ),
+    ]
+    with _alarm():
+        merged = ai_sdk.to_ui_messages(adjacent)
+
+    assert len(merged) == 1
+    assert merged[0].role == "assistant"
+    assert merged[0].id == "m1"
+    assert [
+        part.text for part in merged[0].parts if isinstance(part, UITextPart)
+    ] == ["first", "second"]
+
+
+def test_to_ui_messages_merges_tool_result_with_empty_turn_id() -> None:
+    history = [
+        messages_.Message(
+            id="m1",
+            turn_id="t1",
+            role="assistant",
+            parts=[
+                messages_.ToolCallPart(
+                    tool_call_id="tc1",
+                    tool_name="search",
+                    tool_args="{}",
+                )
+            ],
+        ),
+        messages_.Message(
+            id="tool1",
+            turn_id="",
+            role="tool",
+            parts=[
+                messages_.ToolResultPart(
+                    tool_call_id="tc1",
+                    tool_name="search",
+                    result={"ok": True},
+                )
+            ],
+        ),
+    ]
+    with _alarm():
+        out = ai_sdk.to_ui_messages(history)
+
+    assert len(out) == 1
+    assert out[0].role == "assistant"
+    assert out[0].id == "t1"
+    assert len(out[0].parts) == 1
+    tool_part = out[0].parts[0]
+    assert isinstance(tool_part, UIToolPart)
+    assert tool_part.state == "output-available"
+    assert tool_part.output == {"ok": True}
+
+
+def test_client_empty_assistant_id_roundtrips_through_to_ui_messages() -> None:
+    payload = [
+        ai_sdk.UIMessage.model_validate(
+            {
+                "id": "u1",
+                "role": "user",
+                "parts": [{"type": "text", "text": "hi"}],
+            }
+        ),
+        ai_sdk.UIMessage.model_validate(
+            {
+                "id": "",
+                "role": "assistant",
+                "parts": [{"type": "text", "text": "hello"}],
+            }
+        ),
+    ]
+    messages, approvals = ai_sdk.to_messages(payload)
+    assert approvals == []
+
+    with _alarm():
+        ui_messages = ai_sdk.to_ui_messages(messages)
+
+    assert len(ui_messages) == 2
+    assert ui_messages[0].role == "user"
+    assert ui_messages[0].id == "u1"
+    assert ui_messages[1].role == "assistant"
+    assert ui_messages[1].id != ""
+    assert len(ui_messages[1].parts) == 1
+    assert isinstance(ui_messages[1].parts[0], UITextPart)
+    assert ui_messages[1].parts[0].text == "hello"
+
+    metadata_payload = [
+        ai_sdk.UIMessage.model_validate(
+            {
+                "id": "a1",
+                "role": "assistant",
+                "metadata": {
+                    "aiPython": {
+                        "sourceMessages": [
+                            {"id": "m1", "role": "assistant", "turnId": ""}
+                        ]
+                    }
+                },
+                "parts": [{"type": "text", "text": "hello"}],
+            }
+        )
+    ]
+    meta_messages, _ = ai_sdk.to_messages(metadata_payload)
+    with _alarm():
+        meta_ui = ai_sdk.to_ui_messages(meta_messages)
+
+    assert len(meta_ui) == 1
+    assert meta_ui[0].role == "assistant"
+    assert meta_ui[0].id == "m1"
+    assert len(meta_ui[0].parts) == 1
+    assert isinstance(meta_ui[0].parts[0], UITextPart)
+    assert meta_ui[0].parts[0].text == "hello"
