@@ -399,3 +399,28 @@ async def test_a_worker_turn_failure_leaves_the_error_reply_on_the_host(
     assert harness.session.messages[-1].provider_metadata == {
         "external": {"error": "codex turn failed: mid-turn boom"}
     }
+
+
+async def test_two_remote_runs_cannot_bind_a_live_host_cli_at_once(
+    fake: Fake,
+) -> None:
+    async with _worker() as worker, fake.harness(FAKE_SLOW_EXIT="1") as harness:
+        await _run(ai.Agent(), harness, "host")
+        results = await asyncio.gather(
+            _run(remote.RemoteAgent(), harness, "first"),
+            _run(remote.RemoteAgent(), harness, "second"),
+            return_exceptions=True,
+        )
+    outputs = [r for r in results if isinstance(r, str)]
+    errors = [r for r in results if isinstance(r, BaseException)]
+    assert outputs in (["echo:first"], ["echo:second"])
+    assert len(errors) == 1
+    assert isinstance(errors[0], ExceptionGroup)
+    assert (
+        errors[0].subgroup(
+            lambda exc: isinstance(exc, external.ExternalHarnessError)
+            and "already" in str(exc)
+        )
+        is not None
+    )
+    assert [e["ppid"] for e in fake.log("start")] == [os.getpid(), worker]

@@ -76,10 +76,10 @@ async def bind(
         raise errors.ExternalHarnessError(
             "a model call or a remote run uses the external harness already"
         )
-    # The pickle of the harness has the id: the copy continues the session.
-    await session._stop_cli()
     session._remote = Host(call)
     try:
+        # The pickle of the harness has the id: the copy continues the session.
+        await session._stop_cli()
         yield
     finally:
         session._remote = None
