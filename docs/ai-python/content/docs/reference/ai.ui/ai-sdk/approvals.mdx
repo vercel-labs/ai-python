@@ -8,11 +8,45 @@ summary: Reference for ApprovalResponse, extract_approvals, and apply_approvals.
 Approval helpers bridge AI SDK UI tool approval responses into the hook
 registry.
 
-## APIs
+## ApprovalResponse
 
-- `ApprovalResponse`
-- `extract_approvals`
-- `apply_approvals`
+```python signature=ai.ui.ai_sdk.ApprovalResponse
+def ApprovalResponse(
+    hook_id: str,
+    granted: bool,
+    reason: str | None,
+    tool_call_id: str,
+): ...
+```
+
+Named tuple returned by `extract_approvals` and `to_messages` for each
+responded tool-approval part.
+
+## extract_approvals
+
+```python signature=ai.ui.ai_sdk.extract_approvals
+def extract_approvals(
+    ui_messages_list: list[ui_messages.UIMessage],
+) -> list[ApprovalResponse]: ...
+```
+
+Returns an `ApprovalResponse` for each `UIToolPart` or `UIDynamicToolPart` with
+`state == "approval-responded"` and `approval.approved` set to `True` or
+`False`. Unlike `to_messages`, calling `extract_approvals` directly does not
+normalize stale tool parts that already have an `output`.
+
+## apply_approvals
+
+```python signature=ai.ui.ai_sdk.apply_approvals
+def apply_approvals(
+    approvals: list[ApprovalResponse],
+    *,
+    registry: HookRegistry | None = None,
+) -> None: ...
+```
+
+Call `apply_approvals` inside the `agent.run` context before iteration, or pass
+the registry that the run uses with `registry=`.
 
 ```python
 messages, approvals = ai.ui.ai_sdk.to_messages(ui_messages)
@@ -23,5 +57,17 @@ async with agent.run(model, messages) as stream:
         ...
 ```
 
-Call `apply_approvals` inside the `agent.run` context before iteration, or pass
-the registry that the run uses with `registry=`.
+`apply_approvals` does not check client authorization. Verify that the caller
+is allowed to approve each hook before passing decisions in.
+
+Raises `LookupError` when `approvals` is nonempty and no hook registry is
+active.
+
+## State mapping
+
+| Hook status | Outbound UI state | Stream events |
+| --- | --- | --- |
+| `pending` | `approval-requested` | `tool-approval-request` |
+| `resolved`, `granted=True` | `approval-responded` | `tool-approval-response` |
+| `resolved`, `granted=False` | `output-denied` | `tool-approval-response`, `tool-output-denied` |
+| `cancelled` | `output-error` | `tool-output-error` |

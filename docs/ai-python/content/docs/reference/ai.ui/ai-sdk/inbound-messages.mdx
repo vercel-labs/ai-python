@@ -5,6 +5,14 @@ type: reference
 summary: Reference for inbound AI SDK UI message conversion.
 ---
 
+```python signature=ai.ui.ai_sdk.to_messages
+def to_messages(
+    ui_messages: list[ui_messages_.UIMessage],
+    *,
+    tools: list[AgentTool] | None = None,
+) -> tuple[list[messages_.Message], list[ApprovalResponse]]: ...
+```
+
 `to_messages` converts AI SDK UI messages into runtime messages and extracts
 approval responses.
 
@@ -14,3 +22,24 @@ messages, approvals = ai.ui.ai_sdk.to_messages(ui_messages)
 
 Call `apply_approvals` inside the `agent.run` context, before iteration, when
 resuming a run with extracted approvals.
+
+- `tools`: Optional agent tools used to re-validate ordinary non-error tool
+  results against each tool's declared `return_type`. Without it, tool results
+  stay plain JSON.
+
+Raises `ValueError` when a `user` or `system` message has no convertible
+content parts. Raises `pydantic.ValidationError` when a converted part, special
+tool result, or declared tool return type fails validation.
+
+Preserve `metadata.aiPython` from `to_ui_messages` to restore original message
+IDs, part IDs, `ContentOutput`, and `MessageBundle` tool results.
+
+## What does not convert
+
+- Empty `text` and `reasoning` parts, and tool parts in `input-streaming` state
+- `step-start`, `source-url`, `source-document`, `reasoning-file`, `custom`,
+  and `data-*` parts
+- Assistant messages that contain no convertible parts or approval hooks
+- UI-only fields, including text and reasoning `state`, `providerReference` on
+  file parts, tool display fields (`title`, `preliminary`, `toolMetadata`), and
+  extra fields

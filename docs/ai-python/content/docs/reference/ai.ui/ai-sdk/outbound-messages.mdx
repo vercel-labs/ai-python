@@ -5,6 +5,12 @@ type: reference
 summary: Reference for ai.ui.ai_sdk.to_ui_messages.
 ---
 
+```python signature=ai.ui.ai_sdk.to_ui_messages
+def to_ui_messages(
+    messages: list[messages_.Message],
+) -> list[ui_messages.UIMessage]: ...
+```
+
 `to_ui_messages` converts stored runtime messages back to AI SDK UI messages.
 
 ```python
@@ -12,3 +18,23 @@ ui_messages = ai.ui.ai_sdk.to_ui_messages(messages)
 ```
 
 Use it when loading durable conversation history for a UI client.
+
+Adjacent `assistant`, `tool`, and `internal` messages with the same `turn_id`,
+or with `turn_id=None`, group into one assistant `UIMessage`.
+
+Dump each returned message with `model_dump(mode="json", exclude_none=True)`
+before sending it to an AI SDK client. Each message includes `metadata.aiPython`
+so `to_messages` can restore source IDs and special tool results.
+
+Raises `pydantic.ValidationError` when a local tool's parsed `tool_args` is not
+a `dict`, `str`, or `None`. Raises `TypeError` or `ValueError` when a
+non-string error result cannot be JSON-encoded.
+
+## What does not convert
+
+- Empty `TextPart` and `ReasoningPart` parts
+- Standalone `tool` and `internal` messages outside an assistant group
+- Tool results and approval hooks whose `tool_call_id` does not match a tool
+  call in the same assistant bubble
+- Deferred hook placeholder results with `is_hook_deferred=True`
+- Non-approval `HookPart` items and other unsupported runtime parts

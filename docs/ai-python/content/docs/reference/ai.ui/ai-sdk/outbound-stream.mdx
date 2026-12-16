@@ -7,15 +7,33 @@ summary: Reference for to_sse, to_stream, and UI_MESSAGE_STREAM_HEADERS.
 
 Use outbound stream helpers to send an agent run to an AI SDK UI client.
 
+```python signature=ai.ui.ai_sdk.to_sse
+async def to_sse(
+    events: AsyncIterable[events_.AgentEvent],
+) -> AsyncGenerator[str]: ...
+```
+
 ```python
 async for chunk in ai.ui.ai_sdk.to_sse(agent_stream):
     yield chunk
+```
+
+```python signature=ai.ui.ai_sdk.to_stream
+async def to_stream(
+    events: AsyncIterable[events_.AgentEvent],
+) -> AsyncGenerator[ui_events.UIMessageStreamEvent]: ...
 ```
 
 ```python
 async for part in ai.ui.ai_sdk.to_stream(agent_stream):
     yield part
 ```
+
+`to_stream` yields `UIMessageStreamEvent` dataclasses from
+`ai.ui.ai_sdk.ui_events`. `to_sse` formats each event as `data: <json>\n\n`
+with camelCase top-level keys and top-level `None` fields omitted. On normal
+completion it always appends `data: [DONE]\n\n`, even when the stream emits no
+UI events.
 
 ## Errors
 
@@ -34,6 +52,9 @@ except Exception:
 ```
 
 `to_stream` adds no event. It raises the exception as it is.
+
+`to_sse` does not catch `asyncio.CancelledError` or `GeneratorExit`, so
+cancellation and generator close emit no error event or `[DONE]` marker.
 
 Set `UI_MESSAGE_STREAM_HEADERS` as the HTTP response headers when serving the
 stream. It is a plain `dict` with the headers the AI SDK UI client expects:
@@ -62,3 +83,6 @@ model streams stay in the step that requested them.
 
 The adapter finishes the active step and message when the input event stream
 ends.
+
+A `Retry` event during an active step emits `reset-step` and suppresses late
+results and hooks from the discarded attempt.
