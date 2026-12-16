@@ -16,15 +16,54 @@ async with ai.stream(model, messages, tools=tools) as stream:
 
 ## Function
 
-```python
-ai.stream(
-    model,
-    messages,
+```python signature=ai.stream
+@overload
+def stream(
     *,
-    tools=None,
-    output_type=None,
-    params=None,
-)
+    context: ai.models.core.api.StreamContext,
+    params: ai.InferenceRequestParams | None = None,
+) -> AbstractAsyncContextManager[ai.Stream[str]]: ...
+
+
+@overload
+def stream[T: pydantic.BaseModel](
+    *,
+    context: ai.models.core.api.StreamContext,
+    output_type: type[T],
+    params: ai.InferenceRequestParams | None = None,
+) -> AbstractAsyncContextManager[ai.Stream[T]]: ...
+
+
+@overload
+def stream(
+    model: ai.models.ModelLike,
+    messages: list[ai.messages.Message],
+    *,
+    tools: Sequence[ai.Tool] | None = None,
+    params: ai.InferenceRequestParams | None = None,
+) -> AbstractAsyncContextManager[ai.Stream[str]]: ...
+
+
+@overload
+def stream[T: pydantic.BaseModel](
+    model: ai.models.ModelLike,
+    messages: list[ai.messages.Message],
+    *,
+    tools: Sequence[ai.Tool] | None = None,
+    output_type: type[T],
+    params: ai.InferenceRequestParams | None = None,
+) -> AbstractAsyncContextManager[ai.Stream[T]]: ...
+
+
+def stream(
+    model: ai.models.ModelLike | None = None,
+    messages: list[ai.messages.Message] | None = None,
+    *,
+    context: ai.models.core.api.StreamContext | None = None,
+    tools: Sequence[ai.Tool] | None = None,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: ai.InferenceRequestParams | None = None,
+) -> AbstractAsyncContextManager[ai.Stream[Any]]: ...
 ```
 
 You can also pass `context=` from an agent loop:
@@ -36,6 +75,8 @@ async with ai.stream(context=context) as stream:
 
 Pass either `model` and `messages`, or `context=`, not both.
 
+Otherwise `ai.stream` raises `TypeError`. Non-`None` `output_type` and `params` override the values from `context`.
+
 ## Arguments
 
 - `model`: `ai.Model`.
@@ -45,6 +86,20 @@ Pass either `model` and `messages`, or `context=`, not both.
 - `params`: optional `ai.InferenceRequestParams`.
 
 ## Stream
+
+```python signature=ai.Stream.__init__
+def __init__(
+    self,
+    gen: AsyncGenerator[ai.events.Event],
+    *,
+    seed_message: ai.messages.Message | None = None,
+    output_type: type[StreamOutputT] | None = None,
+) -> None: ...
+```
+
+```python signature=ai.Stream.aclose
+async def aclose(self) -> None: ...
+```
 
 `Stream` is an async iterator of `ai.events.Event` values. It aggregates events
 into an assistant message while you iterate.
@@ -60,7 +115,9 @@ output = stream.output
 `stream.output` returns text by default. When `output_type` is set, it validates
 the final text as JSON and returns the parsed Pydantic model.
 
-## Event Aggregation
+`stream.output` raises `ValueError` unless the message is an assistant message with no tool calls, and `pydantic.ValidationError` when JSON validation fails. Call `await stream.aclose()` if you stop iterating early outside an `async with` block.
+
+## Event aggregation
 
 Text and reasoning blocks are built from start, delta, and end events. Tool
 calls are built from `ToolStart`, `ToolDelta`, and `ToolEnd`. Provider-executed
@@ -72,11 +129,21 @@ Each yielded event has the current aggregated `event.message`.
 for this model call, including replay. It is `None` on streams not created
 by `ai.stream`.
 
+`Stream.experimental_span` is a deprecated alias for `Stream.telemetry_span`.
+
 ## Replay
 
 If the last input message has `replay=True`, `ai.stream` does not call the
 provider. It emits replay tool-end events from the existing assistant message
 so resumable agent flows can dispatch the same tool calls again.
+
+```python signature=ai.Stream.replay_message
+def replay_message(
+    message: ai.messages.Message,
+    *,
+    output_type: type[StreamOutputT] | None = None,
+) -> ai.Stream[StreamOutputT]: ...
+```
 
 `Stream.replay_message` synthesizes stream events from a complete `Message`.
 
@@ -85,6 +152,8 @@ async with ai.Stream.replay_message(message) as stream:
     async for event in stream:
         ...
 ```
+
+Each nonempty text, reasoning, or tool-argument body becomes one delta. `provider_metadata` is attached to end events, and `ToolResultPart` and `HookPart` are skipped.
 
 ## Errors
 

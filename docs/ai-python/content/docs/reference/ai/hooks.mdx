@@ -1,0 +1,156 @@
+---
+title: "Hooks"
+description: Suspend and resume agent work for external input.
+type: reference
+summary: "Suspend, resolve, defer, and cancel agent hooks with a hook registry."
+---
+
+Hooks let an agent pause while another process or UI supplies a decision.
+
+## hook
+
+```python signature=ai.hook
+async def hook(
+    hook: str | ai.messages.HookPart[Any],
+    *,
+    payload: type[T],
+    metadata: dict[str, Any] | None = None,
+    tool_call_id: str | None = None,
+    registry: ai.HookRegistry | None = None,
+) -> T: ...
+```
+
+Emit a deferred hook event and wait for a matching resolution.
+
+```python
+approval = await ai.hook(
+    "approve_contact_mothership",
+    payload=ai.tools.ToolApproval,
+    metadata={"tool": "contact_mothership"},
+)
+```
+
+If a resolution was pre-registered for the same label, `hook` consumes it immediately without suspending or emitting `PendingHookEvent` or `ResolvedHookEvent`. Live hook labels must be unique within a registry because a duplicate overwrites the active entry.
+
+Raises `LookupError` outside an active agent run or without a registry, `pydantic.ValidationError` when resolution data fails `payload` validation, and `asyncio.CancelledError` when cancelled.
+
+## resolve_hook
+
+```python signature=ai.resolve_hook
+def resolve_hook(
+    hook: str | ai.messages.HookPart[Any],
+    data: pydantic.BaseModel | dict[str, Any] | BaseException,
+    *,
+    payload: type[pydantic.BaseModel] | None = None,
+    registry: ai.HookRegistry | None = None,
+) -> None: ...
+```
+
+Resolve a live or future hook.
+
+Accepts a `dict`, a Pydantic model, or a `BaseException` (which is raised at the awaiting `hook` site). When no live hook exists for the label, stores the resolution in the registry for the next matching `hook` call.
+
+Raises `TypeError` for unsupported `data`, `LookupError` when no registry is active or passed, `pydantic.ValidationError` when `payload` rejects a `dict`, and `asyncio.InvalidStateError` if the live future is already completed.
+
+## defer_hook
+
+```python signature=ai.defer_hook
+def defer_hook(
+    hook_part: ai.messages.HookPart[Any],
+    *,
+    registry: ai.HookRegistry | None = None,
+) -> None: ...
+```
+
+Suspend a pending hook for a later run by resolving it with `HookDeferredException`.
+
+```python test
+import asyncio
+
+import ai
+import ai.testing
+
+
+@ai.tool(require_approval=True)
+async def double(value: int) -> int:
+    return value * 2
+
+
+async def main():
+    user = ai.user_message("double 2")
+    assistant = ai.assistant_message(ai.testing.tool_call(double, value=2))
+    agent = ai.Agent(tools=[double])
+
+    first_model = ai.testing.FakeModel([user, assistant])
+    async with agent.run(first_model, [user]) as stream:
+        async for event in stream:
+            if isinstance(event, ai.events.PendingHookEvent):
+                ai.defer_hook(event.hook)
+        messages = stream.messages
+        pending = stream.deferred_hooks[0]
+        print(stream.blocked)  # True
+
+    replayed = assistant.model_copy(update={"replay": True})
+    next_model = ai.testing.FakeModel([user, replayed, ai.assistant_message("4")])
+    async with agent.run(next_model, messages) as resumed:
+        ai.resolve_hook(pending, {"granted": True})
+        async for _ in resumed:
+            pass
+        print(resumed.output)  # 4
+
+
+asyncio.run(main())
+```
+
+## cancel_hook
+
+```python signature=ai.cancel_hook
+async def cancel_hook(
+    hook: str | ai.messages.HookPart[Any],
+    *,
+    reason: str | None = None,
+    registry: ai.HookRegistry | None = None,
+) -> None: ...
+```
+
+Cancel a live hook by label.
+
+Cancels the awaiting `hook` with `asyncio.CancelledError` and emits `CancelledHookEvent`. Raises `ValueError` if no live hook has that label.
+
+## HookRegistry
+
+```python signature=ai.agents.hooks.HookRegistry.__init__
+def __init__(self) -> None: ...
+```
+
+Store live and pre-registered hook resolutions.
+
+Pass your own `HookRegistry` to `agent.run(..., hook_registry=...)` to resolve hooks from another task or isolate runs.
+
+## get_hook_registry
+
+```python signature=ai.get_hook_registry
+def get_hook_registry() -> ai.HookRegistry: ...
+```
+
+Return the current hook registry.
+
+Raises `LookupError` when no registry is active.
+
+## use_hook_registry
+
+```python signature=ai.agents.hooks.use_hook_registry
+def use_hook_registry(registry: ai.HookRegistry) -> AsyncIterator[None]: ...
+```
+
+Import `use_hook_registry` from `ai.agents.hooks`. It is an async context manager that sets `registry` as the current registry for the calling task and tasks spawned from it, restoring the previous registry on exit.
+
+## HookDeferredException
+
+```python signature=ai.HookDeferredException.__init__
+def __init__(self, hook: ai.messages.HookPart[Any]) -> None: ...
+```
+
+Signal that a hook was deferred for a later run.
+
+`HookDeferredException` exposes the deferred `HookPart` on `hook`. Custom hook callers catch it when they need to return a placeholder result.

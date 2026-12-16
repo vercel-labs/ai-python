@@ -1,0 +1,95 @@
+---
+title: "Models"
+description: Model and provider contracts for inference.
+type: reference
+summary: "Use model and provider contracts, structural protocols, and probing."
+---
+
+`ai.Model` identifies a model on a concrete provider. `ai.models.ModelLike` and `ai.models.ProviderLike` define the structural protocols accepted by `ai.stream`, `ai.generate`, and `ai.Agent.run`.
+
+## Model
+
+```python schema=ai.Model
+class Model:
+    id: str
+    provider: ai.Provider[Any]
+    protocol: ai.ProviderProtocol[Any] | None = None
+```
+
+```python signature=ai.Model.with_protocol
+def with_protocol(self, protocol: ai.ProviderProtocol[Any]) -> Self: ...
+```
+
+`Model` identifies what to call. Providers own credentials, clients,
+endpoints, model listing, and wire translation.
+
+```python
+model = ai.Model(id="gpt-5", provider=provider)
+model.id
+model.provider
+model.protocol
+model.with_protocol(protocol)
+```
+
+`Model` is a lightweight reference. It does not own network state.
+
+Fields:
+
+- `id`: Provider model id.
+- `provider`: Provider instance.
+- `protocol`: Optional provider protocol override.
+
+Methods:
+
+- `with_protocol(protocol)`: Return a copy that uses a specific provider
+  protocol.
+
+## ModelLike
+
+`ModelLike` is a runtime-checkable structural protocol (`from ai.models import ModelLike`) that requires `id: str` and `provider: ProviderLike[Self]` properties. Any object matching this shape works with `ai.stream`, `ai.generate`, and `ai.Agent.run`.
+
+## ProviderLike
+
+`ProviderLike` is a generic structural protocol (`from ai.models import ProviderLike`) that requires a `name: str` property and `stream` and `generate` methods.
+
+```python signature=ai.models.ProviderLike.stream
+def stream(
+    self,
+    model: M,
+    messages: list[ai.messages.Message],
+    /,
+    *,
+    tools: Sequence[ai.Tool] | None = None,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: ai.InferenceRequestParams | None = None,
+) -> AsyncGenerator[ai.events.Event]: ...
+```
+
+```python signature=ai.models.ProviderLike.generate
+async def generate(
+    self,
+    model: M,
+    messages: list[ai.messages.Message],
+    /,
+    *,
+    tools: Sequence[ai.Tool] | None = None,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: ai.InferenceRequestParams | None = None,
+) -> ai.messages.Message: ...
+```
+
+`stream` yields events for one assistant message and must end with `StreamEnd`. `generate` may raise `NotImplementedError` so `ai.generate` falls back to draining `stream`.
+
+## probe
+
+```python signature=ai.probe
+async def probe(model: ai.Model) -> None: ...
+```
+
+`probe` asks the model provider to verify that a model exists and is reachable.
+
+```python
+await ai.probe(model)
+```
+
+Raises `ai.ProviderNotConfiguredError` when required provider configuration is missing, `ai.ProviderModelNotFoundError` when the model is not found, `ai.ProviderError` on authentication or transport failures, and `NotImplementedError` if the provider does not implement `probe`.

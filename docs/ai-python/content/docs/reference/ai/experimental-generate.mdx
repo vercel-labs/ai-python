@@ -10,6 +10,8 @@ complete assistant `Message` without exposing streamed events.
 
 `ai.experimental_generate` is a deprecated alias for `ai.generate`.
 
+Accessing `ai.experimental_generate` emits `DeprecationWarning`.
+
 ```python
 message = await ai.generate(model, messages)
 print(message.text)
@@ -17,15 +19,36 @@ print(message.text)
 
 ## Function
 
-```python
-await ai.generate(
-    model,
-    messages,
+```python signature=ai.generate
+@overload
+async def generate(
     *,
-    tools=None,
-    output_type=None,
-    params=None,
-)
+    context: ai.models.core.api.StreamContext,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: ai.InferenceRequestParams | None = None,
+) -> ai.messages.Message: ...
+
+
+@overload
+async def generate(
+    model: ai.models.ModelLike,
+    messages: list[ai.messages.Message],
+    *,
+    tools: Sequence[ai.Tool] | None = None,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: ai.InferenceRequestParams | None = None,
+) -> ai.messages.Message: ...
+
+
+async def generate(
+    model: ai.models.ModelLike | None = None,
+    messages: list[ai.messages.Message] | None = None,
+    *,
+    context: ai.models.core.api.StreamContext | None = None,
+    tools: Sequence[ai.Tool] | None = None,
+    output_type: type[pydantic.BaseModel] | None = None,
+    params: ai.InferenceRequestParams | None = None,
+) -> ai.messages.Message: ...
 ```
 
 You can also pass an agent-loop context:
@@ -48,6 +71,8 @@ Pass either `model` and `messages`, or `context=`, not both.
 
 When you pass `context=`, do not pass `model`, `messages`, or `tools`.
 `output_type` and `params` can override the values from the context.
+
+Otherwise `ai.generate` raises `TypeError`.
 
 ## Return value
 
@@ -76,6 +101,8 @@ summary = message.get_output(Summary)
 The SDK uses the provider's native non-streaming generation method when it is
 available. Otherwise, it drains the provider's stream internally and returns
 the aggregated message.
+
+Unlike `ai.stream`, `ai.generate` does not inspect the last message's `replay` flag to skip the provider. When streaming fallback ends without a finish event, `ai.generate` raises `ai.errors.ProviderIncompleteResponseError`.
 
 Use [`ai.stream`](/docs/reference/ai/stream) when your application needs events
 as the response arrives. Use `Agent.run` when the SDK should execute Python

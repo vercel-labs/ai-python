@@ -7,13 +7,32 @@ summary: Reference for ai.mcp.
 
 `ai.mcp` loads MCP server tools as `AgentTool` values.
 
+Access these helpers via `ai.mcp` after `import ai`, or import them from
+`ai.agents.mcp`. `ai.mcp` is an attribute of `ai`, not an importable submodule.
+
 Install the MCP extra before using these helpers:
 
 ```bash
 uv add "ai[mcp]"
 ```
 
+- Without the extra, MCP helpers raise `ai.InstallationError`.
+- Returned tool functions need the connection pool that `Agent.run` creates and closes. Outside it, they raise `RuntimeError`.
+- Each tool call times out after 30s. A timeout or a server error raises `RuntimeError`.
+- A tool call returns `structured_content` when present. Otherwise it returns the first text part (JSON-decoded if it starts with `{` or `[`), or the raw content list.
+- MCP server commands and endpoints run outside any SDK sandbox.
+
 ## get_stdio_tools
+
+```python signature=ai.mcp.get_stdio_tools
+async def get_stdio_tools(
+    command: str,
+    *args: str,
+    env: dict[str, str] | None = None,
+    cwd: str | None = None,
+    tool_prefix: str | None = None,
+) -> list[ai.AgentTool]: ...
+```
 
 `get_stdio_tools` starts an MCP server subprocess and returns `AgentTool`
 values that can be passed to `ai.Agent`.
@@ -32,7 +51,19 @@ Arguments:
 - `cwd`: Optional working directory.
 - `tool_prefix`: Optional prefix for tool names.
 
+A nonempty `tool_prefix` exposes each tool as `{tool_prefix}_{name}` while
+calling the server with the original tool name.
+
 ## get_http_tools
+
+```python signature=ai.mcp.get_http_tools
+async def get_http_tools(
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    tool_prefix: str | None = None,
+) -> list[ai.AgentTool]: ...
+```
 
 `get_http_tools` connects to an MCP HTTP server and returns `AgentTool` values
 that can be passed to `ai.Agent`.
@@ -50,6 +81,10 @@ Arguments:
 Use `tool_prefix` when multiple servers expose overlapping tool names.
 
 ## close_connections
+
+```python signature=ai.mcp.close_connections
+async def close_connections() -> None: ...
+```
 
 `close_connections` closes pooled MCP connections for the active context.
 

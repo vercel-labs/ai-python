@@ -1,0 +1,83 @@
+---
+title: "ai.durable"
+description: Reference for durable agent execution APIs.
+type: reference
+summary: Reference for ai.durable.
+---
+
+`ai.durable` provides an `Agent` subclass for running model calls through a
+caller-supplied streamer in a durable execution environment. It does not
+persist state or checkpoint runs itself. See the
+[durable execution guide](/docs/basics/durable-execution).
+
+## Streamer
+
+```python signature=ai.durable.Streamer.__call__
+def __call__(
+    self, *, context: ai.agents.Context
+) -> contextlib.AbstractAsyncContextManager[
+    AsyncGenerator[ai.events.AgentEvent]
+]: ...
+```
+
+Protocol for the per-turn event stream passed to `DurableAgent`. The loop uses
+`StreamStart`, `ToolEnd`, and `StreamEnd` events from this stream to schedule
+tools and update `context`.
+
+## DurableAgent
+
+```python signature=ai.durable.DurableAgent.__init__
+def __init__(
+    self,
+    *,
+    tools: Sequence[ai.agents.AgentTool | ai.agents.Tool] | None = None,
+    streamer: ai.durable.Streamer,
+    eager_tools: Collection[str] = (),
+) -> None: ...
+```
+
+```python signature=ai.durable.DurableAgent.loop
+async def loop(
+    self, context: ai.agents.Context
+) -> AsyncGenerator[ai.events.AgentEvent]: ...
+```
+
+`Agent` subclass with `LOOP_BUFFER = 0` that delegates each turn's model call
+to `streamer` and drains tool results after the stream ends.
+
+- `eager_tools`: Tool names allowed to start on `ToolEnd` before `StreamStart`
+  arrives. Calls missing from the final `StreamEnd` message are cancelled and
+  discarded, though earlier side effects remain.
+
+Raises `KeyError` when `ToolEnd` or `StreamEnd` references a tool name not
+registered in `tools`.
+
+```python
+import contextlib
+from collections.abc import AsyncGenerator, AsyncIterator
+import ai
+
+
+@contextlib.asynccontextmanager
+async def durable_streamer(
+    *, context: ai.Context
+) -> AsyncIterator[AsyncGenerator[ai.events.AgentEvent]]:
+    async def events() -> AsyncGenerator[ai.events.AgentEvent]:
+        message = await run_llm_step(context)
+        async with ai.Stream.replay_message(message) as replay:
+            async for event in replay:
+                yield event
+
+    yield events()
+
+
+agent = ai.durable.DurableAgent(
+    tools=[lookup_order],
+    streamer=durable_streamer,
+    eager_tools={"lookup_order"},
+)
+
+async with agent.run(model, messages) as stream:
+    async for event in stream:
+        ...
+```

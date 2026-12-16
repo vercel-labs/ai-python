@@ -14,6 +14,7 @@ invariants:
   `context.add(runner.get_tool_message())`. `context.add(...)` skips replay
   messages, so always route history updates through it.
 - Yield events from the loop; `Agent.run` hides replay events from callers.
-- Keep `ToolRunner` events flowing (e.g. via `ai.util.merge`); otherwise
-  partial tool output never reaches the caller.
+- Iterate `ToolRunner.events()` (e.g. via `ai.util.merge`); otherwise
+  `ToolCallResult` events never reach the caller and
+  `runner.get_tool_message()` returns `None`.
 - For hooks and approvals, let `self.resolve(...)` build the gated call.

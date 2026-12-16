@@ -5,6 +5,14 @@ type: reference
 summary: Reference for ai.get_model.
 ---
 
+```python signature=ai.get_model
+def get_model(
+    model_id: str | None = None,
+    *,
+    protocol: ai.ProviderProtocol[Any] | None = None,
+) -> ai.Model: ...
+```
+
 `get_model` resolves a model id to a `Model`.
 
 ```python
@@ -20,6 +28,9 @@ reads `AI_SDK_DEFAULT_MODEL`.
 
 - `model_id`: Optional model id. Provider-prefixed ids use `provider:model`.
   Gateway model ids can use `provider/model`.
+- `protocol`: Optional wire-protocol override for this model. Overrides the provider's default protocol.
+
+Raises `ai.ConfigurationError` when `model_id` is empty or omitted while `AI_SDK_DEFAULT_MODEL` is unset. Raises `ai.UnsupportedProviderError` when the provider is unknown or has no registered implementation.
 
 ## Return value
 

@@ -7,6 +7,11 @@ summary: Reference for ai.tools.
 
 `ai.tools` defines model-facing tool declarations and tool approval payloads.
 
+Access these types via `ai.tools` after `import ai`, or import them from
+`ai.types.tools`. `ai.tools` is an attribute of `ai`, not an importable
+submodule. For executable agent tools, use
+[`ai.tool`](/docs/reference/ai/tool-decorator).
+
 Schema-only tools and provider-executed tools are both represented as `ai.Tool`
 values. Pass them to `ai.stream(..., tools=[...])` or to an agent when the
 provider should receive the declaration.
@@ -16,6 +21,15 @@ as `ai.providers.openai.tools`, `ai.providers.anthropic.tools`,
 `ai.providers.ai_gateway.tools`, and `ai.providers.xai.tools`.
 
 ## Tool
+
+```python schema=ai.tools.Tool
+class Tool(pydantic.BaseModel):
+    kind: Literal["function", "provider"]
+    name: str
+    spec: ai.tools.ToolSpec | None = None
+    tool_config: ai.tools.ToolConfig | None = None
+    require_approval: bool = False
+```
 
 `Tool` is the model-facing declaration used by providers.
 
@@ -30,17 +44,44 @@ Fields:
 Function tools require `spec`. Provider tools require `tool_config.id` and do
 not accept `spec`.
 
+Violating these rules raises `pydantic.ValidationError`.
+
+```python test
+import ai
+
+tool = ai.Tool(
+    kind="function",
+    name="lookup",
+    spec=ai.tools.ToolSpec(
+        description="Look up a record by ID.",
+        params={
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "required": ["id"],
+        },
+    ),
+)
+print(tool.name)  # lookup
+```
+
 ## ToolSpec
+
+```python schema=ai.tools.ToolSpec
+class ToolSpec(pydantic.BaseModel):
+    description: str | None = None
+    params: dict[str, Any]
+```
 
 `ToolSpec` contains the provider-facing schema for a host-executed function
 tool.
 
-Fields:
-
-- `description`
-- `params`
-
 ## ToolConfig
+
+```python schema=ai.tools.ToolConfig
+class ToolConfig(pydantic.BaseModel):
+    id: str | None = None
+    args: dict[str, Any] = pydantic.Field(default_factory=dict)
+```
 
 `ToolConfig` stores provider-facing tool options.
 
@@ -54,14 +95,15 @@ configuration.
 
 ## ToolApproval
 
+```python schema=ai.tools.ToolApproval
+class ToolApproval(pydantic.BaseModel):
+    granted: bool
+    reason: str | None = None
+```
+
 `ToolApproval` is a Pydantic model used with hooks and UI adapters when a tool
 call needs external approval.
 
 ```python
 approval = await ai.hook("approve_tool", payload=ai.tools.ToolApproval)
 ```
-
-Fields:
-
-- `granted`
-- `reason`

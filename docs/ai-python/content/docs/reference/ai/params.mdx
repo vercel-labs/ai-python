@@ -1,0 +1,249 @@
+---
+title: "Request parameters"
+description: Inference request parameter types and sentinels.
+type: reference
+summary: "Look up inference request parameters, defaults, and sentinel values."
+---
+
+Model params are top-level `ai` types.
+
+Use `InferenceRequestParams` with `stream` and `Agent.run`.
+
+```python
+params = ai.InferenceRequestParams().with_temperature(0)
+async with ai.stream(model, messages, params=params) as stream:
+    ...
+```
+
+All parameter dataclasses are frozen and keyword-only except `TokenThreshold` and `ToolSelection`.
+
+## Sentinel values
+
+- `DEFAULT` (`ModelProviderDefault`): Use the model or provider default.
+- `UNSET` (`Unset`): Omit a value, such as removing a header in `extra_headers`.
+- `RANDOM` (`RandomSeed`): Request provider-random seed selection in `SeedSamplerParams.seed`.
+- `GLOBAL`: Request globally scoped routing.
+- `None` is distinct from these sentinels.
+
+## InferenceRequestParams
+
+```python schema=ai.InferenceRequestParams
+class InferenceRequestParams:
+    sampling: (
+        ai.models.core.params.SamplerParamsMap | ai.ModelProviderDefault
+    ) = ai.DEFAULT
+    reasoning: ai.ReasoningParams | ai.ModelProviderDefault = ai.DEFAULT
+    tool_calling: ai.ToolCallingParams | None = None
+    provider_service: ai.ProviderServiceParams | None = None
+    safety_identifier: str | None = None
+    metadata: Mapping[str, str] | None = None
+    tags: frozenset[str] | None = None
+    output: ai.OutputParams | None = None
+    cache: ai.CacheParams | None = None
+    routing: ai.RoutingParams | None = None
+    context_management: ai.ContextManagementParams | None = None
+    provider_params: ai.models.core.params.ProviderParamsMap | None = None
+    extra_headers: Mapping[str, str | ai.Unset] | None = None
+    extra_query: Mapping[str, Any] | None = None
+    extra_body: Mapping[str, Any] | None = None
+```
+
+- `sampling`: `DEFAULT` or a dict mapping sampler parameter classes to their instances.
+- `provider_params`: Dict mapping provider-specific parameter classes to their instances.
+- `safety_identifier`: Stable identifier for safety monitoring.
+- `extra_headers`, `extra_query`, `extra_body`: Provider-specific request additions.
+
+### Copy helpers
+
+```python signature=ai.InferenceRequestParams.with_temperature
+def with_temperature(
+    self, temperature: float | ai.ModelProviderDefault
+) -> Self: ...
+```
+
+```python signature=ai.InferenceRequestParams.with_reasoning_effort
+def with_reasoning_effort(
+    self, effort: str | ai.ModelProviderDefault | None
+) -> Self: ...
+```
+
+```python signature=ai.InferenceRequestParams.with_provider_params
+def with_provider_params(self, *provider_params: object) -> Self: ...
+```
+
+Each helper returns a new `InferenceRequestParams`. `with_temperature` preserves other `sampling` entries, `with_reasoning_effort` replaces `reasoning`, and `with_provider_params` merges entries by exact `type(value)`.
+
+```python test
+import ai
+
+params = (
+    ai.InferenceRequestParams()
+    .with_temperature(0.2)
+    .with_reasoning_effort(None)
+)
+print(params.sampling[ai.TemperatureSamplerParams].temperature)  # 0.2
+print(params.reasoning.effort)  # None
+```
+
+## TemperatureSamplerParams
+
+```python schema=ai.TemperatureSamplerParams
+class TemperatureSamplerParams:
+    temperature: float | ai.ModelProviderDefault = ai.DEFAULT
+```
+
+## TopKSamplerParams
+
+```python schema=ai.TopKSamplerParams
+class TopKSamplerParams:
+    top_k: int | ai.ModelProviderDefault | None = ai.DEFAULT
+```
+
+## TopPSamplerParams
+
+```python schema=ai.TopPSamplerParams
+class TopPSamplerParams:
+    top_p: float | ai.ModelProviderDefault | None = ai.DEFAULT
+```
+
+## MinPSamplerParams
+
+```python schema=ai.MinPSamplerParams
+class MinPSamplerParams:
+    min_p: float | ai.ModelProviderDefault | None = ai.DEFAULT
+```
+
+## RepetitionPenaltyParams
+
+```python schema=ai.RepetitionPenaltyParams
+class RepetitionPenaltyParams:
+    repetition_penalty: float | ai.ModelProviderDefault | None = ai.DEFAULT
+    frequency_penalty: float | ai.ModelProviderDefault | None = ai.DEFAULT
+    presence_penalty: float | ai.ModelProviderDefault | None = ai.DEFAULT
+    consideration_window: int | ai.ModelProviderDefault | None = ai.DEFAULT
+```
+
+## SeedSamplerParams
+
+```python schema=ai.SeedSamplerParams
+class SeedSamplerParams:
+    seed: int | ai.RandomSeed | ai.ModelProviderDefault | None = ai.DEFAULT
+```
+
+## ToolSelection
+
+```python schema=ai.ToolSelection
+class ToolSelection:
+    tools: frozenset[ai.ToolRef]
+    mode: ai.ToolChoiceMode
+```
+
+Construct with `ToolSelection(tools, *, mode=...)`, passing tool names or `ToolRef` values. Tool names are converted to `ToolRef` and stored as a `frozenset`.
+
+## ToolCallingParams
+
+```python schema=ai.ToolCallingParams
+class ToolCallingParams:
+    max_tool_calls: int | ai.ModelProviderDefault | None = ai.DEFAULT
+    parallel_tool_calls: bool | ai.ModelProviderDefault = ai.DEFAULT
+    tool_choice: ai.ToolChoiceMode | ai.ToolRef | ai.ToolSelection
+```
+
+`tool_choice` sets the policy:
+
+- `ToolChoiceMode.AUTO`: Let the model choose whether to call tools.
+- `ToolChoiceMode.REQUIRED`: Require at least one tool call.
+- `ToolChoiceMode.NONE`: Prohibit tool calls.
+- `ToolRef(name)`: Require the named tool.
+- `ToolSelection`: Apply a mode to a subset of tools.
+
+`parallel_tool_calls` is request data to the model and does not control local `ToolRunner` scheduling.
+
+## ReasoningParams
+
+```python schema=ai.ReasoningParams
+class ReasoningParams:
+    effort: str | ai.ModelProviderDefault | None = ai.DEFAULT
+```
+
+`effort` is provider-specific. `None` disables reasoning.
+
+## ProviderServiceParams
+
+```python schema=ai.ProviderServiceParams
+class ProviderServiceParams:
+    service_tier: str | ai.ModelProviderDefault = ai.DEFAULT
+```
+
+Provider service tier options.
+
+## TokenThreshold
+
+```python schema=ai.TokenThreshold
+class TokenThreshold:
+    value: int
+```
+
+Token count used as a trigger threshold.
+
+## ContextManagementParams
+
+```python schema=ai.ContextManagementParams
+class ContextManagementParams:
+    compaction: ai.TokenThreshold | None = None
+```
+
+Server-side context management options.
+
+## OutputParams
+
+```python schema=ai.OutputParams
+class OutputParams:
+    max_tokens: int | None = None
+    include: frozenset[str] | None = None
+    text_verbosity: str | ai.ModelProviderDefault | None = ai.DEFAULT
+    reasoning_summary: str | ai.ModelProviderDefault | None = ai.DEFAULT
+```
+
+`reasoning_summary=None` omits the summary without disabling reasoning.
+
+## CacheParams
+
+```python schema=ai.CacheParams
+class CacheParams:
+    mode: str | ai.ModelProviderDefault = ai.DEFAULT
+    retention: str | ai.ModelProviderDefault = ai.DEFAULT
+    key: str | None = None
+```
+
+Prompt cache options.
+
+## RoutingTargetChain
+
+```python schema=ai.RoutingTargetChain
+class RoutingTargetChain:
+    gateway: ai.RoutingTarget
+    provider: ai.RoutingTarget
+```
+
+Separate Gateway and provider routing targets.
+
+## RoutingParams
+
+```python schema=ai.RoutingParams
+class RoutingParams:
+    routing_target: ai.models.core.params.RoutingTargetParam | None = None
+    provider_allowlist: frozenset[str] | None = None
+    provider_order: tuple[str, ...] | None = None
+    provider_ranking: ai.ProviderRankingStrategy | None = None
+    fallback_models: tuple[str, ...] | None = None
+```
+
+Inference request routing options.
+
+## Enums and type aliases
+
+- `ToolChoiceMode`: String enum with `AUTO="auto"`, `NONE="none"`, and `REQUIRED="required"`.
+- `ToolRef`: `str` subclass naming a tool.
+- `GeoRegion` and `CloudRegion`: `str` subclasses for broad geographies (such as `"us"`) and specific cloud regions (such as `"us-east-1"`). `RoutingTarget` is `GlobalRoutingTarget | GeoRegion | CloudRegion`.
+- `ProviderRankingStrategy`: String enum with `COST="cost"`, `TTFT="ttft"`, `TPS="tps"`, `PRICE="price"`, `LATENCY="latency"`, and `THROUGHPUT="throughput"`.

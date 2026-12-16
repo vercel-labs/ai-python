@@ -22,23 +22,28 @@ These top-level exports have their own pages under `ai`.
 - [`stream`](/docs/reference/ai/stream): Call a model and iterate response
   events. The same page documents `Stream`.
 - [`generate`](/docs/reference/ai/experimental-generate): Call a
-  model and return a buffered `Message`.
+  model and return a buffered `Message`. Also exported under the deprecated alias `experimental_generate`.
 - [`get_model`](/docs/reference/ai/get-model): Resolve a model id into a
   `Model`.
 - [`get_provider`](/docs/reference/ai/get-provider): Resolve and configure a
   provider.
 - [`@ai.tool`](/docs/reference/ai/tool-decorator): Define executable tools from
-  Python functions.
-- [`Agent`](/docs/reference/ai/agent): Run the default agent loop.
+  Python functions. The same page documents `AgentTool`.
+- [`Agent`](/docs/reference/ai/agent): Run the default agent loop. The same page documents `Context`, `current_agent`, and `current_tool_call`.
+- [`Hooks`](/docs/reference/ai/hooks): Suspend and resume agent runs (`hook`, `resolve_hook`, `defer_hook`, `cancel_hook`, `HookRegistry`, `get_hook_registry`, `HookDeferredException`).
+- [`Models`](/docs/reference/ai/models): Model references, structural protocols, and probing (`Model`, `probe`).
+- [`Request parameters`](/docs/reference/ai/params): Inference request parameter dataclasses and sentinels.
 
 ## Module aliases
 
 These module aliases are also re-exported from `ai`.
 
+- [`durable`](/docs/reference/durable): Durable execution helpers.
 - [`errors`](/docs/reference/errors): Error classes and HTTP error helpers.
 - [`events`](/docs/reference/events): Stream, agent, tool, and hook events.
+- [`external`](/docs/reference/external): External CLI agent harnesses.
 - [`messages`](/docs/reference/messages): Message and message part models.
-- `models`: Model namespace used by the top-level model exports on this page.
+- [`models`](/docs/reference/ai/models): Model namespace used by the top-level model exports.
 - [`mcp`](/docs/reference/mcp): MCP tool loading helpers.
 - [`ops`](/docs/reference/ops): Dedicated model operations.
 - [`providers`](/docs/reference/ai.providers): Provider classes and
@@ -48,45 +53,18 @@ These module aliases are also re-exported from `ai`.
 - [`ui`](/docs/reference/ai.ui/ai-sdk): UI adapter namespaces.
 - [`util`](/docs/reference/util): Async utility helpers.
 - [`telemetry`](/docs/reference/telemetry): Tracing and
-  observability APIs.
+  observability APIs. Also exported under the deprecated alias `experimental_telemetry`.
 
 ## Models
 
-### Model
+Top-level model exports are documented in [`Models`](/docs/reference/ai/models):
 
-`Model` identifies what to call. Providers own credentials, clients,
-endpoints, model listing, and wire translation.
-
-```python
-model = ai.Model(id="gpt-5", provider=provider)
-model.id
-model.provider
-model.protocol
-model.with_protocol(protocol)
-```
-
-`Model` is a lightweight reference. It does not own network state.
-
-Fields:
-
-- `id`: Provider model id.
-- `provider`: Provider instance.
-- `protocol`: Optional provider protocol override.
-
-Methods:
-
-- `with_protocol(protocol)`: Return a copy that uses a specific provider
-  protocol.
-
-### probe
-
-`probe` asks the model provider to verify that a model exists and is reachable.
-
-```python
-await ai.probe(model)
-```
+- `Model`
+- `probe`
 
 ## Providers
+
+Top-level provider exports are documented in [`ai.providers`](/docs/reference/ai.providers).
 
 ### Provider
 
@@ -133,17 +111,9 @@ await protocol.generate(
 )
 ```
 
-## Request Params
+## Request params
 
-Model params are top-level `ai` types.
-
-Use `InferenceRequestParams` with `stream` and `Agent.run`.
-
-```python
-params = ai.InferenceRequestParams().with_temperature(0)
-async with ai.stream(model, messages, params=params) as stream:
-    ...
-```
+Top-level request parameter exports are documented in [`Request parameters`](/docs/reference/ai/params).
 
 Request params:
 
@@ -190,6 +160,8 @@ Routing params:
 
 ## Messages
 
+Top-level message and part builders are documented in [`ai.messages`](/docs/reference/messages).
+
 Message builders create `Message` values.
 
 ```python
@@ -226,144 +198,48 @@ Part builder exports:
 - `content_output`
 - `tool_result_part`
 
-## Tools and Agents
+## Tools and agents
 
-### Agent
+Additional top-level tool and agent exports are documented in [`ai.tools`](/docs/reference/tools) and [`ai.agents`](/docs/reference/ai.agents):
 
-`Agent` runs the default agent loop.
-
-```python
-agent = ai.Agent(tools=[contact_mothership])
-```
-
-Arguments:
-
-- `tools`: Optional `AgentTool` values from `tool` and schema-only `Tool`
-  declarations for provider-executed tools.
-
-### AgentTool
-
-`AgentTool` binds a model-facing `Tool` declaration to an executable Python
-function.
-
-```python
-tool.name
-tool.tool
-tool.fn
-tool.validator
-tool.require_approval
-```
-
-Pass `AgentTool` values to `Agent(tools=[...])`.
-
-### Context
-
-Custom loops use `Context` to resolve model tool calls and `ToolRunner` to run
-them.
-
-```python
-context.model
-context.messages
-context.tools
-context.output_type
-context.params
-```
-
-Useful methods:
-
-- `keep_running()`: Return `True` while the last message still needs work.
-- `resolve(tool_call)`: Convert model tool call parts into executable
-  `ToolCall` objects.
-- `add(message)`: Append messages to history.
-
-### ToolCall
-
-`ToolCall` is the executable runtime object produced by `Agent.resolve`.
-`Context.resolve` remains available for backward compatibility.
-
-```python
-tool_call.id
-tool_call.name
-tool_call.fn
-tool_call.kwargs
-result = await tool_call()
-```
-
-### ToolRunner
-
-`ToolRunner` schedules tool calls and collects their result messages.
-
-```python
-async with ai.ToolRunner() as runner:
-    runner.schedule(tool_call)
-    async for result in runner.events():
-        ...
-    message = runner.get_tool_message()
-```
-
-Use `add_result(result)` when a custom loop executes a tool itself but still
-wants the runner to aggregate the result message.
-
-Scheduling a tool call whose `id` is already scheduled returns the existing
-task instead of running the tool again, so a loop can schedule calls
-speculatively (e.g. as soon as each `ToolEnd` arrives) and again once the
-response is final.
-
-`discard(task)` cancels a task and drops its result. `discard_all()` discards
-every scheduled task; pass `except_=[...]` to keep the tasks for specific tool
-calls. Call it on a `Retry` event to drop tool calls from the discarded
-response.
-
-### Streaming tool aliases
-
-Async-iterable tools can yield partial output while they run.
-
-- `StreamingTextTool`: Concatenate yielded strings.
-- `StreamingStatusTool[T]`: Treat intermediate yields as status updates and
-  the last yielded value as the final result.
-- `SubAgentTool`: Forward nested agent events and use the nested final text as
-  model input.
-
-### Tool result helpers
-
-```python
-ai.tool_result(tool_call_id="tc_1", tool_name="lookup", result={"ok": True})
-ai.deferred_tool_result(hook_part, tool_call_id="tc_1", tool_name="lookup")
-```
-
-Exports:
-
-- `tool_result`: Create a `ToolCallResult`.
-- `deferred_tool_result`: Create a deferred hook placeholder result.
-
-### Hooks
-
-Hooks let an agent pause while another process or UI supplies a decision.
-
-```python
-approval = await ai.hook(
-    "approve_contact_mothership",
-    payload=ai.tools.ToolApproval,
-    metadata={"tool": "contact_mothership"},
-)
-```
-
-Hook exports:
-
-- `hook`: Emit a deferred hook event and wait for a matching resolution.
-- `resolve_hook`: Resolve a live or future hook.
-- `defer_hook`: Mark a serialized deferred hook as aborted.
-- `cancel_hook`: Cancel a live hook by label.
-- `HookRegistry`: Store live and pre-registered hook resolutions.
-- `get_hook_registry`: Return the current hook registry.
-- `HookDeferredException`: Signal that a hook was deferred for a later run.
-
-### yield_from
-
-`yield_from` forwards values from an async iterable through the current agent
-runtime and returns the aggregator's model-facing result. See
-[`ai.agents`](/docs/reference/ai.agents) for the advanced API.
+- `Tool`
+- `ToolCall`
+- `ToolResolver`
+- `ToolRunner`
+- `StreamingTextTool`
+- `StreamingStatusTool`
+- `SubAgentTool`
+- `tool_result`
+- `deferred_tool_result`
+- `yield_from`
 
 ## Errors
 
 Top-level error exports are documented in [`ai.errors`](/docs/reference/errors).
+
+- `AIError`
+- `ConfigurationError`
+- `HTTPErrorContext`
+- `InstallationError`
+- `ProviderAPIError`
+- `ProviderAuthenticationError`
+- `ProviderBadRequestError`
+- `ProviderConflictError`
+- `ProviderConnectionError`
+- `ProviderDeadlineExceededError`
+- `ProviderError`
+- `ProviderIncompleteResponseError`
+- `ProviderInternalServerError`
+- `ProviderModelNotFoundError`
+- `ProviderNotConfiguredError`
+- `ProviderNotFoundError`
+- `ProviderOverloadedError`
+- `ProviderPermissionDeniedError`
+- `ProviderRateLimitError`
+- `ProviderRequestTooLargeError`
+- `ProviderResponseError`
+- `ProviderServiceUnavailableError`
+- `ProviderStatusError`
+- `ProviderTimeoutError`
+- `ProviderUnprocessableEntityError`
+- `UnsupportedProviderError`

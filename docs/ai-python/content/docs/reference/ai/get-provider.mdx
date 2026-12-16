@@ -5,6 +5,19 @@ type: reference
 summary: Reference for ai.get_provider.
 ---
 
+```python signature=ai.get_provider
+def get_provider(
+    id: str,
+    *,
+    base_url: str | None = None,
+    api_key: str | None = None,
+    headers: Mapping[str, str] | None = None,
+    env: Mapping[str, str] | None = None,
+    client: ClientT | None = None,
+    protocol: ai.ProviderProtocol[ClientT] | None = None,
+) -> ai.Provider[ClientT]: ...
+```
+
 `get_provider` resolves a provider by id.
 
 ```python
@@ -18,3 +31,11 @@ provider = ai.get_provider(
 
 Known providers include AI Gateway, OpenAI-compatible providers,
 Anthropic-compatible providers, and xAI.
+
+`id` is a models.dev provider ID. The aliases `gateway` and `ai-gateway` resolve to `vercel`.
+
+- `env`: Environment variables that the provider reads before `os.environ`.
+- `api_key`: Overrides the provider's API key environment variable.
+- `protocol`: Overrides the provider's default wire protocol. A model's `protocol` takes precedence.
+
+Raises `ValueError` for an unknown provider ID or missing required API URL metadata, and `ai.UnsupportedProviderError` when a known provider has no registered implementation.
