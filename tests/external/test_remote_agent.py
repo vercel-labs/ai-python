@@ -1,10 +1,3 @@
-"""An external harness under an ambient runner: where its CLI runs.
-
-Each test runs a real worker process (`LocalRunner`) and a fake `codex
-app-server` executable. The fake writes each step it takes, with its parent
-pid, to a log: the parent is the host or the worker.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -31,7 +24,7 @@ FAKE_CODEX = textwrap.dedent(
     import atexit, json, os, pathlib, signal, sys, time, urllib.request, uuid
 
     HOME = pathlib.Path(os.environ["CODEX_HOME"])
-    if os.environ.get("FAKE_SLOW_EXIT"):  # as a real CLI can be
+    if os.environ.get("FAKE_SLOW_EXIT"):
         signal.signal(signal.SIGTERM, lambda *_: sys.exit())
         atexit.register(time.sleep, 0.3)
 
@@ -142,8 +135,6 @@ async def where() -> str:
 
 
 class Fake:
-    """The fake CLI, its log, and the harnesses that run it."""
-
     def __init__(self, root: pathlib.Path) -> None:
         self.root = root
         self.log_path = root / "log.jsonl"
@@ -177,7 +168,6 @@ def fake(tmp_path: pathlib.Path) -> Fake:
 # Not a fixture: the runner has to be closed in the task that opened it.
 @contextlib.asynccontextmanager
 async def _worker() -> AsyncIterator[int]:
-    """Make a `LocalRunner` ambient; yield the pid of its worker."""
     async with (
         remote.LocalRunner(main_path=__file__) as runner,
         remote.use_runner(runner),
@@ -192,11 +182,6 @@ async def _run(
     *,
     on_working: Callable[[], Awaitable[bool]] | None = None,
 ) -> str:
-    """Run `agent` on `harness` with one more user message.
-
-    At the delta "working", await `on_working()`, and stop reading if it
-    returns True. Return the text of the last message.
-    """
     messages = [*harness.session.messages, ai.user_message(text)]
     async with asyncio.timeout(10), agent.run(harness, messages) as stream:
         async for event in stream:
@@ -351,7 +336,6 @@ async def test_stopping_to_read_keeps_the_session(fake: Fake) -> None:
         [new] = fake.log("new")
         assert harness.session.id == new["thread"]
         assert [m.text for m in harness.session.messages] == ["wait"]
-        # At once: the worker may still stop the last CLI.
         output = await _run(remote.RemoteAgent(), harness, "again")
     assert output == "echo:again"
     assert [e["thread"] for e in fake.log("resume")] == [new["thread"]]

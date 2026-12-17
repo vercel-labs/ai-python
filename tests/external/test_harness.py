@@ -689,7 +689,6 @@ async def test_a_steered_turn_can_call_ai_tools() -> None:
         assert harness.session.messages[2].provider_metadata == {
             "external": {"steer": True}
         }
-        # Follow-up works with either run.messages or harness.session.messages.
         harness.wire.reply = fakes.echo
         async with ai.Agent(tools=[lookup]).run(
             harness, [*run.messages, ai.user_message("next")]

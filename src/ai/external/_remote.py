@@ -24,10 +24,6 @@ if TYPE_CHECKING:
     from ._harness import ExternalHarness
 
 
-# The copies open in this worker, each with an event set when it closed. A
-# host that stops reading does not wait for the close, so its next run can
-# come first: a copy of the same session waits, as two CLIs on one session
-# are two writers.
 _copies: dict[session_.Session, asyncio.Event] = {}
 
 
@@ -36,9 +32,7 @@ class _State(pydantic.BaseModel):
     messages: list[messages_.Message]
 
 
-class Host:
-    """On the host, during a remote run: the session's way to the copy."""
-
+class WorkerCopy:
     def __init__(self, call: Callable[..., Awaitable[None]]) -> None:
         self._call = call
 
@@ -49,7 +43,6 @@ class Host:
         await self._call(_interrupt)
 
     def refusal(self) -> errors.ExternalHarnessError:
-        """Return the error for work on the host that needs the CLI here."""
         return errors.ExternalHarnessError(
             "the external harness runs in a remote agent: during the run, "
             "use only session.send() and session.interrupt()"
@@ -75,13 +68,18 @@ async def bind(
         raise errors.ExternalHarnessError(
             "a model call or a remote run uses the external harness already"
         )
-    session._remote = Host(call)
+    session._remote = WorkerCopy(call)
     try:
-        # The pickle of the harness has the id: the copy continues the session.
         await session._stop_cli()
         yield
     finally:
         session._remote = None
+
+
+async def _wait_for_previous_copy(session: session_.Session) -> None:
+    if session.id is not None:
+        while closed := [e for o, e in _copies.items() if o.id == session.id]:
+            await closed[0].wait()
 
 
 @contextlib.asynccontextmanager
@@ -89,9 +87,7 @@ async def open_copy(
     harness: ExternalHarness,
 ) -> AsyncIterator[Callable[[], dict[str, pydantic.JsonValue] | None]]:
     session = harness.session
-    if session.id is not None:
-        while closed := [e for o, e in _copies.items() if o.id == session.id]:
-            await closed[0].wait()
+    await _wait_for_previous_copy(session)
     # The session replaces `messages` when it changes, so `is` tells.
     sent = (session.id, session.messages)
 

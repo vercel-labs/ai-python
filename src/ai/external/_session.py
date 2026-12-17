@@ -136,8 +136,7 @@ class Session:
         self.messages = list(messages or [])
         # Open: the CLI stays alive between turns, and `send()` works.
         self._open = False
-        # Set on the host while a remote agent runs the harness in a worker.
-        self._remote: _remote.Host | None = None
+        self._remote: _remote.WorkerCopy | None = None
         self._run: _CliRun | None = None
         # What `events()` did not give yet.
         self._pending_events: collections.deque[Any] = collections.deque()
@@ -491,8 +490,6 @@ class _CliRun:
         # Turn errors, by the id of the assistant message they ended.
         # `stream()` raises them; `events()` gives only the message.
         self.failures: dict[str, BaseException] = {}
-        # Assistant messages ended by a mid-turn steer split: the CLI turn
-        # continues after them, so `stream()` keeps reading.
         self.steer_splits: set[str] = set()
 
         # The open assistant message.

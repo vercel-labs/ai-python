@@ -73,9 +73,7 @@ class _SyncingContext(agents.Context):
 
 
 @dataclasses.dataclass
-class _State:
-    """A state that the worker copy of the harness sent."""
-
+class _HarnessState:
     state: dict[str, pydantic.JsonValue]
 
 
@@ -83,8 +81,6 @@ class _State:
 # that hooks can be resolved and cancelled from the other side.
 _registries: dict[str, hooks_.HookRegistry] = {}
 
-# The worker copies of the harnesses that moved, by the key of the run, so
-# that the host can call them.
 _harnesses: dict[str, external.ExternalHarness] = {}
 
 
@@ -92,7 +88,6 @@ _harnesses: dict[str, external.ExternalHarness] = {}
 async def _open_copy(
     model: object, key: str
 ) -> AsyncIterator[Callable[[], dict[str, pydantic.JsonValue] | None]]:
-    """Run in the worker: open the copy of an external harness."""
     if not isinstance(model, external.ExternalHarness):
         yield lambda: None
         return
@@ -114,7 +109,9 @@ async def _call_copy(
 
 async def _remote_loop(
     agent: RemoteAgent, context: agents.Context, key: str
-) -> AsyncGenerator[events.AgentEvent | _Added | _State | dict[str, Any]]:
+) -> AsyncGenerator[
+    events.AgentEvent | _Added | _HarnessState | dict[str, Any]
+]:
     """Run in the worker: the agent's loop.
 
     Tools put partial results on the runtime, so this runs its own, to
@@ -142,13 +139,13 @@ async def _remote_loop(
                     else:
                         yield event
                     if (state := changed()) is not None:
-                        yield _State(state)
+                        yield _HarnessState(state)
             except Exception:
                 if (state := changed()) is not None:
-                    yield _State(state)
+                    yield _HarnessState(state)
                 raise
             if (state := changed()) is not None:
-                yield _State(state)
+                yield _HarnessState(state)
     finally:
         del _registries[key]
 
@@ -271,9 +268,9 @@ class RemoteAgent(agents.Agent):
         key = uuid.uuid4().hex
         bridge = _HookBridge(runner, key)
         tools = messages_.tool_context(self._tools)
-        items = pydantic.TypeAdapter[events.AgentEvent | _Added | _State](
-            events.AgentEvent | _Added | _State
-        )
+        items = pydantic.TypeAdapter[
+            events.AgentEvent | _Added | _HarnessState
+        ](events.AgentEvent | _Added | _HarnessState)
         model = context.model
         harness = model if isinstance(model, external.ExternalHarness) else None
 
@@ -304,7 +301,7 @@ class RemoteAgent(agents.Agent):
                     if isinstance(item, _Added):
                         context.messages.extend(item.messages)
                         continue
-                    if isinstance(item, _State):
+                    if isinstance(item, _HarnessState):
                         if harness is None:
                             raise RuntimeError(
                                 "the worker sent a state for a model "
