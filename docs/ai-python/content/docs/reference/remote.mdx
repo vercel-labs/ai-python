@@ -78,6 +78,7 @@ def __init__(
     *,
     python: str = sys.executable,
     max_reply_bytes: int = 67108864,
+    max_buffered_bytes: int = 67108864,
 ) -> None: ...
 ```
 
@@ -97,6 +98,7 @@ def __init__(
     target_dir: str = "workspace",
     env: dict[str, str] | None = None,
     max_reply_bytes: int = 67108864,
+    max_buffered_bytes: int = 67108864,
 ) -> None: ...
 ```
 
@@ -114,6 +116,7 @@ def __init__(
     main_path: str | None = None,
     *,
     max_reply_bytes: int = 67108864,
+    max_buffered_bytes: int = 67108864,
 ) -> None: ...
 ```
 
@@ -148,6 +151,7 @@ Base class for a runner that talks to a worker over a byte pipe. Open a runner w
 - Subclasses implement `connect()` to start `python -m ai.remote.worker`, yield its stdin and stdout byte streams, and stop it on exit.
 - `main_path`: Path loaded as `__main__` in the worker so functions defined there can be unpickled.
 - `max_reply_bytes`: Maximum size in bytes of a single reply frame from the worker.
+- `max_buffered_bytes`: Total byte budget for buffered `iterate()` replies shared across all streams on this runner; exceeding it closes the stream and raises `RuntimeError`.
 - `window`: Maximum buffered items for `free_running=True` in `iterate()`. Raises `ValueError` when less than 1.
 
 ## RunnerLike
