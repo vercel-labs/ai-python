@@ -31,6 +31,7 @@ def tool[**P](
     require_approval: bool,
     to_model_input: Callable[[Any], Any] | None = None,
     return_type: Any = None,
+    execution_strategy: ExecutionStrategy = "local",
 ) -> Callable[
     [Callable[P, Awaitable[Any] | AsyncIterable[Any]]], ai.AgentTool
 ]: ...
@@ -42,6 +43,7 @@ def tool[**P](
     return_type: Any,
     require_approval: bool = False,
     to_model_input: Callable[[Any], Any] | None = None,
+    execution_strategy: ExecutionStrategy = "local",
 ) -> Callable[
     [Callable[P, Awaitable[Any] | AsyncIterable[Any]]], ai.AgentTool
 ]: ...
@@ -53,6 +55,7 @@ def tool[**P](
     aggregator: Callable[[], ai.events.Aggregator[Any, Any, Any]],
     require_approval: bool = False,
     return_type: Any = None,
+    execution_strategy: ExecutionStrategy = "local",
 ) -> Callable[[Callable[P, AsyncIterable[Any]]], ai.AgentTool]: ...
 
 
@@ -61,6 +64,19 @@ def tool[**P](
     *,
     to_model_input: Callable[[Any], Any],
     require_approval: bool = False,
+    return_type: Any = None,
+    execution_strategy: ExecutionStrategy = "local",
+) -> Callable[
+    [Callable[P, Awaitable[Any] | AsyncIterable[Any]]], ai.AgentTool
+]: ...
+
+
+@overload
+def tool[**P](
+    *,
+    execution_strategy: ExecutionStrategy,
+    require_approval: bool = False,
+    to_model_input: Callable[[Any], Any] | None = None,
     return_type: Any = None,
 ) -> Callable[
     [Callable[P, Awaitable[Any] | AsyncIterable[Any]]], ai.AgentTool
@@ -75,6 +91,7 @@ def tool[**P, T, R](
     require_approval: bool = False,
     to_model_input: Callable[[Any], Any] | None = None,
     return_type: Any = None,
+    execution_strategy: ExecutionStrategy = "local",
 ) -> (
     Callable[[Callable[P, AsyncIterable[Any]]], ai.AgentTool]
     | Callable[[Callable[P, Awaitable[R]]], ai.AgentTool]
@@ -103,6 +120,12 @@ schema.
 Unannotated parameters default to `str`, and parameters without a default value are required.
 
 `return_type=` sets the type used to validate `ToolResultPart.result` when you deserialize saved messages with `ai.messages.tool_context([tool])`. It does not validate the immediate return value at execution time. When omitted, it is inferred from the return annotation (or the aggregator snapshot type for async-iterable tools).
+
+`execution_strategy=` sets where the tool runs:
+
+- `"local"`: Run where the agent loop runs.
+- `"remote-enabled"`: Run in the ambient runner if one is active (see [`ai.remote`](/docs/reference/remote)), or locally otherwise.
+- `"remote"`: Run only in an ambient runner, raising `RuntimeError` without one.
 
 ## Parameter descriptions
 
@@ -171,6 +194,7 @@ class AgentTool:
     aggregator: Callable[[], ai.events.Aggregator[Any, Any, Any]] | None = None
     to_model_input: Callable[[Any], Any] | None = None
     return_type: Any = None
+    execution_strategy: ExecutionStrategy = "local"
 ```
 
 `AgentTool` binds a model-facing `Tool` declaration to an executable Python
