@@ -96,6 +96,8 @@ def __init__(
     *,
     src_dir: StrPath = ".",
     target_dir: str = "workspace",
+    cwd: str | None = None,
+    sync: bool = True,
     env: dict[str, str] | None = None,
     max_reply_bytes: int = 67108864,
     max_buffered_bytes: int = 67108864,
@@ -104,8 +106,10 @@ def __init__(
 
 A `Runner` subclass that syncs a `uv` project into a Vercel Sandbox and runs the worker with `uv run`; requires the `ai[sandbox]` extra.
 
-- `src_dir`: Local `uv` project directory copied to `target_dir` in the sandbox.
+- `src_dir`: Local `uv` project directory copied to `target_dir` in the sandbox when `sync` is `True`.
 - `main_path`: Local path inside `src_dir` loaded as `__main__` in the worker. Defaults to the local `__main__` file when it is inside `src_dir`.
+- `cwd`: Working directory for the worker inside the sandbox when separate from `target_dir`. Raises `ValueError` if `cwd` is absolute while `target_dir` is relative and `box.cwd` is unknown.
+- `sync`: Upload `src_dir` on connect when `True`; set `False` to attach without re-uploading and run `uv` with `--no-sync --offline`.
 - `env`: Extra environment variables passed to the worker command.
 
 ## Runner
