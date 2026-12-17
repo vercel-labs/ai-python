@@ -8,6 +8,7 @@
     "ai.providers",
     "ai.agents",
     "external",
+    "remote",
     "ai.ui",
     "tools",
     "messages",

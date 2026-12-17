@@ -1,0 +1,109 @@
+---
+title: ai.remote
+description: Run tools and agent loops in a remote runner.
+type: reference
+summary: Reference for ai.remote agents, runners, and key resolution.
+---
+
+Run tools or an agent's loop in another process or sandbox through an ambient runner.
+The agent, its context, and its tools are pickled to the runner, so they must be picklable; values returned from the runner come back as JSON and are validated locally.
+
+## RemoteAgent
+
+```python signature=ai.remote.RemoteAgent.__init__
+def __init__(
+    self, *, tools: Sequence[ai.agents.AgentTool | ai.agents.Tool] | None = None
+) -> None: ...
+```
+
+An `ai.Agent` subclass that runs its loop and tools in the ambient runner when one is active, or locally otherwise.
+Override `loop` as on `ai.Agent`; hook events and added context messages are forwarded back to the caller.
+
+```python
+import asyncio
+
+import ai
+
+
+@ai.tool
+async def run_check(path: str) -> str:
+    """Check a file in the runner."""
+    return f"checked {path}"
+
+
+async def main() -> None:
+    agent = ai.remote.RemoteAgent(tools=[run_check])
+    model = ai.remote.with_resolved_key(
+        ai.get_model("anthropic/claude-sonnet-4")
+    )
+
+    async with ai.remote.use_runner(runner):
+        async with agent.run(
+            model, [ai.user_message("Check main.py")]
+        ) as stream:
+            async for event in stream:
+                ...
+
+
+if __name__ == "__main__":
+    asyncio.run(main())  # the worker loads this file too
+```
+
+## use_runner
+
+```python signature=ai.remote.use_runner
+@contextlib.asynccontextmanager
+async def use_runner(runner: ai.remote.Runner) -> AsyncIterator[None]: ...
+```
+
+Set `runner` as the ambient runner for the current async context without starting or stopping it.
+
+## with_resolved_key
+
+```python signature=ai.remote.with_resolved_key
+def with_resolved_key(model: ai.Model) -> ai.Model: ...
+```
+
+Return a copy of `model` with its provider API key read now so it pickles to a runner that does not have the environment variable.
+
+## Runner
+
+```python signature=ai.remote.Runner.run
+async def run[*Ts](
+    self, func: Callable[[*Ts], object], *args: *Ts
+) -> Any: ...
+```
+
+```python signature=ai.remote.Runner.iterate
+def iterate[*Ts](
+    self,
+    func: Callable[[*Ts], Iterable[object] | AsyncIterable[object]],
+    *args: *Ts,
+    free_running: bool = False,
+) -> ai.remote.RemoteIterator: ...
+```
+
+Protocol for executing pickled callables somewhere else and returning JSON data.
+
+- Pass positional arguments only; wrap keyword arguments with `functools.partial`.
+- `free_running`: Send items from `iterate` as they are produced instead of waiting for each next request.
+
+## RemoteIterator
+
+```python signature=ai.remote.RemoteIterator.__aiter__
+def __aiter__(self) -> AsyncIterator[Any]: ...
+```
+
+```python signature=ai.remote.RemoteIterator.__anext__
+def __anext__(self) -> Awaitable[Any]: ...
+```
+
+```python signature=ai.remote.RemoteIterator.__aenter__
+async def __aenter__(self) -> AsyncIterator[Any]: ...
+```
+
+```python signature=ai.remote.RemoteIterator.__aexit__
+async def __aexit__(self, *exc_info: object) -> None: ...
+```
+
+Protocol for an async iterator over a remote iterable; enter with `async with` so the remote stream is closed on exit.
