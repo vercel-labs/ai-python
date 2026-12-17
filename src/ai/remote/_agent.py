@@ -104,10 +104,8 @@ async def _open_copy(
             del _harnesses[key]
 
 
-async def _call_copy[*Ts](
-    key: str,
-    func: Callable[[external.ExternalHarness, *Ts], Awaitable[None]],
-    args: tuple[*Ts],
+async def _call_copy(
+    key: str, func: Callable[..., Awaitable[None]], *args: object
 ) -> None:
     if (harness := _harnesses.get(key)) is None:
         raise RuntimeError("the remote run ended")
@@ -279,12 +277,10 @@ class RemoteAgent(agents.Agent):
         model = context.model
         harness = model if isinstance(model, external.ExternalHarness) else None
 
-        async def call[*Ts](
-            func: Callable[[external.ExternalHarness, *Ts], Awaitable[None]],
-            /,
-            *args: *Ts,
+        async def call(
+            func: Callable[..., Awaitable[None]], *args: object
         ) -> None:
-            await runner.run(_call_copy, key, func, args)
+            await runner.run(_call_copy, key, func, *args)
 
         streaming = {
             t.name: (
