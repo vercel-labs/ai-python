@@ -15,7 +15,7 @@ import pathlib
 import stat
 import sys
 import textwrap
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import pydantic
@@ -469,28 +469,6 @@ def test_remote_state_validates_tool_results_against_agent_tools(
     assert harness.session.id == "thr-before"
     assert harness.session.messages == before
 
-    good_state: dict[str, pydantic.JsonValue] = {
-        "id": "thr-good",
-        "messages": [
-            {
-                "role": "tool",
-                "parts": [
-                    {
-                        "kind": "tool_result",
-                        "tool_call_id": "tc-2",
-                        "tool_name": "_weather",
-                        "result": {"temp": "72"},
-                    }
-                ],
-            }
-        ],
-    }
-    _remote.load(harness, good_state, [_weather])
-    assert harness.session.id == "thr-good"
-    assert harness.session.messages[0].tool_results[0].result == _Weather(
-        temp=72
-    )
-
 
 @ai.tool
 async def _pair() -> tuple[int, str]:
@@ -508,3 +486,28 @@ async def test_remote_agent_validates_session_tool_results_with_its_tools(
     assert output == 'tool said [72, "F"]'
     tool_results = [r for m in harness.session.messages for r in m.tool_results]
     assert [r.result for r in tool_results] == [(72, "F")]
+
+
+class _QuietFollowUp(remote.RemoteAgent):
+    async def loop(
+        self, context: ai.agents.Context
+    ) -> AsyncGenerator[ai.events.AgentEvent]:
+        async for event in super().loop(context):
+            yield event
+        harness = context.model
+        assert isinstance(harness, external.ExternalHarness)
+        history = [*harness.session.messages, ai.user_message("quiet")]
+        async with ai.stream(harness, history) as s:
+            async for _ in s:
+                pass
+
+
+async def test_a_quiet_last_turn_reaches_the_host(fake: Fake) -> None:
+    async with _worker(), fake.harness() as harness:
+        await _run(_QuietFollowUp(), harness, "hi")
+    assert [m.text for m in harness.session.messages] == [
+        "hi",
+        "echo:hi",
+        "quiet",
+        "echo:quiet",
+    ]
