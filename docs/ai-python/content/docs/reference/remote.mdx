@@ -37,7 +37,10 @@ async def main() -> None:
         ai.get_model("anthropic/claude-sonnet-4")
     )
 
-    async with ai.remote.use_runner(runner):
+    async with (
+        ai.remote.LocalRunner() as runner,
+        ai.remote.use_runner(runner),
+    ):
         async with agent.run(
             model, [ai.user_message("Check main.py")]
         ) as stream:
@@ -53,7 +56,7 @@ if __name__ == "__main__":
 
 ```python signature=ai.remote.use_runner
 @contextlib.asynccontextmanager
-async def use_runner(runner: ai.remote.Runner) -> AsyncIterator[None]: ...
+async def use_runner(runner: ai.remote.RunnerLike) -> AsyncIterator[None]: ...
 ```
 
 Set `runner` as the ambient runner for the current async context without starting or stopping it.
@@ -66,7 +69,62 @@ def with_resolved_key(model: ai.Model) -> ai.Model: ...
 
 Return a copy of `model` with its provider API key read now so it pickles to a runner that does not have the environment variable.
 
+## LocalRunner
+
+```python signature=ai.remote.LocalRunner.__init__
+def __init__(
+    self,
+    main_path: str | None = None,
+    *,
+    python: str = sys.executable,
+    max_reply_bytes: int = 67108864,
+    max_buffered_bytes: int = 67108864,
+) -> None: ...
+```
+
+A `Runner` subclass that starts a worker subprocess on this machine.
+
+- `main_path`: Module file loaded as `__main__` in the worker. Defaults to this process's `__main__` file.
+
+## VercelSandboxRunner
+
+```python signature=ai.remote.VercelSandboxRunner.__init__
+def __init__(
+    self,
+    box: Sandbox,
+    main_path: StrPath | None = None,
+    *,
+    src_dir: StrPath = ".",
+    target_dir: str = "workspace",
+    env: dict[str, str] | None = None,
+    max_reply_bytes: int = 67108864,
+    max_buffered_bytes: int = 67108864,
+) -> None: ...
+```
+
+A `Runner` subclass that syncs a `uv` project into a Vercel Sandbox and runs the worker with `uv run`; requires the `ai[sandbox]` extra.
+
+- `src_dir`: Local `uv` project directory copied to `target_dir` in the sandbox.
+- `main_path`: Local path inside `src_dir` loaded as `__main__` in the worker. Defaults to the local `__main__` file when it is inside `src_dir`.
+- `env`: Extra environment variables passed to the worker command.
+
 ## Runner
+
+```python signature=ai.remote.Runner.__init__
+def __init__(
+    self,
+    main_path: str | None = None,
+    *,
+    max_reply_bytes: int = 67108864,
+    max_buffered_bytes: int = 67108864,
+) -> None: ...
+```
+
+```python signature=ai.remote.Runner.connect
+def connect(
+    self,
+) -> AbstractAsyncContextManager[tuple[ByteSendStream, ByteReceiveStream]]: ...
+```
 
 ```python signature=ai.remote.Runner.run
 async def run[*Ts](
@@ -75,6 +133,36 @@ async def run[*Ts](
 ```
 
 ```python signature=ai.remote.Runner.iterate
+def iterate[*Ts](
+    self,
+    func: Callable[[*Ts], Iterable[object] | AsyncIterable[object]],
+    *args: *Ts,
+    free_running: bool = False,
+    window: int = 256,
+) -> _RemoteIterator: ...
+```
+
+```python signature=ai.remote.Runner.exit_message
+async def exit_message(self) -> str: ...
+```
+
+Base class for a runner that talks to a worker over a byte pipe. Open a runner with `async with`; calls can run concurrently from multiple tasks.
+
+- Subclasses implement `connect()` to start `python -m ai.remote.worker`, yield its stdin and stdout byte streams, and stop it on exit.
+- `main_path`: Path loaded as `__main__` in the worker so functions defined there can be unpickled.
+- `max_reply_bytes`: Maximum size in bytes of a single reply frame from the worker.
+- `max_buffered_bytes`: Total byte budget for buffered `iterate()` replies shared across all streams on this runner; exceeding it closes the stream and raises `RuntimeError`.
+- `window`: Maximum buffered items for `free_running=True` in `iterate()`. Raises `ValueError` when less than 1.
+
+## RunnerLike
+
+```python signature=ai.remote.RunnerLike.run
+async def run[*Ts](
+    self, func: Callable[[*Ts], object], *args: *Ts
+) -> Any: ...
+```
+
+```python signature=ai.remote.RunnerLike.iterate
 def iterate[*Ts](
     self,
     func: Callable[[*Ts], Iterable[object] | AsyncIterable[object]],
@@ -107,3 +195,7 @@ async def __aexit__(self, *exc_info: object) -> None: ...
 ```
 
 Protocol for an async iterator over a remote iterable; enter with `async with` so the remote stream is closed on exit.
+
+## RemoteError
+
+Subclasses `Exception`. Raised when the worker raises an exception that has no matching builtin exception type; the remote traceback is attached as an exception note.
