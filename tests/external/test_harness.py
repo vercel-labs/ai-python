@@ -647,6 +647,57 @@ async def test_a_steer_splits_the_reply_at_a_clean_point() -> None:
         ]
 
 
+async def test_a_steered_turn_can_call_ai_tools() -> None:
+    @ai.tool
+    async def lookup(word: str) -> str:
+        """Look a word up."""
+        return word.upper()
+
+    def reply(msg: m.Message) -> list[Any]:
+        if msg.text == "go":
+            return [_wire.Accepted(msg), *fakes.text("working...", block="t1")]
+        return [
+            _wire.Accepted(msg),
+            *fakes.text("calling tool", block="t2"),
+            fakes.CallTool("lookup", {"word": "heron"}),
+        ]
+
+    harness = fakes.fake(reply)
+    steer = ai.user_message("use lookup")
+    steered = False
+    async with harness:
+        async with ai.Agent(tools=[lookup]).run(
+            harness, [ai.user_message("go")]
+        ) as run:
+            async for event in run:
+                if isinstance(event, events.TextEnd) and not steered:
+                    steered = True
+                    await harness.session.send(steer)
+        assert steer.provider_metadata is None
+        assert run.output == "got HERON"
+        assert [(msg.role, msg.text) for msg in harness.session.messages] == [
+            ("user", "go"),
+            ("assistant", "working..."),
+            ("user", "use lookup"),
+            ("assistant", "calling tool"),
+            ("tool", ""),
+            ("assistant", "got HERON"),
+        ]
+        assert harness.session.messages[1].provider_metadata == {
+            "external": {"stop_reason": "steered"}
+        }
+        assert harness.session.messages[2].provider_metadata == {
+            "external": {"steer": True}
+        }
+        harness.wire.reply = fakes.echo
+        async with ai.Agent(tools=[lookup]).run(
+            harness, [*run.messages, ai.user_message("next")]
+        ) as run2:
+            async for _ in run2:
+                pass
+        assert run2.output == "next"
+
+
 async def test_interrupt_stops_the_turn_and_marks_the_reply() -> None:
     harness = fakes.fake()
     async with harness:

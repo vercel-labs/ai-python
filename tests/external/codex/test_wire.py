@@ -33,6 +33,7 @@ class AppServer:
         self.turns: list[list[dict[str, Any]]] = []
         self.started = 0
         self.steer_error: dict[str, Any] | None = None
+        self.on_steer: list[dict[str, Any]] = []
         self.threads: dict[str, dict[str, Any]] = {
             THREAD: {"id": THREAD, "cwd": cwd},
             "elsewhere": {"id": "elsewhere", "cwd": "/other"},
@@ -57,6 +58,11 @@ class AppServer:
                 self.process.server_says(
                     {"id": message["id"], "error": self.steer_error}
                 )
+                return None
+            if self.on_steer:
+                self.process.server_says({"id": message["id"], "result": {}})
+                for record in self.on_steer:
+                    self.process.server_says(record)
                 return None
             return {}
         if method == "turn/interrupt":
@@ -367,6 +373,41 @@ async def test_a_send_during_a_turn_steers_it(
         async with asyncio.timeout(5):
             while len(harness.session.messages) < 4:
                 await anext(feed)
+        assert [(msg.role, msg.text) for msg in harness.session.messages] == [
+            ("user", "fix"),
+            ("assistant", "Look"),
+            ("user", "skip slow ones"),
+            ("assistant", "OK"),
+        ]
+
+
+async def test_a_steer_that_streams_at_once_orders_acceptance_first(
+    server: AppServer, cwd: str
+) -> None:
+    server.turns = [
+        [note("item/agentMessage/delta", itemId="a1", delta="Look")]
+    ]
+    server.on_steer = [
+        note("item/completed", item={"type": "agentMessage", "id": "a1"}),
+        note("item/agentMessage/delta", itemId="a2", delta="OK"),
+        note("item/completed", item={"type": "agentMessage", "id": "a2"}),
+        note("turn/completed", turn={"id": "turn-1", "status": "completed"}),
+    ]
+    harness = external.Codex(cwd=cwd)
+    async with harness:
+        feed = harness.session.events()
+        await harness.session.send(ai.user_message("fix"))
+        async with asyncio.timeout(5):
+            async for event in feed:
+                if isinstance(event, ai.events.TextDelta):
+                    break
+            await harness.session.send(ai.user_message("skip slow ones"))
+            async for event in feed:
+                if (
+                    isinstance(event, ai.events.StreamEnd)
+                    and event.finish_reason == "stop"
+                ):
+                    break
         assert [(msg.role, msg.text) for msg in harness.session.messages] == [
             ("user", "fix"),
             ("assistant", "Look"),

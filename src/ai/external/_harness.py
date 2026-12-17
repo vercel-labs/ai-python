@@ -62,7 +62,11 @@ class ExternalHarnessProvider(pydantic.BaseModel):
         output_type: type[pydantic.BaseModel] | None = None,
         params: params_.InferenceRequestParams | None = None,
     ) -> AsyncGenerator[events_.Event]:
-        """Answer `messages` with one assistant message, as a model does.
+        """Answer `messages` with an assistant turn, as a model does.
+
+        Normally one call yields one assistant message. When `session.send()`
+        steers the turn mid-flight, the CLI splits the reply and one call can
+        yield more than one assistant message until the steered turn completes.
 
         Use `ai.stream(harness, messages)` or `ai.Agent.run(harness, ...)` in
         the block of the external harness (`async with harness`): the call
@@ -79,11 +83,10 @@ class ExternalHarnessProvider(pydantic.BaseModel):
                 "external harnesses do not support output_type yet"
             )
         session = harness.session
+        if session._remote is not None:
+            raise session._remote.refusal()
         if not session._open:
-            raise errors.ExternalHarnessError(
-                "a model call of an external harness needs an open external "
-                "harness: use `async with harness`"
-            )
+            raise errors.ExternalHarnessError(session_.CALL_NOT_OPEN)
         if session._stream_lock.locked():
             raise errors.ExternalHarnessError(
                 "an external harness runs one stream() at a time"
@@ -117,10 +120,16 @@ class ExternalHarnessProvider(pydantic.BaseModel):
                     if not started:
                         continue  # the end of a message that began earlier
                     if isinstance(event, events_.StreamEnd):
-                        ended = True
                         error = run.failures.pop(event.message.id, None)
                         if error is not None:
+                            ended = True
                             raise error
+                        if event.message.id in run.steer_splits:
+                            run.steer_splits.discard(event.message.id)
+                            yield event
+                            started = False
+                            continue
+                        ended = True
                         yield event
                         return
                     yield event
@@ -180,6 +189,11 @@ class ExternalHarness:
     A copy or a pickle is a closed external harness with the same settings
     and the same conversation, not the live CLI. For a new conversation,
     make a new external harness.
+
+    `ai.remote.RemoteAgent` runs the CLI in its worker; `ai.stream` and
+    `ai.Agent` run it here. During a remote run, `session.send()` and
+    `session.interrupt()` reach the CLI there, and `session.id` and
+    `session.messages` follow it.
     """
 
     harness_class_id: ClassVar[str]

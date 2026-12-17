@@ -6,16 +6,23 @@ import asyncio
 import contextlib
 import dataclasses
 import uuid
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Sequence,
+)
 from typing import Any, cast
 
 import pydantic
 
-from .. import agents, models
+from .. import agents, external, models
 from ..agents import agent as agent_
 from ..agents import hooks as hooks_
 from ..agents import runner as runner_
 from ..agents import runtime as runtime_
+from ..external import _remote
 from ..types import events
 from ..types import messages as messages_
 
@@ -65,14 +72,46 @@ class _SyncingContext(agents.Context):
             queue.put_nowait(cast("events.AgentEvent", added))
 
 
+@dataclasses.dataclass
+class _HarnessState:
+    state: dict[str, pydantic.JsonValue]
+
+
 # The hook registries of the loops running in this process, by key, so
 # that hooks can be resolved and cancelled from the other side.
 _registries: dict[str, hooks_.HookRegistry] = {}
 
+_harnesses: dict[str, external.ExternalHarness] = {}
+
+
+@contextlib.asynccontextmanager
+async def _open_copy(
+    model: object, key: str
+) -> AsyncIterator[Callable[[], dict[str, pydantic.JsonValue] | None]]:
+    if not isinstance(model, external.ExternalHarness):
+        yield lambda: None
+        return
+    async with _remote.open_copy(model) as changed:
+        _harnesses[key] = model
+        try:
+            yield changed
+        finally:
+            del _harnesses[key]
+
+
+async def _call_copy(
+    key: str, func: Callable[..., Awaitable[None]], *args: object
+) -> None:
+    if (harness := _harnesses.get(key)) is None:
+        raise RuntimeError("the remote run ended")
+    await func(harness, *args)
+
 
 async def _remote_loop(
     agent: RemoteAgent, context: agents.Context, key: str
-) -> AsyncGenerator[events.AgentEvent | _Added | dict[str, Any]]:
+) -> AsyncGenerator[
+    events.AgentEvent | _Added | _HarnessState | dict[str, Any]
+]:
     """Run in the worker: the agent's loop.
 
     Tools put partial results on the runtime, so this runs its own, to
@@ -85,14 +124,28 @@ async def _remote_loop(
     hooks_._hook_registry.set(registry)
     agent_._current_agent.set(agent)
     try:
-        loop = agent.loop(context)
-        async with contextlib.aclosing(runtime_.run(loop)) as stream:
-            async for event in stream:
-                if not isinstance(event, _Added) and event.replay:
-                    # Not serialized with the event, but validated.
-                    yield {**event.model_dump(mode="json"), "replay": True}
-                else:
-                    yield event
+        async with (
+            _open_copy(context.model, key) as changed,
+            contextlib.aclosing(runtime_.run(agent.loop(context))) as stream,
+        ):
+            try:
+                async for event in stream:
+                    if not isinstance(event, _Added) and event.replay:
+                        # Not serialized with the event, but validated.
+                        yield {
+                            **event.model_dump(mode="json"),
+                            "replay": True,
+                        }
+                    else:
+                        yield event
+                    if (state := changed()) is not None:
+                        yield _HarnessState(state)
+            except Exception:
+                if (state := changed()) is not None:
+                    yield _HarnessState(state)
+                raise
+            if (state := changed()) is not None:
+                yield _HarnessState(state)
     finally:
         del _registries[key]
 
@@ -200,6 +253,7 @@ class RemoteAgent(agents.Agent):
     """An agent that runs its loop in the ambient runner, if there is one.
 
     Override ``loop`` as usual; it's the loop that runs in the worker.
+    An :class:`~ai.external.ExternalHarness` goes with it.
     """
 
     async def _loop(
@@ -214,9 +268,17 @@ class RemoteAgent(agents.Agent):
         key = uuid.uuid4().hex
         bridge = _HookBridge(runner, key)
         tools = messages_.tool_context(self._tools)
-        items = pydantic.TypeAdapter[events.AgentEvent | _Added](
-            events.AgentEvent | _Added
-        )
+        items = pydantic.TypeAdapter[
+            events.AgentEvent | _Added | _HarnessState
+        ](events.AgentEvent | _Added | _HarnessState)
+        model = context.model
+        harness = model if isinstance(model, external.ExternalHarness) else None
+
+        async def call(
+            func: Callable[..., Awaitable[None]], *args: object
+        ) -> None:
+            await runner.run(_call_copy, key, func, *args)
+
         streaming = {
             t.name: (
                 t.aggregator,
@@ -226,13 +288,26 @@ class RemoteAgent(agents.Agent):
             if t.aggregator is not None
         }
         try:
-            async with runner.iterate(
-                _remote_loop, self, context, key, free_running=True
-            ) as s:
+            async with (
+                _remote.bind(harness, call)
+                if harness is not None
+                else contextlib.nullcontext(),
+                runner.iterate(
+                    _remote_loop, self, context, key, free_running=True
+                ) as s,
+            ):
                 async for data in s:
                     item = items.validate_python(data, context=tools)
                     if isinstance(item, _Added):
                         context.messages.extend(item.messages)
+                        continue
+                    if isinstance(item, _HarnessState):
+                        if harness is None:
+                            raise RuntimeError(
+                                "the worker sent a state for a model "
+                                "that is not an external harness"
+                            )
+                        _remote.load(harness, item.state, self._tools)
                         continue
                     if (
                         isinstance(item, events.PartialToolCallResult)

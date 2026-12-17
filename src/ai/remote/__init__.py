@@ -22,6 +22,10 @@ since what runs there may not be trusted: events and tool results come
 back as JSON and are validated here, tool results against the tool's
 return type.  A tool without one gets its result as plain JSON data.
 
+An :class:`~ai.external.ExternalHarness` moves to the worker with a
+:class:`RemoteAgent` for the run; ``ai.stream`` and ``ai.Agent`` leave
+it here.
+
 Get a runner for a place: :class:`LocalRunner` starts a worker process
 on this machine, and :class:`VercelSandboxRunner` starts one in a Vercel
 Sandbox.  For another place, subclass :class:`Runner` and implement
