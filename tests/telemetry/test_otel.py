@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import TYPE_CHECKING, Any
 
@@ -309,8 +310,10 @@ async def test_otel_ids_derived_from_framework_ids(
     (span,) = exporter.get_finished_spans()
     # Deterministic identity: replays and cross-process re-emission of
     # the same framework span come out under the same otel ids.
-    assert span.context.span_id == otel._derive_span_id(sp.id)
-    assert span.context.trace_id == otel._derive_trace_id(sp.trace_id)
+    digest = hashlib.sha256(sp.id.encode()).digest()
+    assert span.context.span_id == int.from_bytes(digest[:8])
+    digest = hashlib.sha256(sp.trace_id.encode()).digest()
+    assert span.context.trace_id == int.from_bytes(digest[:16])
 
 
 async def test_subclass_can_enrich_names_and_attributes() -> None:
