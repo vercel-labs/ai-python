@@ -24,6 +24,8 @@ from .messages import (
     Part,
     ReasoningPart,
     ResultKind,
+    SourceDocumentPart,
+    SourceUrlPart,
     TextPart,
     ToolCallPart,
     ToolResultPart,
@@ -38,6 +40,8 @@ _PART_TYPES = (
     ReasoningPart,
     HookPart,
     FilePart,
+    SourceUrlPart,
+    SourceDocumentPart,
 )
 
 # A value that can appear as message content: bare strings become TextPart.

@@ -32,6 +32,8 @@ Part = (
     | BuiltinToolCallPart
     | BuiltinToolReturnPart
     | FilePart
+    | SourceUrlPart
+    | SourceDocumentPart
     | HookPart
 )
 
@@ -127,6 +129,9 @@ StreamStart
 
     # generated file
     FileEvent
+
+    # source of the response
+    SourceEvent
 
 StreamEnd
 ```

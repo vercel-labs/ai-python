@@ -559,6 +559,43 @@ FINISH_REASONS: dict[str, str] = {
 }
 
 
+def parse_source_part(data: dict[str, Any]) -> list[types.events.Event]:
+    """Convert a ``source`` stream part to a :class:`SourceEvent`.
+
+    A source with an unknown type or without a URL gives no event.
+    """
+    source_id = data.get("id") or types.messages.generate_id("part")
+    metadata = data.get("providerMetadata")
+    match data.get("sourceType"):
+        case "url" if url := data.get("url"):
+            return [
+                types.events.SourceEvent(
+                    source=types.messages.SourceUrlPart(
+                        id=source_id,
+                        url=url,
+                        title=data.get("title"),
+                        provider_metadata=metadata,
+                    )
+                )
+            ]
+        case "document":
+            return [
+                types.events.SourceEvent(
+                    source=types.messages.SourceDocumentPart(
+                        id=source_id,
+                        media_type=data.get(
+                            "mediaType", "application/octet-stream"
+                        ),
+                        title=data.get("title") or "",
+                        filename=data.get("filename"),
+                        provider_metadata=metadata,
+                    )
+                )
+            ]
+        case _:
+            return []
+
+
 def parse_finish_reason(
     value: Any, wire_metadata: Any = None
 ) -> tuple[str | None, dict[str, Any] | None]:

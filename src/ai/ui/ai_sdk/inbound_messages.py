@@ -225,6 +225,8 @@ def _parse(
         assistant_parts: list[messages_.Part] = []
         tool_result_parts: list[messages_.ToolResultPart] = []
         hook_parts: list[messages_.HookPart[Any]] = []
+        # Indexes in assistant_parts where a new model step starts.
+        step_starts: set[int] = set()
 
         for part in ui_msg.parts:
             match part:
@@ -380,9 +382,36 @@ def _parse(
                         )
                     )
 
+                case ui_messages_.UISourceUrlPart() as sp if (
+                    ui_msg.role == "assistant"
+                ):
+                    assistant_parts.append(
+                        messages_.SourceUrlPart(
+                            id=sp.source_id,
+                            url=sp.url,
+                            title=sp.title,
+                            provider_metadata=sp.provider_metadata,
+                        )
+                    )
+
+                case ui_messages_.UISourceDocumentPart() as sp if (
+                    ui_msg.role == "assistant"
+                ):
+                    assistant_parts.append(
+                        messages_.SourceDocumentPart(
+                            id=sp.source_id,
+                            media_type=sp.media_type,
+                            title=sp.title,
+                            filename=sp.filename,
+                            provider_metadata=sp.provider_metadata,
+                        )
+                    )
+
+                case ui_messages_.UIStepStartPart():
+                    step_starts.add(len(assistant_parts))
+
                 case (
-                    ui_messages_.UIStepStartPart()
-                    | ui_messages_.UISourceUrlPart()
+                    ui_messages_.UISourceUrlPart()
                     | ui_messages_.UISourceDocumentPart()
                     | ui_messages_.UIReasoningFilePart()
                     | ui_messages_.UICustomPart()
@@ -407,6 +436,8 @@ def _parse(
                 assistant_parts,
                 tool_result_parts,
                 turn_id=ui_msg.id,
+                step_starts=step_starts,
+                source_messages=source_messages,
             )
             for hp in hook_parts:
                 parsed.append(
@@ -438,8 +469,16 @@ def _split_assistant_parts(
     parts: list[messages_.Part],
     tool_results: list[messages_.ToolResultPart],
     turn_id: str,
+    *,
+    step_starts: set[int],
+    source_messages: list[id_utils.SourceMessage],
 ) -> list[messages_.Message]:
-    """Split assistant parts into assistant + tool message pairs."""
+    """Split assistant parts into assistant + tool message pairs.
+
+    A source after a tool call can belong to the message with the call or
+    start the next one. It starts the next one if a new step started after
+    the call, or if the metadata does not list it in the current message.
+    """
     results_by_id = {tr.tool_call_id: tr for tr in tool_results}
 
     split_results: list[messages_.ToolResultPart] = []
@@ -465,13 +504,25 @@ def _split_assistant_parts(
     current: list[messages_.Part] = []
     current_results: list[messages_.ToolResultPart] = []
     seen_tool_call = False
+    step_started = False
+    # The part ids of each original assistant message. Ids are removed as
+    # sources use them, because a provider can repeat an id in a later step.
+    original_ids = [
+        list(m.part_ids) for m in source_messages if m.role == "assistant"
+    ]
+    message_index = 0
 
-    for part in parts:
-        if (
-            seen_tool_call
-            and current_results
-            and not isinstance(part, messages_.ToolCallPart)
-        ):
+    for index, part in enumerate(parts):
+        step_started = step_started or index in step_starts
+        if isinstance(part, messages_.SourcePart):
+            starts_message = step_started or (
+                message_index < len(original_ids)
+                and part.id not in original_ids[message_index]
+            )
+        else:
+            starts_message = not isinstance(part, messages_.ToolCallPart)
+
+        if seen_tool_call and current_results and starts_message:
             messages.append(
                 messages_.Message(
                     role="assistant",
@@ -489,11 +540,20 @@ def _split_assistant_parts(
             current = []
             current_results = []
             seen_tool_call = False
+            message_index += 1
 
         current.append(part)
 
+        if (
+            isinstance(part, messages_.SourcePart)
+            and message_index < len(original_ids)
+            and part.id in original_ids[message_index]
+        ):
+            original_ids[message_index].remove(part.id)
+
         if isinstance(part, messages_.ToolCallPart):
             seen_tool_call = True
+            step_started = False
             if part.tool_call_id in results_by_id:
                 current_results.append(results_by_id[part.tool_call_id])
 

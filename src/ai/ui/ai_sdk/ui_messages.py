@@ -237,7 +237,7 @@ class UIReasoningFilePart(pydantic.BaseModel):
 
 
 class UISourceUrlPart(pydantic.BaseModel):
-    """Source URL part. TODO: SourceUrlPart not yet supported."""
+    """Source URL part."""
 
     model_config = _UI_MODEL_CONFIG
 
@@ -251,7 +251,7 @@ class UISourceUrlPart(pydantic.BaseModel):
 
 
 class UISourceDocumentPart(pydantic.BaseModel):
-    """Source document part. TODO: SourceDocumentPart not yet supported."""
+    """Source document part."""
 
     model_config = _UI_MODEL_CONFIG
 

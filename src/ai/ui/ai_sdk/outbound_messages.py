@@ -108,7 +108,9 @@ def dedupe_tool_parts(
     return result
 
 
-def bundle_to_wire_output(bundle: messages_.MessageBundle) -> Any:
+def bundle_to_wire_output(
+    bundle: messages_.MessageBundle, *, send_sources: bool = False
+) -> Any:
     """Serialize a sub-agent transcript to its UI tool ``output``.
 
     Follows the AI SDK sub-agent convention of a single ``UIMessage`` for the
@@ -119,7 +121,9 @@ def bundle_to_wire_output(bundle: messages_.MessageBundle) -> Any:
     """
     dumped = [
         m.model_dump(mode="json", exclude_none=True)
-        for m in to_ui_messages(list(bundle.messages))
+        for m in to_ui_messages(
+            list(bundle.messages), send_sources=send_sources
+        )
     ]
     if not dumped:
         return None
@@ -128,6 +132,8 @@ def bundle_to_wire_output(bundle: messages_.MessageBundle) -> Any:
 
 def _output_view(
     part: messages_.ToolResultPart,
+    *,
+    send_sources: bool,
 ) -> tuple[str, dict[str, Any]]:
     """Map a tool result to ``(state, field_updates)`` for the UI wire."""
     result = part.result
@@ -139,7 +145,8 @@ def _output_view(
         # `None` (empty bundle) becomes `[]` so a completed result still
         # round-trips to an (empty) MessageBundle rather than a null output.
         return "output-available", {
-            "output": bundle_to_wire_output(result) or []
+            "output": bundle_to_wire_output(result, send_sources=send_sources)
+            or []
         }
     if part.is_error:
         text = result if isinstance(result, str) else json.dumps(result)
@@ -150,6 +157,8 @@ def _output_view(
 def merge_tool_results(
     ui_parts: list[ui_messages.UIMessagePart],
     tool_parts: list[messages_.Part],
+    *,
+    send_sources: bool = False,
 ) -> None:
     """Merge tool result parts into existing UI tool parts."""
     tool_index = _tool_part_index_by_call_id(ui_parts)
@@ -161,7 +170,9 @@ def merge_tool_results(
                 continue
             case messages_.ToolResultPart():
                 tool_call_id = part.tool_call_id
-                state, field_updates = _output_view(part)
+                state, field_updates = _output_view(
+                    part, send_sources=send_sources
+                )
                 updates = {
                     "state": state,
                     "result_provider_metadata": part.provider_metadata,
@@ -353,13 +364,60 @@ def to_ui_parts(parts: list[messages_.Part]) -> list[ui_messages.UIMessagePart]:
                         }
                     )
                 )
+            case messages_.SourceUrlPart():
+                result.append(
+                    ui_messages.UISourceUrlPart.model_validate(
+                        {
+                            "type": "source-url",
+                            "sourceId": part.id,
+                            "url": part.url,
+                            "title": part.title,
+                            "providerMetadata": part.provider_metadata,
+                        }
+                    )
+                )
+            case messages_.SourceDocumentPart():
+                result.append(
+                    ui_messages.UISourceDocumentPart.model_validate(
+                        {
+                            "type": "source-document",
+                            "sourceId": part.id,
+                            "mediaType": part.media_type,
+                            "title": part.title,
+                            "filename": part.filename,
+                            "providerMetadata": part.provider_metadata,
+                        }
+                    )
+                )
     return result
 
 
 def to_ui_messages(
     messages: list[messages_.Message],
+    *,
+    send_sources: bool = False,
 ) -> list[ui_messages.UIMessage]:
-    """Group persisted messages into UI message bubbles."""
+    """Group persisted messages into UI message bubbles.
+
+    Source parts are left out unless ``send_sources`` is true.
+    """
+    if not send_sources:
+        # Strip them up front, so that the part ids in the roundtrip
+        # metadata match the parts that the client gets.
+        messages = [
+            msg.model_copy(
+                update={
+                    "parts": [
+                        p
+                        for p in msg.parts
+                        if not isinstance(p, messages_.SourcePart)
+                    ]
+                }
+            )
+            if msg.sources
+            else msg
+            for msg in messages
+        ]
     result: list[ui_messages.UIMessage] = []
 
     i = 0
@@ -399,7 +457,11 @@ def to_ui_messages(
                             ui_parts.extend(to_ui_parts(current.parts))
                             ui_parts = dedupe_tool_parts(ui_parts)
                         case "tool":
-                            merge_tool_results(ui_parts, current.parts)
+                            merge_tool_results(
+                                ui_parts,
+                                current.parts,
+                                send_sources=send_sources,
+                            )
                         case "internal":
                             merge_approval_signals(ui_parts, current.parts)
                     i += 1

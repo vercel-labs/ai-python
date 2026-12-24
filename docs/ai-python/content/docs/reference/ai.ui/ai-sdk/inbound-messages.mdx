@@ -37,8 +37,8 @@ IDs, part IDs, `ContentOutput`, and `MessageBundle` tool results.
 ## What does not convert
 
 - Empty `text` and `reasoning` parts, and tool parts in `input-streaming` state
-- `step-start`, `source-url`, `source-document`, `reasoning-file`, `custom`,
-  and `data-*` parts
+- `step-start`, `reasoning-file`, `custom`, and `data-*` parts
+- `source-url` and `source-document` parts outside `assistant` messages
 - Assistant messages that contain no convertible parts or approval hooks
 - UI-only fields, including text and reasoning `state`, `providerReference` on
   file parts, tool display fields (`title`, `preliminary`, `toolMetadata`), and

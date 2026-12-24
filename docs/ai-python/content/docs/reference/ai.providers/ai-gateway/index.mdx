@@ -513,6 +513,12 @@ for file in stream.message.files:
     print(file.media_type)
 ```
 
+## Handle sources
+
+Models with web search or document input can return the sources they used. Each
+source produces a `SourceEvent` and is added to `stream.message.sources` as a
+`SourceUrlPart` or `SourceDocumentPart`.
+
 ## Handle errors
 
 The provider maps AI Gateway failures to the standard `ai.ProviderError`

@@ -903,3 +903,73 @@ async def test_to_stream_raises_without_error_event() -> None:
             events.append(event)
 
     assert not any(isinstance(e, ui_events.UIErrorEvent) for e in events)
+
+
+def _source_events() -> list[agent_events_.AgentEvent]:
+    message = messages_.Message(
+        id="a1",
+        role="assistant",
+        parts=[
+            messages_.TextPart(id="t1", text="Hi"),
+            messages_.SourceUrlPart(
+                id="s1", url="https://example.com", title="Example"
+            ),
+            messages_.SourceDocumentPart(
+                id="s2",
+                media_type="application/pdf",
+                title="Report",
+                filename="report.pdf",
+            ),
+        ],
+    )
+    return [
+        events_.TextStart(block_id="t1", message=message),
+        events_.TextDelta(block_id="t1", chunk="Hi", message=message),
+        events_.TextEnd(block_id="t1", message=message),
+        *(
+            events_.SourceEvent(source=source, message=message)
+            for source in message.sources
+        ),
+        events_.StreamEnd(message=message),
+    ]
+
+
+async def test_sources_are_sent_when_enabled() -> None:
+    result = [
+        event
+        async for event in to_stream(_gen(_source_events()), send_sources=True)
+    ]
+
+    assert [
+        json.loads(serialize_event(event))
+        for event in result
+        if event.type.startswith("source-")
+    ] == [
+        {
+            "type": "source-url",
+            "sourceId": "s1",
+            "url": "https://example.com",
+            "title": "Example",
+        },
+        {
+            "type": "source-document",
+            "sourceId": "s2",
+            "mediaType": "application/pdf",
+            "title": "Report",
+            "filename": "report.pdf",
+        },
+    ]
+    finish = result[-1]
+    assert isinstance(finish, ui_events.UIFinishEvent)
+    [source_message] = _source_messages(finish.message_metadata)
+    assert source_message["partIds"] == ["t1", "s1", "s2"]
+
+
+async def test_sources_are_not_sent_by_default() -> None:
+    lines = [line async for line in to_sse(_gen(_source_events()))]
+
+    assert "example.com" not in "".join(lines)
+    assert "Report" not in "".join(lines)
+    finish = json.loads(lines[-2].removeprefix("data: "))
+    [source_message] = _source_messages(finish["messageMetadata"])
+    assert source_message["partIds"] == ["t1"]

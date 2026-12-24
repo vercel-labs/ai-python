@@ -577,7 +577,9 @@ def test_to_messages_accepts_metadata_and_ui_only_parts() -> None:
     assert approvals == []
     assert len(messages) == 1
     assert messages[0].text == "visible"
-    text = messages[0].parts[0]
+    source, text = messages[0].parts
+    assert isinstance(source, messages_.SourceUrlPart)
+    assert source.id == "src-1"
     assert isinstance(text, messages_.TextPart)
     assert text.provider_metadata == {"provider": {"k": "v"}}
 
@@ -611,3 +613,220 @@ def test_to_messages_dynamic_provider_executed_tool_becomes_builtin() -> None:
     assert call.provider_metadata == {"provider": {"call": 1}}
     assert result.result == [{"title": "result"}]
     assert result.provider_metadata == {"provider": {"result": 1}}
+
+
+def _message_with_sources() -> messages_.Message:
+    return messages_.Message(
+        id="a1",
+        turn_id="turn-1",
+        role="assistant",
+        parts=[
+            messages_.TextPart(id="p1", text="Hi"),
+            messages_.SourceUrlPart(
+                id="s1",
+                url="https://example.com",
+                title="Example",
+                provider_metadata={"google": {"rank": 1}},
+            ),
+            messages_.SourceDocumentPart(
+                id="s2",
+                media_type="application/pdf",
+                title="Report",
+                filename="report.pdf",
+            ),
+        ],
+    )
+
+
+def test_sources_round_trip() -> None:
+    message = _message_with_sources()
+    ui = to_ui_messages([message], send_sources=True)
+    wire = [m.model_dump(mode="json", exclude_none=True) for m in ui]
+
+    restored, _ = to_messages([UIMessage.model_validate(m) for m in wire])
+
+    assert restored == [message]
+
+
+def test_sources_are_left_out_by_default() -> None:
+    message = _message_with_sources()
+    restored, _ = to_messages(to_ui_messages([message]))
+
+    [assistant] = restored
+    assert not assistant.sources
+    # The part ids still line up with what the client got.
+    assert [p.id for p in assistant.parts] == ["p1"]
+    assert len(message.sources) == 2
+
+
+@pytest.mark.parametrize("send_sources", [True, False])
+def test_subagent_sources_follow_the_setting(send_sources: bool) -> None:
+    bundle = MessageBundle(messages=(_message_with_sources(),))
+    internal = [
+        messages_.Message(
+            role="assistant",
+            turn_id="turn-1",
+            parts=[
+                messages_.ToolCallPart(
+                    tool_call_id="tc1", tool_name="research", tool_args="{}"
+                )
+            ],
+        ),
+        messages_.Message(
+            role="tool",
+            turn_id="turn-1",
+            parts=[
+                messages_.ToolResultPart(
+                    tool_call_id="tc1",
+                    tool_name="research",
+                    result=bundle,
+                    result_kind="special",
+                )
+            ],
+        ),
+    ]
+
+    restored, _ = to_messages(
+        to_ui_messages(internal, send_sources=send_sources)
+    )
+
+    result = restored[1].tool_results[0].result
+    assert isinstance(result, MessageBundle)
+    assert len(result.messages[0].sources) == (2 if send_sources else 0)
+
+
+def test_source_after_a_tool_call_stays_in_its_message() -> None:
+    source = messages_.SourceUrlPart(id="s1", url="https://example.com")
+    internal = [
+        messages_.Message(
+            id="a1",
+            role="assistant",
+            turn_id="turn-1",
+            parts=[
+                messages_.ToolCallPart(
+                    id="p1", tool_call_id="tc1", tool_name="f", tool_args="{}"
+                ),
+                source,
+            ],
+        ),
+        messages_.Message(
+            id="t1",
+            role="tool",
+            turn_id="turn-1",
+            parts=[
+                messages_.ToolResultPart(
+                    id="p2", tool_call_id="tc1", tool_name="f", result="ok"
+                )
+            ],
+        ),
+    ]
+
+    restored, _ = to_messages(to_ui_messages(internal, send_sources=True))
+
+    assert [(m.id, m.role) for m in restored] == [
+        ("a1", "assistant"),
+        ("t1", "tool"),
+    ]
+    assert restored[0].sources == [source]
+
+
+@pytest.mark.parametrize(
+    ("with_call", "after_result"),
+    [
+        ([], ["s1"]),
+        (["s1"], []),
+        (["s1"], ["s2"]),
+        # A provider can repeat an id in the next step.
+        (["s1"], ["s1"]),
+    ],
+)
+def test_sources_around_a_tool_result_round_trip(
+    with_call: list[str], after_result: list[str]
+) -> None:
+    def sources(ids: list[str]) -> list[messages_.Part]:
+        return [
+            messages_.SourceUrlPart(id=i, url="https://example.com")
+            for i in ids
+        ]
+
+    internal = [
+        messages_.Message(
+            id="a1",
+            role="assistant",
+            turn_id="turn-1",
+            parts=[
+                messages_.ToolCallPart(
+                    id="p1", tool_call_id="tc1", tool_name="f", tool_args="{}"
+                ),
+                *sources(with_call),
+            ],
+        ),
+        messages_.Message(
+            id="t1",
+            role="tool",
+            turn_id="turn-1",
+            parts=[
+                messages_.ToolResultPart(
+                    id="p2",
+                    tool_call_id="tc1",
+                    tool_name="f",
+                    result={"ok": True},
+                )
+            ],
+        ),
+        messages_.Message(
+            id="a2",
+            role="assistant",
+            turn_id="turn-1",
+            parts=[
+                *sources(after_result),
+                messages_.TextPart(id="p3", text="Hi"),
+            ],
+        ),
+    ]
+
+    restored, _ = to_messages(to_ui_messages(internal, send_sources=True))
+
+    assert restored == internal
+
+
+def test_step_start_separates_sources_without_metadata() -> None:
+    def source(source_id: str) -> dict[str, Any]:
+        return {
+            "type": "source-url",
+            "sourceId": source_id,
+            "url": "https://example.com",
+        }
+
+    ui = _ui(
+        "assistant",
+        {"type": "step-start"},
+        {
+            "type": "tool-f",
+            "toolCallId": "tc1",
+            "state": "output-available",
+            "input": {},
+            "output": "ok",
+        },
+        source("s1"),
+        {"type": "step-start"},
+        source("s2"),
+        {"type": "text", "text": "Hi"},
+    )
+
+    messages, _ = to_messages([ui])
+
+    assert [(m.role, [s.id for s in m.sources]) for m in messages] == [
+        ("assistant", ["s1"]),
+        ("tool", []),
+        ("assistant", ["s2"]),
+    ]
+
+
+def test_user_message_with_only_a_source_has_no_content() -> None:
+    ui = _ui(
+        "user",
+        {"type": "source-url", "sourceId": "s1", "url": "https://example.com"},
+    )
+    with pytest.raises(ValueError, match="no content"):
+        to_messages([ui])

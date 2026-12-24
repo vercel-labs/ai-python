@@ -642,3 +642,45 @@ async def test_drop_discarded_drops_leftover_tool_output() -> None:
 
     out = [e async for e in events.drop_discarded(source())]
     assert out == [*stream, *kept]
+
+
+async def test_sources_are_added_to_the_message_and_replayed() -> None:
+    url = messages.SourceUrlPart(id="s1", url="https://example.com")
+    document = messages.SourceDocumentPart(
+        id="s2", media_type="application/pdf", title="Report"
+    )
+    hydrator = events.MessageHydrator()
+    for event in (
+        events.TextStart(block_id="t1"),
+        events.TextDelta(block_id="t1", chunk="Hi"),
+        events.SourceEvent(source=url),
+        events.TextEnd(block_id="t1"),
+        events.SourceEvent(source=document),
+        events.StreamEnd(),
+    ):
+        hydrator.feed(event)
+
+    assert hydrator.message.text == "Hi"
+    assert hydrator.message.sources == [url, document]
+    restored = messages.Message.model_validate_json(
+        hydrator.message.model_dump_json()
+    )
+    assert restored.sources == [url, document]
+
+    async with ai.Stream.replay_message(hydrator.message) as stream:
+        replayed = [
+            event.source
+            async for event in stream
+            if isinstance(event, events.SourceEvent)
+        ]
+    assert replayed == [url, document]
+
+
+def test_source_event_round_trips_through_json() -> None:
+    event = events.SourceEvent(
+        source=messages.SourceDocumentPart(
+            id="s1", media_type="application/pdf", title="Report"
+        )
+    )
+    restored = events.SourceEvent.model_validate_json(event.model_dump_json())
+    assert restored.source == event.source

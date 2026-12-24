@@ -10,6 +10,8 @@ Use outbound stream helpers to send an agent run to an AI SDK UI client.
 ```python signature=ai.ui.ai_sdk.to_sse
 async def to_sse(
     events: AsyncIterable[events_.AgentEvent],
+    *,
+    send_sources: bool = False,
 ) -> AsyncGenerator[str]: ...
 ```
 
@@ -21,6 +23,8 @@ async for chunk in ai.ui.ai_sdk.to_sse(agent_stream):
 ```python signature=ai.ui.ai_sdk.to_stream
 async def to_stream(
     events: AsyncIterable[events_.AgentEvent],
+    *,
+    send_sources: bool = False,
 ) -> AsyncGenerator[ui_events.UIMessageStreamEvent]: ...
 ```
 
@@ -34,6 +38,20 @@ async for part in ai.ui.ai_sdk.to_stream(agent_stream):
 with camelCase top-level keys and top-level `None` fields omitted. On normal
 completion it always appends `data: [DONE]\n\n`, even when the stream emits no
 UI events.
+
+## Sources
+
+Set `send_sources=True` to send model sources to the client as `source-url` and
+`source-document` parts, including the sources of subagents. It is off by
+default because a source can name an internal document.
+
+```python
+async for chunk in ai.ui.ai_sdk.to_sse(agent_stream, send_sources=True):
+    yield chunk
+```
+
+This setting covers only source parts. Results of provider-executed search
+tools are sent to the client either way.
 
 ## Errors
 

@@ -228,6 +228,20 @@ class FileEvent(ModelEvent):
 
 `FileEvent` carries a complete file, and `bytes` values in `data` serialize as base64 strings in JSON.
 
+### Source events
+
+```python schema=ai.events.SourceEvent
+class SourceEvent(ModelEvent):
+    replay: bool = False
+    message: _EventMessage = _DUMMY_MESSAGE
+    usage: usage_.Usage | None = None
+    provider_metadata: dict[str, Any] | None = None
+    source: messages.SourcePart = pydantic.Field(discriminator='kind')
+    kind: Literal['source'] = 'source'
+```
+
+`SourceEvent` carries a complete `SourceUrlPart` or `SourceDocumentPart`.
+
 Stream event union:
 
 - `Event`: union of all model stream events above.

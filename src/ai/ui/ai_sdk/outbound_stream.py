@@ -32,7 +32,7 @@ def _tool_error_text(part: messages_.ToolResultPart) -> str:
     return "Tool execution failed"
 
 
-def _to_wire_output(snapshot: Any) -> Any:
+def _to_wire_output(snapshot: Any, *, send_sources: bool) -> Any:
     """Convert an aggregator snapshot to its UI wire representation.
 
     For ``MessageBundle`` (sub-agent transcripts) this follows the AI SDK
@@ -46,7 +46,9 @@ def _to_wire_output(snapshot: Any) -> Any:
     that case.
     """
     if isinstance(snapshot, MessageBundle):
-        return outbound_messages.bundle_to_wire_output(snapshot)
+        return outbound_messages.bundle_to_wire_output(
+            snapshot, send_sources=send_sources
+        )
     return snapshot
 
 
@@ -76,7 +78,8 @@ def _finish_reason_to_ui(finish_reason: str | None) -> ui_events.FinishReason:
 class _StreamState:
     """Single-pass state across one ``to_stream()`` call."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, send_sources: bool) -> None:
+        self.send_sources = send_sources
         self.emitted_start: bool = False
         self.in_step: bool = False
         self.step_ended: bool = False
@@ -112,7 +115,9 @@ class _StreamState:
             for msg in self.source_messages.values()
             if msg.role != "system" and msg.parts
         ]
-        ui_messages = outbound_messages.to_ui_messages(messages)
+        ui_messages = outbound_messages.to_ui_messages(
+            messages, send_sources=self.send_sources
+        )
         for message in reversed(ui_messages):
             if message.role == "assistant":
                 return message.metadata
@@ -372,6 +377,28 @@ class _StreamState:
                     )
                 )
 
+            case events_.SourceEvent(source=source) if self.send_sources:
+                metadata = event.provider_metadata or source.provider_metadata
+                if isinstance(source, messages_.SourceUrlPart):
+                    out.append(
+                        ui_events.UISourceUrlEvent(
+                            source_id=source.id,
+                            url=source.url,
+                            title=source.title,
+                            provider_metadata=metadata,
+                        )
+                    )
+                else:
+                    out.append(
+                        ui_events.UISourceDocumentEvent(
+                            source_id=source.id,
+                            media_type=source.media_type,
+                            title=source.title,
+                            filename=source.filename,
+                            provider_metadata=metadata,
+                        )
+                    )
+
         return out
 
     # -- phase: retry --------------------------------------------------------
@@ -454,7 +481,9 @@ class _StreamState:
                         item.model_dump(mode="json") for item in result.value
                     ]
                 else:
-                    wire_output = _to_wire_output(result)
+                    wire_output = _to_wire_output(
+                        result, send_sources=self.send_sources
+                    )
                 if wire_output is None:
                     # Aggregator produced no anchor (e.g. sub-agent
                     # tool that yielded nothing).  Skip the final
@@ -498,7 +527,9 @@ class _StreamState:
             self.partial_aggregators[tcid] = agg
         agg.feed(event.value)
 
-        wire_output = _to_wire_output(agg.snapshot())
+        wire_output = _to_wire_output(
+            agg.snapshot(), send_sources=self.send_sources
+        )
         if wire_output is None:
             # Sub-agent bundle without an assistant anchor yet — wait
             # for more events before emitting.
@@ -635,9 +666,15 @@ def format_done_sse() -> str:
 
 async def to_stream(
     events: AsyncIterable[events_.AgentEvent],
+    *,
+    send_sources: bool = False,
 ) -> AsyncGenerator[ui_events.UIMessageStreamEvent]:
-    """Walk internal events once, emitting AI SDK UI stream events."""
-    state = _StreamState()
+    """Walk internal events once, emitting AI SDK UI stream events.
+
+    Sources can name internal documents, so the client gets them only if
+    ``send_sources`` is true.
+    """
+    state = _StreamState(send_sources=send_sources)
     # The client drops a discarded step's tool parts on reset-step, so
     # any later output for those tool calls would make it error out.
     retry_filter = events_._RetryFilter()
@@ -672,15 +709,19 @@ async def to_stream(
 
 async def to_sse(
     events: AsyncIterable[events_.AgentEvent],
+    *,
+    send_sources: bool = False,
 ) -> AsyncGenerator[str]:
     """Convert an internal event stream into SSE strings.
 
     If ``events`` raises, the client gets an ``error`` event with a fixed
     text and the ``[DONE]`` marker, then the exception continues to the
     caller. Cancellation and generator close add no event.
+
+    ``send_sources`` is the same as for :func:`to_stream`.
     """
     try:
-        async for event in to_stream(events):
+        async for event in to_stream(events, send_sources=send_sources):
             yield format_sse(event)
     except Exception:
         # A fixed text, so that no server detail reaches the client.

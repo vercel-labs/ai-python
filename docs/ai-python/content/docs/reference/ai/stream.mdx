@@ -121,7 +121,8 @@ the final text as JSON and returns the parsed Pydantic model.
 
 Text and reasoning blocks are built from start, delta, and end events. Tool
 calls are built from `ToolStart`, `ToolDelta`, and `ToolEnd`. Provider-executed
-tools use built-in tool events. Generated files arrive as `FileEvent`.
+tools use built-in tool events. Generated files arrive as `FileEvent`,
+and sources as `SourceEvent`.
 
 Each yielded event has the current aggregated `event.message`.
 

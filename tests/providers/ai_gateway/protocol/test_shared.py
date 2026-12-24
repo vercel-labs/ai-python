@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import copy
 import json
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -22,7 +23,8 @@ import pytest
 
 import ai
 from ai import ops
-from ai.providers.ai_gateway.protocol import _shared
+from ai.providers.ai_gateway.protocol import _shared, v3, v4
+from ai.types import events as events_
 from ai.types import messages
 
 from ..conftest import SSE_HEADERS, mock_model, sse
@@ -1127,3 +1129,111 @@ async def test_missing_audio_returns_empty_item() -> None:
         "test",
     )
     assert len(result.value) == 0
+
+
+# ---------------------------------------------------------------------------
+# source stream parts
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "parse", [v3._parse_stream_part, v4._parse_stream_part]
+)
+def test_source_parts(parse: Callable[..., list[events_.Event]]) -> None:
+    url = {
+        "type": "source",
+        "sourceType": "url",
+        "id": "s1",
+        "url": "https://example.com",
+        "title": "Example",
+        "providerMetadata": {"google": {"rank": 1}},
+    }
+    document = {
+        "type": "source",
+        "sourceType": "document",
+        "id": "s2",
+        "mediaType": "application/pdf",
+        "title": "Report",
+        "filename": "report.pdf",
+    }
+
+    assert parse(url, set()) == [
+        events_.SourceEvent(
+            source=messages.SourceUrlPart(
+                id="s1",
+                url="https://example.com",
+                title="Example",
+                provider_metadata={"google": {"rank": 1}},
+            )
+        )
+    ]
+    assert parse(document, set()) == [
+        events_.SourceEvent(
+            source=messages.SourceDocumentPart(
+                id="s2",
+                media_type="application/pdf",
+                title="Report",
+                filename="report.pdf",
+            )
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [{"sourceType": "url", "id": "s1"}, {"sourceType": "banana"}, {}],
+)
+def test_malformed_source_part_gives_no_event(data: dict[str, Any]) -> None:
+    assert _shared.parse_source_part(data) == []
+
+
+def test_source_part_without_id_gets_one() -> None:
+    [event] = _shared.parse_source_part(
+        {"sourceType": "url", "url": "https://example.com"}
+    )
+    assert isinstance(event, events_.SourceEvent)
+    assert event.source.id
+
+
+async def test_sources_reach_the_ui_but_not_the_next_request() -> None:
+    prompts: list[Any] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        prompts.append(json.loads(req.content)["prompt"])
+        return httpx.Response(
+            200,
+            headers=SSE_HEADERS,
+            content=sse(
+                {"type": "text-start", "id": "t1"},
+                {"type": "text-delta", "id": "t1", "delta": "Hi"},
+                {"type": "text-end", "id": "t1"},
+                {
+                    "type": "source",
+                    "sourceType": "url",
+                    "id": "s1",
+                    "url": "https://example.com",
+                },
+                {"type": "finish", "finishReason": "stop", "usage": {}},
+            ),
+        )
+
+    model = mock_model(httpx.MockTransport(handler))
+    history = [ai.user_message("Search")]
+    async with ai.stream(model, history) as stream:
+        lines = [
+            line
+            async for line in ai.ui.ai_sdk.to_sse(stream, send_sources=True)
+        ]
+
+    assert any('"type": "source-url"' in line for line in lines)
+    assert [s.id for s in stream.message.sources] == ["s1"]
+
+    history += [stream.message, ai.user_message("More")]
+    async with ai.stream(model, history) as stream:
+        async for _ in stream:
+            pass
+
+    assert prompts[1][1] == {
+        "role": "assistant",
+        "content": [{"type": "text", "text": "Hi"}],
+    }

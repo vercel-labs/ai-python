@@ -67,7 +67,9 @@ def drop_internal(
     """Drop what the LLM should never see.
 
     Removes internal-role messages, strips non-LLM parts (hooks), and
-    drops messages left with no parts.  Returns a new list.
+    drops messages left with no parts.  Sources are response-only, so
+    they are removed too, but a history with them is valid and they are
+    not reported as issues.  Returns a new list.
     """
     issues: list[Issue] = []
     result: list[messages_.Message] = []
@@ -78,7 +80,7 @@ def drop_internal(
             continue
         kept = [p for p in msg.parts if isinstance(p, _LLM_PART_TYPES)]
         stripped = len(kept) < len(msg.parts)
-        if stripped:
+        if len(kept) + len(msg.sources) < len(msg.parts):
             issues.append(Issue(kind="internal-part", message_id=msg.id))
         if not kept:
             continue
