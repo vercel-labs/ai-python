@@ -380,6 +380,31 @@ def _parse(
                         )
                     )
 
+                case ui_messages_.UISourceUrlPart() as sp if (
+                    ui_msg.role == "assistant"
+                ):
+                    assistant_parts.append(
+                        messages_.SourceUrlPart(
+                            id=sp.source_id,
+                            url=sp.url,
+                            title=sp.title,
+                            provider_metadata=sp.provider_metadata,
+                        )
+                    )
+
+                case ui_messages_.UISourceDocumentPart() as sp if (
+                    ui_msg.role == "assistant"
+                ):
+                    assistant_parts.append(
+                        messages_.SourceDocumentPart(
+                            id=sp.source_id,
+                            media_type=sp.media_type,
+                            title=sp.title,
+                            filename=sp.filename,
+                            provider_metadata=sp.provider_metadata,
+                        )
+                    )
+
                 case (
                     ui_messages_.UIStepStartPart()
                     | ui_messages_.UISourceUrlPart()
@@ -470,7 +495,11 @@ def _split_assistant_parts(
         if (
             seen_tool_call
             and current_results
-            and not isinstance(part, messages_.ToolCallPart)
+            # A source can follow the tool call it came with, so it does
+            # not mark the start of the next message.
+            and not isinstance(
+                part, messages_.ToolCallPart | messages_.SourcePart
+            )
         ):
             messages.append(
                 messages_.Message(

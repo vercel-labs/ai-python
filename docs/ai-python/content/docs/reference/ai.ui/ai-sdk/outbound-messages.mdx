@@ -8,6 +8,8 @@ summary: Reference for ai.ui.ai_sdk.to_ui_messages.
 ```python signature=ai.ui.ai_sdk.to_ui_messages
 def to_ui_messages(
     messages: list[messages_.Message],
+    *,
+    send_sources: bool = False,
 ) -> list[ui_messages.UIMessage]: ...
 ```
 
@@ -30,8 +32,12 @@ Raises `pydantic.ValidationError` when a local tool's parsed `tool_args` is not
 a `dict`, `str`, or `None`. Raises `TypeError` or `ValueError` when a
 non-string error result cannot be JSON-encoded.
 
+Set `send_sources=True` to include source parts. Use the same value as in
+`to_sse`, so that a reloaded chat shows what the live one did.
+
 ## What does not convert
 
+- Source parts, unless `send_sources=True`
 - Empty `TextPart` and `ReasoningPart` parts
 - Standalone `tool` and `internal` messages outside an assistant group
 - Tool results and approval hooks whose `tool_call_id` does not match a tool

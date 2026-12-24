@@ -234,6 +234,14 @@ class FileEvent(ModelEvent):
         return value
 
 
+class SourceEvent(ModelEvent):
+    """A source the model used to generate its response."""
+
+    source: messages.SourcePart = pydantic.Field(discriminator="kind")
+
+    kind: Literal["source"] = "source"
+
+
 Event = (
     StreamStart
     | StreamEnd
@@ -251,6 +259,7 @@ Event = (
     | BuiltinToolEnd
     | BuiltinToolResult
     | FileEvent
+    | SourceEvent
 )
 
 
@@ -467,6 +476,10 @@ class MessageHydrator:
                 )
                 self.message.parts.append(fp)
                 self._parts[fp.id] = fp
+            case SourceEvent(source=source, provider_metadata=pm):
+                if pm is not None:
+                    source = source.model_copy(update={"provider_metadata": pm})
+                self.message.parts.append(source)
 
             case StreamEnd(
                 provider_metadata=pm,
@@ -548,6 +561,8 @@ async def _replay_message_events(
                 filename=part.filename,
                 provider_metadata=part.provider_metadata,
             )
+        elif isinstance(part, messages.SourcePart):
+            yield SourceEvent(source=part)
     yield StreamEnd(provider_metadata=msg.provider_metadata)
 
 

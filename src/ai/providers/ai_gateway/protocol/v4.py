@@ -426,6 +426,9 @@ def _parse_stream_part(
                 )
             ]
 
+        case "source":
+            return _shared.parse_source_part(data)
+
         case "stream-start":
             for warning in data.get("warnings") or []:
                 logger.warning("AI Gateway warning: %s", warning)

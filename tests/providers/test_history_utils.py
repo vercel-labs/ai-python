@@ -504,3 +504,33 @@ def test_validate_passes_clean_history() -> None:
             builders.assistant_message("hello"),
         ]
     )
+
+
+# ---------------------------------------------------------------------------
+# sources
+# ---------------------------------------------------------------------------
+
+
+def test_sources_are_removed_without_an_issue(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    source = messages.SourceUrlPart(url="https://example.com")
+    msgs = [
+        builders.user_message("hello"),
+        builders.assistant_message("hi", source),
+        builders.assistant_message(source),
+    ]
+
+    history_utils.validate(msgs)
+    repaired = history_utils.repair(msgs)
+
+    assert [[p.kind for p in m.parts] for m in repaired] == [["text"], ["text"]]
+    assert not caplog.records
+    assert msgs[1].sources == [source]
+
+
+def test_hook_next_to_a_source_is_still_reported() -> None:
+    msg = builders.assistant_message(
+        "hi", messages.SourceUrlPart(url="https://example.com"), _hook_part()
+    )
+    assert _kinds(history_utils.inspect([msg])) == {"internal-part"}

@@ -363,7 +363,8 @@ automatic fix. The individual fix functions (`drop_internal`,
 `fix_tool_args`, `close_orphaned_tool_calls`) each return a new message
 list plus the issues they fixed. Use them when a provider needs
 different choices or the issues themselves. `check_tool_ids` detects the
-unfixable issues without raising.
+unfixable issues without raising. Source parts are removed without a
+warning or an issue, because they are a normal part of a response.
 
 Validate a history yourself when you want issues to raise instead of
 being repaired.

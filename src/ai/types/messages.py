@@ -454,6 +454,35 @@ class ReasoningPart(pydantic.BaseModel):
     kind: Literal["reasoning"] = "reasoning"
 
 
+class SourceUrlPart(pydantic.BaseModel):
+    """A web page the model used to generate its response."""
+
+    id: str = pydantic.Field(default_factory=lambda: generate_id("part"))
+    url: str
+    title: str | None = None
+    provider_metadata: dict[str, Any] | None = None
+
+    kind: Literal["source_url"] = "source_url"
+    model_config = pydantic.ConfigDict(frozen=True)
+
+
+class SourceDocumentPart(pydantic.BaseModel):
+    """A document the model used to generate its response."""
+
+    id: str = pydantic.Field(default_factory=lambda: generate_id("part"))
+    media_type: str
+    title: str
+    filename: str | None = None
+    provider_metadata: dict[str, Any] | None = None
+
+    kind: Literal["source_document"] = "source_document"
+    model_config = pydantic.ConfigDict(frozen=True)
+
+
+SourcePart = SourceUrlPart | SourceDocumentPart
+"""A source the model cited. Response-only: providers never get it back."""
+
+
 class HookPart[T](pydantic.BaseModel):
     id: str = pydantic.Field(default_factory=lambda: generate_id("part"))
     hook_id: str
@@ -481,7 +510,9 @@ Part = Annotated[
     | BuiltinToolReturnPart
     | ReasoningPart
     | HookPart[Any]
-    | FilePart,
+    | FilePart
+    | SourceUrlPart
+    | SourceDocumentPart,
     pydantic.Field(discriminator="kind"),
 ]
 
@@ -542,6 +573,10 @@ class Message(pydantic.BaseModel):
     @property
     def files(self) -> list[FilePart]:
         return [p for p in self.parts if isinstance(p, FilePart)]
+
+    @property
+    def sources(self) -> list[SourcePart]:
+        return [p for p in self.parts if isinstance(p, SourcePart)]
 
     @property
     def images(self) -> list[FilePart]:

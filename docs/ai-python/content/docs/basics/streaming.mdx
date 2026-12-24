@@ -58,8 +58,8 @@ available on `stream.message`.
 
 The stream updates `stream.message` as events arrive. Text and reasoning use
 start, delta, and end events. Tool calls use `ToolStart`, `ToolDelta`, and
-`ToolEnd`. Generated files arrive as `FileEvent` and are added to the final
-message.
+`ToolEnd`. Generated files arrive as `FileEvent` and sources as `SourceEvent`,
+and both are added to the final message.
 
 ## Generate without streamed events
 
@@ -148,3 +148,23 @@ async with ai.stream(model, messages) as stream:
 for f in stream.message.files:
     print(f.media_type)
 ```
+
+## Show sources
+
+Models that search the web or read documents can report what they used. Each
+source arrives as a `SourceEvent` and is also added to the final message:
+
+```python
+async with ai.stream(model, messages) as stream:
+    async for event in stream:
+        pass
+
+for source in stream.message.sources:
+    if isinstance(source, ai.messages.SourceUrlPart):
+        print(source.title, source.url)
+    else:
+        print(source.title, source.filename)
+```
+
+AI Gateway models report sources this way. Sources are never sent back to the
+model with the message history.

@@ -50,6 +50,7 @@ message.tool_results
 message.builtin_tool_calls
 message.builtin_tool_returns
 message.files
+message.sources
 message.images
 message.videos
 message.audio
@@ -155,7 +156,7 @@ print(len(history), tool_msg.role, part.result_kind)  # 3 tool special
 
 Message parts store typed content inside a `Message`.
 
-`FilePart`, `ContentOutput`, `ToolResultPart`, `BuiltinToolReturnPart`, and `HookPart` are frozen Pydantic models. The other message and part models allow field assignment.
+`FilePart`, `ContentOutput`, `ToolResultPart`, `BuiltinToolReturnPart`, `SourceUrlPart`, `SourceDocumentPart`, and `HookPart` are frozen Pydantic models. The other message and part models allow field assignment.
 
 Common parts:
 
@@ -202,6 +203,32 @@ class ReasoningPart(pydantic.BaseModel):
 ```
 
 - `ReasoningPart`: Model reasoning text.
+
+```python schema=ai.messages.SourceUrlPart
+class SourceUrlPart(pydantic.BaseModel):
+    id: str = pydantic.Field(default_factory=lambda: generate_id('part'))
+    url: str
+    title: str | None = None
+    provider_metadata: dict[str, Any] | None = None
+    kind: Literal['source_url'] = 'source_url'
+```
+
+- `SourceUrlPart`: A web page the model used to generate its response.
+
+```python schema=ai.messages.SourceDocumentPart
+class SourceDocumentPart(pydantic.BaseModel):
+    id: str = pydantic.Field(default_factory=lambda: generate_id('part'))
+    media_type: str
+    title: str
+    filename: str | None = None
+    provider_metadata: dict[str, Any] | None = None
+    kind: Literal['source_document'] = 'source_document'
+```
+
+- `SourceDocumentPart`: A document the model used to generate its response.
+- `SourcePart`: The union of the two source parts.
+
+Providers never send source parts back to the model.
 
 Tool and runtime parts:
 
