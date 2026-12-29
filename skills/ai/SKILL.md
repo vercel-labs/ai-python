@@ -15,8 +15,8 @@ Anthropic-compatible direct providers use `provider:model`, their API key, and
 an extra:
 
 ```bash
-uv add "ai[openai]"     # OPENAI_API_KEY,    ai.get_model("openai:gpt-5")
-uv add "ai[anthropic]"  # ANTHROPIC_API_KEY, ai.get_model("anthropic:claude-sonnet-4")
+uv add "ai[openai]"     # OPENAI_API_KEY,    ai.get_model("openai:gpt-5.4")
+uv add "ai[anthropic]"  # ANTHROPIC_API_KEY, ai.get_model("anthropic:claude-sonnet-4-6")
 ```
 
 ## Basic use
