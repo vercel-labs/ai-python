@@ -4,18 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import dataclasses
 import gc
 import importlib
+import json
 import pathlib
 import weakref
 from collections.abc import AsyncIterator
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 
+import httpx2 as httpx
 import mcp.client.session
 import mcp.client.stdio
 import mcp.client.streamable_http
+import mcp.server.mcpserver
 import mcp.types
 import pytest
 
@@ -360,4 +365,64 @@ async def test_other_credentials_get_own_connection_in_one_run(
         "two",
         (None, None),
         (None, pathlib.Path("/tmp")),
+    ]
+
+
+@pytest.mark.parametrize("async_provider", [False, True])
+async def test_http_headers_refresh_on_each_request(
+    monkeypatch: pytest.MonkeyPatch, async_provider: bool
+) -> None:
+    server = mcp.server.mcpserver.MCPServer[None]("echo")
+
+    @server.tool()
+    def echo(value: str) -> str:
+        return value
+
+    app = server.streamable_http_app(json_response=True, stateless_http=True)
+    token = contextvars.ContextVar("token", default="initial")
+    requests: list[tuple[str, str | None]] = []
+
+    class Transport(httpx.ASGITransport):
+        async def handle_async_request(
+            self, request: httpx.Request
+        ) -> httpx.Response:
+            if request.method == "POST":
+                requests.append(
+                    (
+                        json.loads(request.content)["method"],
+                        request.headers.get("Authorization"),
+                    )
+                )
+            return await super().handle_async_request(request)
+
+    def headers() -> dict[str, str]:
+        return {"Authorization": f"Bearer {token.get()}"}
+
+    async def async_headers() -> dict[str, str]:
+        return headers()
+
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        partial(httpx.AsyncClient, transport=Transport(app)),
+    )
+    async with (
+        app.router.lifespan_context(app),
+        mcp_client.ensure_connection_pool(),
+    ):
+        (tool,) = await ai.mcp.get_http_tools(
+            "http://127.0.0.1:8000/mcp",
+            headers=async_headers if async_provider else headers,
+        )
+        for value in ("first", "second"):
+            token.set(value)
+            await tool.fn(value=value)
+
+    assert requests.count(("initialize", "Bearer initial")) == 1
+    assert ("tools/list", "Bearer initial") in requests
+    assert [
+        credential for method, credential in requests if method == "tools/call"
+    ] == [
+        "Bearer first",
+        "Bearer second",
     ]

@@ -60,7 +60,9 @@ calling the server with the original tool name.
 async def get_http_tools(
     url: str,
     *,
-    headers: dict[str, str] | None = None,
+    headers: dict[str, str]
+    | Callable[[], Mapping[str, str] | Awaitable[Mapping[str, str]]]
+    | None = None,
     tool_prefix: str | None = None,
 ) -> list[ai.AgentTool]: ...
 ```
@@ -75,7 +77,7 @@ tools = await ai.mcp.get_http_tools("https://example.com/mcp")
 Arguments:
 
 - `url`: MCP server endpoint.
-- `headers`: Optional HTTP headers.
+- `headers`: Static HTTP headers or a sync or async callback that returns headers for each request. Use separate callbacks for distinct principals if the server binds sessions to credentials.
 - `tool_prefix`: Optional prefix for tool names.
 
 Use `tool_prefix` when multiple servers expose overlapping tool names.
