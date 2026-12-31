@@ -895,17 +895,18 @@ async def stream(
             stop_reason = snapshot.stop_reason
             sdk_usage = snapshot.usage
             cache_read = getattr(sdk_usage, "cache_read_input_tokens", None)
+            cache_write = getattr(
+                sdk_usage, "cache_creation_input_tokens", None
+            )
             usage = types.usage.Usage(
-                # We combine input_tokens and cache_read_input_tokens,
-                # to match the behavior of other providers.
                 input_tokens=(
-                    (sdk_usage.input_tokens or 0) + (cache_read or 0)
+                    (sdk_usage.input_tokens or 0)
+                    + (cache_read or 0)
+                    + (cache_write or 0)
                 ),
                 output_tokens=sdk_usage.output_tokens or 0,
                 cache_read_tokens=cache_read,
-                cache_write_tokens=getattr(
-                    sdk_usage, "cache_creation_input_tokens", None
-                ),
+                cache_write_tokens=cache_write,
                 raw=sdk_usage.model_dump(exclude_none=True) or None,
             )
             yield events.StreamEnd(

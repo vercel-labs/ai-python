@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 from typing import Any
 
 import anthropic
@@ -15,6 +16,68 @@ from ai.providers.anthropic import (
 httpx = importlib.import_module(
     "httpx2" if int(anthropic.__version__.partition(".")[0]) >= 1 else "httpx"
 )
+
+
+async def test_usage_includes_cache_creation_tokens() -> None:
+    sdk_events: list[dict[str, Any]] = [
+        {
+            "type": "message_start",
+            "message": {
+                "id": "msg_cache",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-sonnet-4-6",
+                "content": [],
+                "stop_reason": None,
+                "stop_sequence": None,
+                "usage": {
+                    "input_tokens": 7,
+                    "cache_read_input_tokens": 1024,
+                    "cache_creation_input_tokens": 2048,
+                    "output_tokens": 1,
+                },
+            },
+        },
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            "usage": {"output_tokens": 3},
+        },
+        {"type": "message_stop"},
+    ]
+
+    def _handler(request: Any) -> Any:
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text="".join(
+                f"event: {event['type']}\ndata: {json.dumps(event)}\n\n"
+                for event in sdk_events
+            ),
+        )
+
+    provider = ai.get_provider(
+        "anthropic",
+        api_key="sk-test",
+        client=httpx.AsyncClient(transport=httpx.MockTransport(_handler)),
+    )
+    try:
+        async with ai.stream(
+            ai.Model(id="claude-sonnet-4-6", provider=provider),
+            [ai.user_message("Hi")],
+        ) as stream:
+            async for _ in stream:
+                pass
+    finally:
+        await provider.aclose()
+
+    usage = stream.usage
+    assert usage is not None
+    assert usage.input_tokens == 3079
+    assert usage.output_tokens == 3
+    assert usage.total_tokens == 3082
+    assert usage.cache_read_tokens == 1024
+    assert usage.cache_write_tokens == 2048
 
 
 async def test_list_models_gets_provider_headers_and_sorts_ids() -> None:
