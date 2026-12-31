@@ -88,6 +88,7 @@ class Usage(pydantic.BaseModel):
     reasoning_tokens: int | None = None
     cache_read_tokens: int | None = None
     cache_write_tokens: int | None = None
+    cost_usd: float | None = None
     raw: dict[str, Any] | None = None
 ```
 
@@ -95,7 +96,7 @@ class Usage(pydantic.BaseModel):
 def __add__(self, other: Usage) -> Usage: ...
 ```
 
-`Usage` is normalized token usage from a single model call.
+`Usage` contains normalized token usage and any reported USD cost for a model call.
 
 ```python
 usage.input_tokens
@@ -103,6 +104,7 @@ usage.output_tokens
 usage.reasoning_tokens
 usage.cache_read_tokens
 usage.cache_write_tokens
+usage.cost_usd
 usage.raw
 usage.total_tokens
 ```
@@ -111,4 +113,6 @@ Use `usage_a + usage_b` to accumulate usage across calls.
 
 `Usage` is frozen. `input_tokens` includes both cached and uncached input tokens, `total_tokens` returns `input_tokens + output_tokens`, and `None` on optional breakdown fields means not reported rather than zero.
 
-Addition treats `None` as zero for an optional breakdown unless both operands are `None`, and sets `raw=None`.
+`cost_usd` is populated from AI Gateway's `gatewayCost` when reported. A value of `None` means cost was not reported, not that the call was free.
+
+Addition treats `None` as zero for optional token breakdowns unless both operands are `None`, and sets `raw=None`. It sums `cost_usd` only if both operands report it; otherwise the total cost is `None`.
