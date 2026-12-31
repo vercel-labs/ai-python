@@ -8,11 +8,13 @@ import hashlib
 import importlib
 import json
 import weakref
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
 
+    import httpx2
     import mcp.client.session
     import mcp.types
 
@@ -242,7 +244,9 @@ async def get_stdio_tools(
 async def get_http_tools(
     url: str,
     *,
-    headers: dict[str, str] | None = None,
+    headers: dict[str, str]
+    | Callable[[], Mapping[str, str] | Awaitable[Mapping[str, str]]]
+    | None = None,
     tool_prefix: str | None = None,
 ) -> list[AgentTool]:
     """Get tools from an MCP server over HTTP (Streamable HTTP transport).
@@ -252,7 +256,9 @@ async def get_http_tools(
 
     Args:
         url: The URL of the MCP server endpoint.
-        headers: Optional HTTP headers (e.g., for authentication).
+        headers: Static HTTP headers or a sync or async callback evaluated for
+            each request. Use separate callbacks for distinct principals when
+            the server binds sessions to credentials.
         tool_prefix: Optional prefix to add to all tool names.
 
     Returns:
@@ -270,16 +276,37 @@ async def get_http_tools(
 
     mcp_http = _import_mcp_module("mcp.client.streamable_http")
 
-    # Digest keeps tokens out of the key; default=str would mask httpx.Headers.
-    config = json.dumps([url, headers], sort_keys=True)
+    if headers is None or isinstance(headers, dict):
+        config = json.dumps([url, headers], sort_keys=True)
+    else:
+        config = json.dumps([url, id(headers)])
     connection_key = f"http:{hashlib.sha256(config.encode()).hexdigest()}"
 
-    def transport_factory() -> contextlib.AbstractAsyncContextManager[Any]:
-        http_client = httpx.AsyncClient(headers=headers) if headers else None
-        return cast(
-            "contextlib.AbstractAsyncContextManager[Any]",
-            mcp_http.streamable_http_client(url=url, http_client=http_client),
-        )
+    @contextlib.asynccontextmanager
+    async def transport_factory() -> AsyncIterator[Any]:
+        async with contextlib.AsyncExitStack() as stack:
+            http_client = None
+            if isinstance(headers, dict):
+                if headers:
+                    http_client = await stack.enter_async_context(
+                        httpx.AsyncClient(headers=dict(headers))
+                    )
+            elif headers is not None:
+
+                async def add_headers(request: httpx2.Request) -> None:
+                    values = headers()
+                    if not isinstance(values, Mapping):
+                        values = await values
+                    request.headers.update(dict(values))
+
+                http_client = await stack.enter_async_context(
+                    httpx.AsyncClient(event_hooks={"request": [add_headers]})
+                )
+            yield await stack.enter_async_context(
+                mcp_http.streamable_http_client(
+                    url=url, http_client=http_client
+                )
+            )
 
     async with ensure_connection_pool():
         client = await _get_or_create_connection(

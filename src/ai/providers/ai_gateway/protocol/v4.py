@@ -464,8 +464,6 @@ def _parse_stream_part(
             )
 
         case "finish":
-            usage_data = data.get("usage")
-            usage = _shared.parse_usage(usage_data) if usage_data else None
             finish_reason, provider_metadata = _shared.parse_finish_reason(
                 data.get("finishReason"), data.get("providerMetadata")
             )
@@ -475,7 +473,9 @@ def _parse_stream_part(
                 )
             return [
                 types.events.StreamEnd(
-                    usage=usage,
+                    usage=_shared.parse_usage(
+                        data.get("usage"), provider_metadata
+                    ),
                     finish_reason=finish_reason,
                     provider_metadata=provider_metadata,
                     response_id=response_metadata.get("id"),

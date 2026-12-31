@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -593,10 +594,27 @@ def parse_finish_reason(
     return finish_reason, metadata or None
 
 
-def parse_usage(data: Any) -> types.usage.Usage:
-    """Parse wire usage data into an internal ``Usage``."""
-    if not isinstance(data, dict):
-        return types.usage.Usage()
+def parse_usage(
+    data: Any, provider_metadata: Mapping[str, Any] | None = None
+) -> types.usage.Usage | None:
+    """Parse wire usage and reported Gateway cost."""
+    raw = data if isinstance(data, dict) and data else None
+    gateway = (provider_metadata or {}).get("gateway")
+    cost = gateway.get("gatewayCost") if isinstance(gateway, Mapping) else None
+    if cost is None and raw is not None:
+        cost = raw.get("gatewayCost")
+    cost_usd = None
+    if isinstance(cost, str | int | float) and not isinstance(cost, bool):
+        try:
+            amount = float(cost)
+        except (ValueError, OverflowError):
+            pass
+        else:
+            if math.isfinite(amount):
+                cost_usd = amount
+    if not data and cost_usd is None:
+        return None
+    data = raw or {}
 
     input_tokens_obj = data.get("inputTokens")
     output_tokens_obj = data.get("outputTokens")
@@ -612,7 +630,8 @@ def parse_usage(data: Any) -> types.usage.Usage:
             reasoning_tokens=out.get("reasoning"),
             cache_read_tokens=inp.get("cacheRead"),
             cache_write_tokens=inp.get("cacheWrite"),
-            raw=data,
+            cost_usd=cost_usd,
+            raw=raw,
         )
 
     return types.usage.Usage(
@@ -620,7 +639,8 @@ def parse_usage(data: Any) -> types.usage.Usage:
         output_tokens=(
             data.get("completion_tokens") or data.get("outputTokens") or 0
         ),
-        raw=data,
+        cost_usd=cost_usd,
+        raw=raw,
     )
 
 
@@ -677,14 +697,8 @@ async def generate_image(
 
     data = response.json()
     raw_images: list[str] = data.get("images", [])
-    usage_data = data.get("usage")
-    usage = None
-    if usage_data:
-        usage = types.usage.Usage(
-            input_tokens=usage_data.get("inputTokens") or 0,
-            output_tokens=usage_data.get("outputTokens") or 0,
-            raw=usage_data,
-        )
+    provider_metadata = data.get("providerMetadata")
+    usage = parse_usage(data.get("usage"), provider_metadata)
 
     files: list[types.messages.FilePart] = []
     for img_b64 in raw_images:
@@ -697,7 +711,7 @@ async def generate_image(
         value=files,
         usage=usage,
         warnings=parse_warnings(data.get("warnings")),
-        provider_metadata=data.get("providerMetadata"),
+        provider_metadata=provider_metadata,
     )
 
 

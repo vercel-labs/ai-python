@@ -107,6 +107,7 @@ def test_finish_reason_preserves_non_mapping_gateway(
 
 def test_parse_usage_flat_format() -> None:
     usage = _shared.parse_usage({"prompt_tokens": 10, "completion_tokens": 20})
+    assert usage is not None
     assert usage.input_tokens == 10
     assert usage.output_tokens == 20
 
@@ -122,6 +123,7 @@ def test_parse_usage_v3_nested_format() -> None:
             "outputTokens": {"total": 50, "reasoning": 10},
         }
     )
+    assert usage is not None
     assert usage.input_tokens == 100
     assert usage.output_tokens == 50
     assert usage.cache_read_tokens == 30
@@ -131,6 +133,7 @@ def test_parse_usage_v3_nested_format() -> None:
 
 def test_parse_usage_non_dict_returns_empty() -> None:
     usage = _shared.parse_usage("not a dict")
+    assert usage is not None
     assert usage.input_tokens == 0
     assert usage.output_tokens == 0
 
@@ -213,6 +216,7 @@ async def test_image_usage_parsing() -> None:
     assert result.usage is not None
     assert result.usage.input_tokens == 50
     assert result.usage.output_tokens == 100
+    assert result.usage.cost_usd == 0.001183
     assert result.usage.raw == {
         "inputTokens": 50,
         "outputTokens": 100,

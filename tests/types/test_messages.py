@@ -28,11 +28,13 @@ def test_usage_add_merges_optional_fields() -> None:
         input_tokens=100,
         output_tokens=50,
         cache_read_tokens=20,
+        cost_usd=0.125,
     )
     b = usage.Usage(
         input_tokens=200,
         output_tokens=80,
         reasoning_tokens=10,
+        cost_usd=0.25,
     )
     total = a + b
 
@@ -42,6 +44,8 @@ def test_usage_add_merges_optional_fields() -> None:
     assert total.reasoning_tokens == 10
     assert total.cache_read_tokens == 20
     assert total.cache_write_tokens is None
+    assert total.cost_usd == 0.375
+    assert (total + usage.Usage(input_tokens=1)).cost_usd is None
     assert total.raw is None
 
 

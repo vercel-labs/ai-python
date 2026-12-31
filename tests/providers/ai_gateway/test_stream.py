@@ -81,8 +81,10 @@ async def _final(
 
 @pytest.mark.parametrize("protocol", [GatewayV3Protocol, GatewayV4Protocol])
 @pytest.mark.parametrize("api", ["stream", "generate"])
+@pytest.mark.parametrize("wire_cost", ["0.001183", 0])
 async def test_finish_provider_metadata_on_message(
     api: Literal["stream", "generate"],
+    wire_cost: str | int,
     protocol: type[GatewayV3Protocol | GatewayV4Protocol],
 ) -> None:
     def handler(req: httpx.Request) -> httpx.Response:
@@ -98,7 +100,7 @@ async def test_finish_provider_metadata_on_message(
                     "finishReason": {"unified": "stop", "raw": "STOP"},
                     "providerMetadata": {
                         "gateway": {
-                            "gatewayCost": "0.001183",
+                            "gatewayCost": wire_cost,
                             "generationId": "gen_01M97SG1YPH59C6JGG967J46A0",
                         },
                     },
@@ -115,9 +117,12 @@ async def test_finish_provider_metadata_on_message(
         message = stream.message
     else:
         message = await ai.generate(model, prompt)
+    assert message.usage is not None
+    assert message.usage.cost_usd == float(wire_cost)
+    assert isinstance(message.usage.cost_usd, float)
     assert message.provider_metadata == {
         "gateway": {
-            "gatewayCost": "0.001183",
+            "gatewayCost": wire_cost,
             "generationId": "gen_01M97SG1YPH59C6JGG967J46A0",
             "finish_reason": "STOP",
         },
@@ -150,6 +155,7 @@ class TestStreaming:
         assert final.usage is not None
         assert final.usage.input_tokens == 5
         assert final.usage.output_tokens == 2
+        assert final.usage.cost_usd is None
 
     @pytest.mark.parametrize("line_ending", ["\n", "\r", "\r\n"])
     @pytest.mark.parametrize("escaped", [False, True])
