@@ -216,7 +216,14 @@ class CacheParams:
     key: str | None = None
 ```
 
-Prompt cache options.
+For the Anthropic Messages protocol, passing `CacheParams()` or
+`CacheParams(mode="auto")` enables top-level automatic caching. Use
+`CacheParams(mode="system")` to place an explicit breakpoint after the system
+prompt (including any tools), or `CacheParams(mode="tools")` to cache just the
+prefix through the last tool. These modes require a system prompt or tools,
+respectively. Set `retention="1h"` to extend the default five-minute lifetime.
+Anthropic ignores `key` and matches the cache by prompt prefix, so callers can
+reuse keyed cache options from other providers without a key error.
 
 ## RoutingTargetChain
 

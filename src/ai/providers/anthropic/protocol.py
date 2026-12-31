@@ -601,15 +601,6 @@ def _apply_anthropic_params(
         ):
             raise ValueError("Anthropic does not support text verbosity")
 
-    if request_params.cache is not None:
-        cache = request_params.cache
-        if cache.key is not None:
-            raise ValueError("Anthropic does not support cache keys")
-        cache_control: dict[str, Any] = {"type": "ephemeral"}
-        if _not_default(cache.retention):
-            cache_control["ttl"] = cache.retention
-        api_kwargs["cache_control"] = cache_control
-
     extra_headers = _filter_extra_headers(request_params.extra_headers)
     if extra_headers is not None:
         api_kwargs["extra_headers"] = extra_headers
@@ -727,6 +718,33 @@ async def stream(
         api_kwargs["system"] = system_prompt
     if wire_tools:
         api_kwargs["tools"] = wire_tools
+
+    if params is not None and params.cache is not None:
+        cache = params.cache
+        cache_control: dict[str, Any] = {"type": "ephemeral"}
+        if _not_default(cache.retention):
+            cache_control["ttl"] = cache.retention
+        match cache.mode:
+            case "system":
+                if not system_prompt:
+                    raise ValueError(
+                        "Anthropic cache mode 'system' requires a system prompt"
+                    )
+                api_kwargs["system"] = [
+                    {
+                        "type": "text",
+                        "text": system_prompt,
+                        "cache_control": cache_control,
+                    }
+                ]
+            case "tools":
+                if not wire_tools:
+                    raise ValueError(
+                        "Anthropic cache mode 'tools' requires tools"
+                    )
+                wire_tools[-1]["cache_control"] = cache_control
+            case _:
+                api_kwargs["cache_control"] = cache_control
 
     _add_builtin_beta_headers(api_kwargs, builtin_betas)
 
