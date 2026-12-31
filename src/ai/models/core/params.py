@@ -207,18 +207,13 @@ class CacheParams:
     """Provider prompt caching behavior."""
 
     mode: str | ModelProviderDefault = DEFAULT
-    """Provider-specific cache mode.
-
-    With the Anthropic Messages protocol, ``"system"`` and ``"tools"`` set
-    an explicit breakpoint at the end of that prefix. The default is automatic
-    caching at the top level when ``CacheParams`` is supplied.
-    """
+    """Provider-specific cache mode."""
 
     retention: str | ModelProviderDefault = DEFAULT
     """Provider-specific cache retention period (time-to-live)."""
 
     key: str | None = None
-    """Custom cache key component. Ignored by Anthropic Messages."""
+    """Custom cache key component. Support is provider-specific."""
 
 
 @final

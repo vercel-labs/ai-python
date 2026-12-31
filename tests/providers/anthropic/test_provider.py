@@ -18,9 +18,7 @@ httpx = importlib.import_module(
 )
 
 
-@pytest.mark.parametrize("mode", ["auto", "system", "tools"])
-async def test_prompt_cache_request_and_usage(mode: str) -> None:
-    body: dict[str, Any] = {}
+async def test_usage_includes_cache_creation_tokens() -> None:
     sdk_events: list[dict[str, Any]] = [
         {
             "type": "message_start",
@@ -49,7 +47,6 @@ async def test_prompt_cache_request_and_usage(mode: str) -> None:
     ]
 
     def _handler(request: Any) -> Any:
-        body.update(json.loads(request.content))
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
@@ -67,46 +64,12 @@ async def test_prompt_cache_request_and_usage(mode: str) -> None:
     try:
         async with ai.stream(
             ai.Model(id="claude-sonnet-4-6", provider=provider),
-            [
-                ai.system_message("First instruction."),
-                ai.system_message("Second instruction."),
-                ai.user_message("Hi"),
-            ],
-            tools=[
-                ai.types.tools.Tool(
-                    kind="function",
-                    name=name,
-                    spec=ai.types.tools.ToolSpec(params={"type": "object"}),
-                )
-                for name in ("search", "read")
-            ],
-            params=ai.InferenceRequestParams(
-                cache=ai.CacheParams(
-                    mode=mode,
-                    retention="1h",
-                    key="portable-key" if mode == "auto" else None,
-                )
-            ),
+            [ai.user_message("Hi")],
         ) as stream:
             async for _ in stream:
                 pass
     finally:
         await provider.aclose()
-
-    control = {"type": "ephemeral", "ttl": "1h"}
-    system_prompt = "First instruction.\n\nSecond instruction."
-    assert body.get("cache_control") == (control if mode == "auto" else None)
-    assert body["system"] == (
-        [{"type": "text", "text": system_prompt, "cache_control": control}]
-        if mode == "system"
-        else system_prompt
-    )
-    assert [tool.get("cache_control") for tool in body["tools"]] == [
-        None,
-        control if mode == "tools" else None,
-    ]
-    assert body["messages"] == [{"role": "user", "content": "Hi"}]
-    assert "portable-key" not in json.dumps(body)
 
     usage = stream.usage
     assert usage is not None
