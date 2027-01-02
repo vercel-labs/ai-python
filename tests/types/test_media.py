@@ -118,3 +118,23 @@ def test_m4a_bytes_are_detected_as_audio() -> None:
         media.detect_audio_media_type(base64.b64encode(data).decode())
         == "audio/mp4"
     )
+
+
+def test_quicktime_major_brand_detected_before_generic_mp4() -> None:
+    for compatible_brands in (b"qt  ", b"qt  isom"):
+        data = (
+            (16 + len(compatible_brands)).to_bytes(4, "big")
+            + b"ftypqt  \x00\x00\x02\x00"
+            + compatible_brands
+        )
+        assert ai.file_part(data).media_type == "video/quicktime"
+        assert media.detect_video_media_type(data) == "video/quicktime"
+        assert (
+            media.detect_video_media_type(base64.b64encode(data).decode())
+            == "video/quicktime"
+        )
+
+
+def test_mp4_major_brand_with_quicktime_compatible_brand() -> None:
+    data = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomqt  "
+    assert ai.file_part(data).media_type == "video/mp4"
